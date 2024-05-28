@@ -50,7 +50,6 @@ EXPORT_SYMBOL_GPL(thermal_zone_get_num_trips);
  */
 void __thermal_zone_set_trips(struct thermal_zone_device *tz)
 {
-	struct thermal_trip trip;
 	int low = -INT_MAX, high = INT_MAX;
 	int i, ret;
 
@@ -60,20 +59,17 @@ void __thermal_zone_set_trips(struct thermal_zone_device *tz)
 		return;
 
 	for (i = 0; i < tz->num_trips; i++) {
-		int trip_low;
+		int threshold = tz->trip_thresholds[i];
 
-		ret = __thermal_zone_get_trip(tz, i , &trip);
-		if (ret)
-			return;
+		if (test_bit(i, &tz->trips_disabled) ||
+		    tz->trips[i].temperature == THERMAL_TEMP_INVALID)
+			continue;
 
-		trip_low = trip.temperature - trip.hysteresis;
+		if (threshold < tz->temperature && threshold > low)
+			low = threshold;
 
-		if (trip_low < tz->temperature && trip_low > low)
-			low = trip_low;
-
-		if (trip.temperature > tz->temperature &&
-		    trip.temperature < high)
-			high = trip.temperature;
+		if (threshold > tz->temperature && threshold < high)
+			high = threshold;
 	}
 
 	/* No need to change trip points */
