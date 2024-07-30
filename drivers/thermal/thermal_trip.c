@@ -65,10 +65,10 @@ void __thermal_zone_set_trips(struct thermal_zone_device *tz)
 		    tz->trips[i].temperature == THERMAL_TEMP_INVALID)
 			continue;
 
-		if (threshold < tz->temperature && threshold > low)
+		if (threshold <= tz->temperature && threshold > low)
 			low = threshold;
 
-		if (threshold > tz->temperature && threshold < high)
+		if (threshold >= tz->temperature && threshold < high)
 			high = threshold;
 	}
 
