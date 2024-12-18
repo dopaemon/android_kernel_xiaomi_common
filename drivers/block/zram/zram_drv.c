@@ -78,8 +78,8 @@ static size_t huge_class_size;
 
 static const struct block_device_operations zram_devops;
 
-static int zram_read_page(struct zram *zram, struct page *page, u32 index,
-			  struct bio *parent);
+static int zram_read_from_zspool(struct zram *zram, struct page *page,
+				 u32 index);
 static void zram_writeback(struct zram *zram);
 
 #ifdef CONFIG_ZRAM_WRITEBACK
@@ -815,20 +815,13 @@ static int zram_writeback_slots(struct zram *zram, struct zram_pp_ctl *ctl)
 
         index = pps->index;
         zram_slot_lock(zram, index);
-        /*
-         * scan_slots() sets ZRAM_PP_SLOT and relases slot lock, so
-         * slots can change in the meantime. If slots are accessed or
-         * freed they lose ZRAM_PP_SLOT flag and hence we don't
-         * post-process them.
-         */
-        if (!zram_test_flag(zram, index, ZRAM_PP_SLOT))
+        /* Access or replacement invalidates a slot selected by the scan. */
+        if (!zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
+            zram_test_flag(zram, index, ZRAM_WB))
+            goto next;
+        if (zram_read_from_zspool(zram, page, index))
             goto next;
         zram_slot_unlock(zram, index);
-
-        if (zram_read_page(zram, page, index, NULL)) {
-            release_pp_slot(zram, pps);
-            continue;
-        }
 
         nr_pps--;
         remove_pp_slot_from_ctl(pps);
