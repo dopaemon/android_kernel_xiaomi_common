@@ -42,11 +42,8 @@
 
 #include "internal.h"
 
-bool can_change_pte_writable(struct vm_area_struct *vma, unsigned long addr,
-			     pte_t pte)
+static bool maybe_change_pte_writable(struct vm_area_struct *vma, pte_t pte)
 {
-	struct page *page;
-
 	if (WARN_ON_ONCE(!(vma->vm_flags & VM_WRITE)))
 		return false;
 
@@ -60,6 +57,17 @@ bool can_change_pte_writable(struct vm_area_struct *vma, unsigned long addr,
 
 	/* Do we need write faults for uffd-wp tracking? */
 	if (userfaultfd_pte_wp(vma, pte))
+		return false;
+
+	return true;
+}
+
+bool can_change_pte_writable(struct vm_area_struct *vma, unsigned long addr,
+			     pte_t pte)
+{
+	struct page *page;
+
+	if (!maybe_change_pte_writable(vma, pte))
 		return false;
 
 	if (!(vma->vm_flags & VM_SHARED)) {
@@ -83,6 +91,40 @@ bool can_change_pte_writable(struct vm_area_struct *vma, unsigned long addr,
 	return pte_dirty(pte);
 }
 
+static inline void prot_commit_flush_ptes(struct mmu_gather *tlb,
+		struct vm_area_struct *vma, unsigned long addr, pte_t *ptep,
+		pte_t oldpte, pte_t ptent, int nr)
+{
+	modify_prot_commit_ptes(vma, addr, ptep, oldpte, ptent, nr);
+	if (pte_needs_flush(oldpte, ptent))
+		tlb_flush_pte_range(tlb, addr, nr * PAGE_SIZE);
+}
+
+/*
+ * A batch may start in the middle of an anonymous folio, and its pages
+ * need not all be exclusive after a partial COW. Only restore write
+ * access to runs of exclusive pages, starting at the actual first PTE.
+ */
+static void commit_anon_folio_batch(struct mmu_gather *tlb,
+		struct vm_area_struct *vma, unsigned long addr, pte_t *ptep,
+		pte_t oldpte, pte_t ptent, struct page *page, int nr)
+{
+	int i, next;
+
+	for (i = 0; i < nr; i = next) {
+		bool exclusive = PageAnonExclusive(page + i);
+		pte_t entry = pte_advance_pfn(ptent, i);
+
+		for (next = i + 1; next < nr; next++)
+			if (PageAnonExclusive(page + next) != exclusive)
+				break;
+		if (exclusive)
+			entry = pte_mkwrite(entry, vma);
+		prot_commit_flush_ptes(tlb, vma, addr + i * PAGE_SIZE, ptep + i,
+				       pte_advance_pfn(oldpte, i), entry, next - i);
+	}
+}
+
 static long change_pte_range(struct mmu_gather *tlb,
 		struct vm_area_struct *vma, pmd_t *pmd, unsigned long addr,
 		unsigned long end, pgprot_t newprot, unsigned long cp_flags)
@@ -91,6 +133,7 @@ static long change_pte_range(struct mmu_gather *tlb,
 	spinlock_t *ptl;
 	long pages = 0;
 	int target_node = NUMA_NO_NODE;
+	int nr;
 	bool prot_numa = cp_flags & MM_CP_PROT_NUMA;
 	bool uffd_wp = cp_flags & MM_CP_UFFD_WP;
 	bool uffd_wp_resolve = cp_flags & MM_CP_UFFD_WP_RESOLVE;
@@ -108,8 +151,10 @@ static long change_pte_range(struct mmu_gather *tlb,
 	flush_tlb_batched_pending(vma->vm_mm);
 	arch_enter_lazy_mmu_mode();
 	do {
+		nr = 1;
 		oldpte = ptep_get(pte);
 		if (pte_present(oldpte)) {
+			struct page *page = NULL;
 			pte_t ptent;
 
 			/*
@@ -117,7 +162,6 @@ static long change_pte_range(struct mmu_gather *tlb,
 			 * pages. See similar comment in change_huge_pmd.
 			 */
 			if (prot_numa) {
-				struct page *page;
 				int nid;
 				bool toptier;
 
@@ -162,9 +206,17 @@ static long change_pte_range(struct mmu_gather *tlb,
 				    !toptier)
 					xchg_page_access_time(page,
 						jiffies_to_msecs(jiffies));
+			} else if (end - addr > PAGE_SIZE) {
+				page = vm_normal_page(vma, addr, oldpte);
+				if (page && folio_test_large(page_folio(page)) &&
+				    !is_zone_device_page(page) && !PageKsm(page))
+					nr = folio_pte_batch(page_folio(page), addr,
+							pte, oldpte, (end - addr) >> PAGE_SHIFT,
+							FPB_RESPECT_WRITE | FPB_IGNORE_DIRTY,
+							NULL, NULL, NULL);
 			}
 
-			oldpte = ptep_modify_prot_start(vma, addr, pte);
+			oldpte = modify_prot_start_ptes(vma, addr, pte, nr);
 			ptent = pte_modify(oldpte, newprot);
 
 			if (uffd_wp)
@@ -186,14 +238,21 @@ static long change_pte_range(struct mmu_gather *tlb,
 			 * COW or special handling is required.
 			 */
 			if ((cp_flags & MM_CP_TRY_CHANGE_WRITABLE) &&
-			    !pte_write(ptent) &&
-			    can_change_pte_writable(vma, addr, ptent))
-				ptent = pte_mkwrite(ptent, vma);
+			    !pte_write(ptent)) {
+				if (likely(nr == 1) || (vma->vm_flags & VM_SHARED)) {
+					if (can_change_pte_writable(vma, addr, ptent))
+						ptent = pte_mkwrite(ptent, vma);
+				} else if (PageAnon(page) &&
+					   maybe_change_pte_writable(vma, ptent)) {
+					commit_anon_folio_batch(tlb, vma, addr, pte,
+								oldpte, ptent, page, nr);
+					pages += nr;
+					continue;
+				}
+			}
 
-			ptep_modify_prot_commit(vma, addr, pte, oldpte, ptent);
-			if (pte_needs_flush(oldpte, ptent))
-				tlb_flush_pte_range(tlb, addr, PAGE_SIZE);
-			pages++;
+			prot_commit_flush_ptes(tlb, vma, addr, pte, oldpte, ptent, nr);
+			pages += nr;
 		} else if (is_swap_pte(oldpte)) {
 			swp_entry_t entry = pte_to_swp_entry(oldpte);
 			pte_t newpte;
@@ -284,7 +343,7 @@ static long change_pte_range(struct mmu_gather *tlb,
 				pages++;
 			}
 		}
-	} while (pte++, addr += PAGE_SIZE, addr != end);
+	} while (pte += nr, addr += nr * PAGE_SIZE, addr != end);
 	arch_leave_lazy_mmu_mode();
 	pte_unmap_unlock(pte - 1, ptl);
 
