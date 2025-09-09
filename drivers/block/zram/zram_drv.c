@@ -1748,6 +1748,7 @@ static int write_same_filled_page(struct zram *zram, unsigned long fill,
 				  u32 index, struct page *page)
 {
 	zram_slot_lock(zram, index);
+	zram_free_page(zram, index);
 	zram_set_flag(zram, index, ZRAM_SAME);
 	zram_set_handle(zram, index, fill);
 
@@ -1769,7 +1770,7 @@ static int write_same_filled_page(struct zram *zram, unsigned long fill,
 }
 
 static int write_incompressible_page(struct zram *zram, struct page *page,
-				     u32 index, u8 prio)
+				     u32 index, u8 prio, bool incompressible)
 {
 	unsigned long handle;
 	void *src, *dst;
@@ -1796,6 +1797,9 @@ static int write_incompressible_page(struct zram *zram, struct page *page,
 	zs_unmap_object(zram->mem_pool, handle);
 
 	zram_slot_lock(zram, index);
+	zram_free_page(zram, index);
+	if (incompressible)
+		zram_set_flag(zram, index, ZRAM_INCOMPRESSIBLE);
 	zram_set_flag(zram, index, ZRAM_HUGE);
 	zram_set_handle(zram, index, handle);
 	zram_set_obj_size(zram, index, PAGE_SIZE);
@@ -1833,12 +1837,6 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	prio_max = min(prio_max, sysctl_zram_recomp_immediate + 1);
 #endif //CONFIG_ZRAM_MULTI_COMP
 
-	/* First, free memory allocated to this slot (if any) */
-	zram_slot_lock(zram, index);
-	zram_free_page(zram, index);
-	zram_slot_unlock(zram, index);
-
-
 	mem = kmap_atomic(page);
 	same_filled = page_same_filled(mem, &element);
 	kunmap_atomic(mem);
@@ -1874,13 +1872,8 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 		 * ZRAM_INCOMPRESSIBLE only if every active compressor (not
 		 * just the "immediate" subset) was actually tried.
 		 */
-		if (prio >= zram->num_active_comps) {
-			zram_slot_lock(zram, index);
-			zram_set_flag(zram, index, ZRAM_INCOMPRESSIBLE);
-			zram_slot_unlock(zram, index);
-		}
-
-		ret = write_incompressible_page(zram, page, index, last_prio);
+		ret = write_incompressible_page(zram, page, index, last_prio,
+						prio >= zram->num_active_comps);
 		goto out;
 	}
 
@@ -1907,6 +1900,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	zs_unmap_object(zram->mem_pool, handle);
 
 	zram_slot_lock(zram, index);
+	zram_free_page(zram, index);
 	zram_set_handle(zram, index, handle);
 	zram_set_obj_size(zram, index, comp_len);
 	zram_set_priority(zram, index, prio);
