@@ -118,6 +118,15 @@
   cdev_device_add
   cdev_device_del
   cdev_init
+  cec_allocate_adapter
+  cec_delete_adapter
+  cec_received_msg_ts
+  cec_register_adapter
+  cec_s_conn_info
+  cec_s_phys_addr
+  cec_s_phys_addr_from_edid
+  cec_transmit_attempt_done_ts
+  cec_unregister_adapter
   cgroup_path_ns
   cgroup_taskset_first
   cgroup_taskset_next
