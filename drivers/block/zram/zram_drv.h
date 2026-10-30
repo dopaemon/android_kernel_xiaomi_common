@@ -149,6 +149,7 @@ struct zram {
 	u64 bd_wb_limit;
 	struct block_device *bdev;
 	unsigned long *bitmap;
+	unsigned long bitmap_cursor;
 	unsigned long nr_pages;
 	struct shrinker *zram_shrinker;
 	/* Global LRU list for zram entries. */

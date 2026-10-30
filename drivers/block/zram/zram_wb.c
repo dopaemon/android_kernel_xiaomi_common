@@ -33,16 +33,22 @@ static struct bio_set zram_wb_bs;
 
 unsigned long alloc_block_bdev(struct zram *zram)
 {
-	unsigned long blk_idx = 1;
+	unsigned long start = READ_ONCE(zram->bitmap_cursor);
+	unsigned long blk_idx;
+
+	/* Block zero is reserved for the empty handle. Wrap at most once. */
 retry:
-	/* skip 0 bit to confuse zram.handle = 0 */
-	blk_idx = find_next_zero_bit(zram->bitmap, zram->nr_pages, blk_idx);
-	if (blk_idx == zram->nr_pages)
-		return 0;
+	blk_idx = find_next_zero_bit(zram->bitmap, zram->nr_pages, start);
+	if (blk_idx == zram->nr_pages) {
+		blk_idx = find_next_zero_bit(zram->bitmap, start, 1);
+		if (blk_idx == start)
+			return 0;
+	}
 
 	if (test_and_set_bit(blk_idx, zram->bitmap))
 		goto retry;
 
+	WRITE_ONCE(zram->bitmap_cursor, blk_idx + 1);
 	atomic64_inc(&zram->stats.bd_count);
 	return blk_idx;
 }
