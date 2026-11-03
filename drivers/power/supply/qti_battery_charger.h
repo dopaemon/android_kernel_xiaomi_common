@@ -581,6 +581,7 @@ struct battery_chg_match_data {
 	const struct power_supply_desc	*batt_psy_desc;
 	const struct power_supply_desc	*wls_psy_desc;
 	bool				keep_notify_on_blank;
+	u32				batt_prop_count;
 };
 
 struct battery_chg_dev {
