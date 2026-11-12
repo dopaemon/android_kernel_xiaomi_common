@@ -12,9 +12,15 @@ import os
 import re
 import sys
 import subprocess
+import concurrent.futures
+import shutil
+import threading
 
 HOST_TARGETS = ["dtc"]
 PHONY_TARGETS = ["16k"]
+SUPPLEMENTARY_SUFFIXES = (
+    "_abl_dist", "_comb_dist", "_kti_dist", "_vm_images_dist",
+)
 DEFAULT_SKIP_LIST = ["abi"]
 MSM_EXTENSIONS = "build/msm_kernel_extensions.bzl"
 ABL_EXTENSIONS = "build/abl_extensions.bzl"
@@ -29,8 +35,13 @@ if not os.path.exists(DEFAULT_CACHE_DIR):
 
 os.environ['TEST_TMPDIR'] = DEFAULT_CACHE_DIR
 
-# Version token — bump whenever the query cache format changes
+# Version token - bump whenever the query cache format changes
 _QUERY_CACHE_VERSION = 1
+
+# Max parallel workers for the dist phase.  Dist scripts just copy files from
+# the Bazel output tree, so this is I/O-bound; 8 is a safe default that keeps
+# throughput high without saturating the disk or /tmp.
+_MAX_DIST_WORKERS = 8
 
 class Target:
     def __init__(self, workspace, target, variant, bazel_label, out_dir=None):
@@ -139,8 +150,8 @@ class BazelBuilder:
     def _build_files_hash(self):
         """Hash every BUILD/bzl file under kernel_dir.
 
-        Any change that affects the dist-target set — a BUILD rule edit, a new
-        target added, or a target removed — will change this hash and force a
+        Any change that affects the dist-target set - a BUILD rule edit, a new
+        target added, or a target removed - will change this hash and force a
         fresh Bazel query on the next run.
         """
         kernel_path = os.path.join(self.workspace, self.kernel_dir)
@@ -195,6 +206,10 @@ class BazelBuilder:
 
     def get_build_targets(self):
         """Query for build targets, using a disk cache to avoid repeated Bazel queries."""
+        if self.out_dir and any(v == "ALL" for _, v in self.target_list):
+            logging.error("cannot specify multiple targets (ALL variants) with one out dir")
+            sys.exit(1)
+
         cache_file = os.path.join(
             self.cache_dir, "target_query_cache_{}.json".format(self._query_cache_key())
         )
@@ -206,7 +221,13 @@ class BazelBuilder:
                 if cached.get("version") == _QUERY_CACHE_VERSION:
                     logging.info("Using cached build targets (skipping Bazel query).")
                     targets = [
-                        Target(t["workspace"], t["target"], t["variant"], t["bazel_label"])
+                        Target(
+                            t["workspace"],
+                            t["target"],
+                            t["variant"],
+                            t["bazel_label"],
+                            self.out_dir,
+                        )
                         for t in cached["targets"]
                     ]
                     targets.sort()
@@ -219,10 +240,6 @@ class BazelBuilder:
         targets = []
         for t, v in self.target_list:
             if v == "ALL":
-                if self.out_dir:
-                    logging.error("cannot specify multiple targets (ALL variants) with one out dir")
-                    sys.exit(1)
-
                 skip_list_re = [
                     re.compile(r"//{}:{}[^-]*_.*_{}_dist".format(self.kernel_dir, t, s))
                     for s in self.skip_list
@@ -446,36 +463,159 @@ class BazelBuilder:
         """Run "bazel build" on all targets in parallel"""
         self.bazel("build", targets, extra_options=self.user_opts)
 
+
+    def _get_bazel_bin(self):
+        """Return the bazel-bin and execution_root paths from the warm Bazel server."""
+        try:
+            out = subprocess.check_output(
+                [self.bazel_bin, self.bazel_cache, "info", "bazel-bin", "execution_root"],
+                cwd=self.workspace, stderr=subprocess.DEVNULL,
+            )
+            lines_out = out.decode().strip().splitlines()
+            bazel_bin = lines_out[0].strip()
+            if len(lines_out) > 1:
+                execroot = lines_out[1].strip()
+            else:
+                execroot = os.path.dirname(os.path.dirname(
+                    os.path.dirname(bazel_bin)))
+            return bazel_bin, execroot
+        except subprocess.CalledProcessError as e:
+            logging.error("bazel info failed: %s", e)
+            sys.exit(1)
+
     def run_targets(self, targets):
-        """Run "bazel run" on all dist targets serially (bazel run is single-target only)."""
+        """Run dist targets in parallel by executing the built scripts directly.
+
+        After bazel build the dist executables already exist under bazel-bin.
+        Running them directly avoids spawning N cold Bazel servers and the
+        I/O contention and /tmp exhaustion that caused the parallel-server
+        approach to regress build time by 3-15x.
+        """
+        bazel_bin, execroot = self._get_bazel_bin()
         opts_content = ("\n".join(self.user_opts) + "\n") if self.user_opts else "\n"
-        for target in targets:
-            # Set the output directory based on if it's a host target
+
+        def _get_out_dir(target):
             if any(
                 re.match(r"//{}:.*_{}_dist".format(self.kernel_dir, h), target.bazel_label)
                 for h in HOST_TARGETS
             ):
-                out_dir = target.get_out_dir("host")
+                return target.get_out_dir("host")
             elif any(
                 re.match(r"//{}:.*{}.*_dist".format(self.kernel_dir, t), target.bazel_label)
                 for t in PHONY_TARGETS
             ):
-                out_dir = target.get_out_dir() + "16k"
-                out_dir = os.path.join(out_dir, "dist")
-            else:
-                out_dir = target.get_out_dir("dist")
-            self.bazel(
-                "run",
-                [target],
-                extra_options=self.user_opts,
-                bazel_target_opts=["--dist_dir", out_dir]
+                return os.path.join(target.get_out_dir() + "16k", "dist")
+            return target.get_out_dir("dist")
+
+        def _run_one(target):
+            pkg  = target.bazel_label[2:].split(":")[0]
+            name = target.bazel_label.split(":")[1]
+            script = os.path.join(bazel_bin, pkg, name)
+
+            if not os.path.isfile(script):
+                result = subprocess.run(
+                    ["find", bazel_bin, "-maxdepth", "5",
+                     "-name", name, "-type", "f"],
+                    capture_output=True, text=True,
+                )
+                found = result.stdout.strip().split("\n")[0]
+                if found and os.path.isfile(found):
+                    script = found
+
+            if not os.path.isfile(script):
+                return _run_via_bazel(target)
+
+            out_dir = _get_out_dir(target)
+            os.makedirs(out_dir, exist_ok=True)
+
+            env = os.environ.copy()
+            env["BUILD_WORKSPACE_DIRECTORY"] = self.workspace
+            runfiles_dir = script + ".runfiles"
+            if os.path.isdir(runfiles_dir):
+                env["RUNFILES_DIR"] = runfiles_dir
+
+            with _dir_locks_lock:
+                if out_dir not in _dir_locks:
+                    _dir_locks[out_dir] = threading.Lock()
+                _out_dir_lock = _dir_locks[out_dir]
+            with _out_dir_lock:
+                proc = subprocess.Popen(
+                    [script, "--destdir", out_dir],
+                    cwd=execroot, env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+                stdout, _ = proc.communicate()
+                for line in stdout.decode("utf-8", errors="replace").splitlines():
+                    logging.info(line)
+                return proc.returncode, target, out_dir
+
+        _bazel_lock = threading.Lock()
+        _dir_locks = {}
+        _dir_locks_lock = threading.Lock()
+
+        def _run_via_bazel(target):
+            """Warm-server bazel run for alias targets that have no own executable."""
+            out_dir = _get_out_dir(target)
+            os.makedirs(out_dir, exist_ok=True)
+            cmdline = (
+                [self.bazel_bin, self.bazel_cache, "run"]
+                + self.user_opts
+                + [target.bazel_label, "--", "--destdir", out_dir]
             )
+            with _bazel_lock:
+                proc = subprocess.Popen(
+                    cmdline, cwd=self.workspace,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+                stdout, _ = proc.communicate()
+            for line in stdout.decode("utf-8", errors="replace").splitlines():
+                logging.info(line)
+            return proc.returncode, target, out_dir
+
+        # Split into two waves to avoid --wipe_dist_dir races:
+        # Wave 1: base *_dist targets (wipe dist dir) and *_dtc_dist (writes
+        #         to host dir, independent) run first in parallel.
+        # Wave 2: targets in SUPPLEMENTARY_SUFFIXES add files on top of the
+        #         already-populated dist dir (no wipe) and run after.
+        wave1 = [t for t in targets
+                 if not any(t.bazel_label.endswith(s) for s in SUPPLEMENTARY_SUFFIXES)]
+        wave2 = [t for t in targets
+                 if any(t.bazel_label.endswith(s) for s in SUPPLEMENTARY_SUFFIXES)]
+
+        results = []
+        if wave1:
+            w1 = min(len(wave1), _MAX_DIST_WORKERS)
+            logging.info("Running %d dist targets in parallel (wave 1).", len(wave1))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=w1) as pool:
+                results += list(pool.map(_run_one, wave1))
+
+            failed = [(t, rc) for rc, t, _ in results if rc != 0]
+            if failed:
+                for t, rc in failed:
+                    logging.error("Dist target failed (rc=%d): %s", rc, t.bazel_label)
+                sys.exit(failed[0][1])
+
+        wave2_results = []
+        if wave2:
+            w2 = min(len(wave2), _MAX_DIST_WORKERS)
+            logging.info("Running %d dist targets in parallel (wave 2).", len(wave2))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=w2) as pool:
+                wave2_results = list(pool.map(_run_one, wave2))
+            results += wave2_results
+
+            failed = [(t, rc) for rc, t, _ in wave2_results if rc != 0]
+            if failed:
+                for t, rc in failed:
+                    logging.error("Dist target failed (rc=%d): %s", rc, t.bazel_label)
+                sys.exit(failed[0][1])
+
+        for _, target, out_dir in results:
             self.write_opts(out_dir, opts_content)
             if out_dir == target.get_out_dir("dist"):
                 self.setup_kbdev_symlinks(out_dir)
 
     def setup_kbdev_symlinks(self, out_dir):
-        """Setup k*.img sylinks needed for test builds"""
+        """Setup k*.img symlinks needed for test builds"""
         images = [
             "abl.elf", "boot.img", "dtbo.img",
             "init_boot.img", "super.img", "vendor_boot.img",
