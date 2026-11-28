@@ -356,6 +356,9 @@ DECLARE_HOOK(android_vh_show_smap_swap_shared,
 DECLARE_HOOK(android_vh_count_workingset_refault,
 	TP_PROTO(struct folio *folio),
 	TP_ARGS(folio));
+DECLARE_HOOK(android_vh_workingset_memcg_refault_skip_account,
+	TP_PROTO(struct folio *folio, struct lruvec *lruvec, bool *skip),
+	TP_ARGS(folio, lruvec, skip));
 DECLARE_HOOK(android_vh_alloc_pages_reclaim_bypass,
     TP_PROTO(gfp_t gfp_mask, int order, int alloc_flags,
 	int migratetype, struct page **page),

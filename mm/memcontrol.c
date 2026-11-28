@@ -907,6 +907,28 @@ void __mod_lruvec_state(struct lruvec *lruvec, enum node_stat_item idx,
 }
 EXPORT_SYMBOL_GPL(__mod_lruvec_state);
 
+/**
+ * mod_lruvec_state_memcg_only - update only memcg lruvec memory statistics
+ * @lruvec: the lruvec
+ * @idx: the stat item
+ * @val: delta to add to the counter, can be negative
+ *
+ * Unlike mod_lruvec_state(), this updates the per-cgroup and per-lruvec
+ * counters but leaves the per-node counter untouched.
+ */
+void mod_lruvec_state_memcg_only(struct lruvec *lruvec,
+				 enum node_stat_item idx, int val)
+{
+	unsigned long flags;
+
+	if (mem_cgroup_disabled())
+		return;
+
+	local_irq_save(flags);
+	__mod_memcg_lruvec_state(lruvec, idx, val);
+	local_irq_restore(flags);
+}
+
 void __mod_lruvec_page_state(struct page *page, enum node_stat_item idx,
 			     int val)
 {
