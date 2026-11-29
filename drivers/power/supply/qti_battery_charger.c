@@ -3012,6 +3012,7 @@ static int battery_chg_shutdown(struct notifier_block *nb, unsigned long code,
 	msg.hdr.opcode = BC_SHUTDOWN_REQ_SET;
 
 	if (code == SYS_POWER_OFF || code == SYS_RESTART) {
+		xm_bypass_charge_stop(bcdev);
 		pr_err("start adsp shutdown\n");
 		rc = battery_chg_write(bcdev, &msg, sizeof(msg));
 		if (rc < 0)
@@ -3098,6 +3099,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 		devm_kzalloc(&pdev->dev, MAX_STR_LEN, GFP_KERNEL);
 
 	mutex_init(&bcdev->rw_lock);
+	mutex_init(&bcdev->bypass_lock);
 	init_rwsem(&bcdev->state_sem);
 	init_completion(&bcdev->ack);
 	init_completion(&bcdev->fw_buf_ack);
@@ -3109,6 +3111,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 	INIT_WORK(&bcdev->current_battery_level_notifier_work, current_battery_level_notifier_work);
 	INIT_DELAYED_WORK(&bcdev->xm_prop_change_work, generate_xm_charge_uvent);
 	INIT_DELAYED_WORK(&bcdev->charger_debug_info_print_work, xm_charger_debug_info_print_work);
+	INIT_DELAYED_WORK(&bcdev->bypass_work, xm_bypass_charge_work);
 #if defined(CONFIG_BQ_FG_UPDATE)
 	INIT_DELAYED_WORK(&bcdev->batt_update_work, xm_batt_update_work);
 #endif
@@ -3202,7 +3205,6 @@ static int battery_chg_probe(struct platform_device *pdev)
 	bcdev->slave_fg_verify_flag = false;
 	bcdev->battery_auth = false;
 	bcdev->slave_battery_auth = false;
-	bcdev->mtbf_current = 0;
 	dev->type = &dev_type_xiaomi_uevent;
 #if defined(CONFIG_OF) && defined(CONFIG_DRM_PANEL)
 	INIT_WORK(&bcdev->notify_blankstate_work, notify_blankstate_changed_work);
@@ -3229,6 +3231,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 
 	return 0;
 error:
+	xm_bypass_charge_stop(bcdev);
 	down_write(&bcdev->state_sem);
 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
 	bcdev->initialized = false;
@@ -3252,6 +3255,7 @@ static int battery_chg_remove(struct platform_device *pdev)
 {
 	struct battery_chg_dev *bcdev = platform_get_drvdata(pdev);
 
+	xm_bypass_charge_stop(bcdev);
 	down_write(&bcdev->state_sem);
 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
 	bcdev->initialized = false;

@@ -662,6 +662,10 @@ struct battery_chg_dev {
 	bool				battery_auth;
 	bool				slave_battery_auth;
 	int				mtbf_current;
+	bool				bypass_chg_en;
+	struct mutex			bypass_lock;
+	bool				bypass_stopped;
+	struct delayed_work		bypass_work;
 	struct work_struct pen_notifier_work;
 	struct work_struct current_battery_level_notifier_work;
 #ifndef CONFIG_MI_CHARGER_M81
@@ -674,6 +678,9 @@ enum charger_notifier_events {
 	/* thermal board temp */
 	 THERMAL_BOARD_TEMP = 0,
 };
+
+void xm_bypass_charge_work(struct work_struct *work);
+void xm_bypass_charge_stop(struct battery_chg_dev *bcdev);
 
 extern struct srcu_notifier_head charger_notifier;
 extern int charger_reg_notifier(struct notifier_block *nb);

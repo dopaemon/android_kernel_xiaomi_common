@@ -8,6 +8,7 @@
 #define pr_fmt(fmt) "BATTERY_CHG: %s: " fmt, __func__
 
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/reboot.h>
@@ -2229,9 +2230,16 @@ static ssize_t mtbf_current_store(const struct class *c,
 	if (kstrtoint(buf, 10, &val))
 		return -EINVAL;
 
-	bcdev->mtbf_current = val;
+	mutex_lock(&bcdev->bypass_lock);
+	if (bcdev->bypass_chg_en || bcdev->bypass_stopped) {
+		mutex_unlock(&bcdev->bypass_lock);
+		return -EBUSY;
+	}
 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_MTBF_CURRENT, val);
+	if (!rc)
+		bcdev->mtbf_current = val;
+	mutex_unlock(&bcdev->bypass_lock);
 	if (rc < 0)
 		return rc;
 
@@ -2253,6 +2261,126 @@ static ssize_t mtbf_current_show(const struct class *c,
 	return scnprintf(buf, PAGE_SIZE, "%u\n", pst->prop[XM_PROP_MTBF_CURRENT]);
 }
 static CLASS_ATTR_RW(mtbf_current);
+
+#define BYPASS_PERIOD_MS	2000
+#define BYPASS_START_MA		500
+#define BYPASS_MIN_MA		100
+#define BYPASS_MAX_MA		1500
+#define BYPASS_DEADBAND_MA	30
+
+void xm_bypass_charge_work(struct work_struct *work)
+{
+	struct battery_chg_dev *bcdev = container_of(work, struct battery_chg_dev,
+						bypass_work.work);
+	struct psy_state *usb = &bcdev->psy_list[PSY_TYPE_USB];
+	struct psy_state *batt = &bcdev->psy_list[PSY_TYPE_BATTERY];
+	int ibat_ma, limit, ceiling_ma, rc;
+
+	mutex_lock(&bcdev->bypass_lock);
+	if (!bcdev->bypass_chg_en)
+		goto out;
+	if (atomic_read(&bcdev->state) != PMIC_GLINK_STATE_UP ||
+	    read_property_id(bcdev, usb, USB_ONLINE) || !usb->prop[USB_ONLINE] ||
+	    read_property_id(bcdev, batt, BATT_HEALTH) ||
+	    batt->prop[BATT_HEALTH] != POWER_SUPPLY_HEALTH_GOOD ||
+	    read_property_id(bcdev, usb, USB_CURR_MAX) ||
+	    read_property_id(bcdev, usb, USB_INPUT_CURR_LIMIT) ||
+	    read_property_id(bcdev, batt, BATT_CURR_NOW))
+		goto release;
+	ceiling_ma = min_t(int, usb->prop[USB_CURR_MAX],
+			   usb->prop[USB_INPUT_CURR_LIMIT]) / 1000;
+	ceiling_ma = min(ceiling_ma, BYPASS_MAX_MA);
+	if (ceiling_ma < BYPASS_MIN_MA)
+		goto release;
+	limit = bcdev->mtbf_current ?: BYPASS_START_MA;
+	ibat_ma = (int)batt->prop[BATT_CURR_NOW] / 1000;
+	if (bcdev->mtbf_current && abs(ibat_ma) > BYPASS_DEADBAND_MA)
+		limit += ibat_ma / 2;
+	limit = clamp(limit, BYPASS_MIN_MA, ceiling_ma);
+
+	if (limit != bcdev->mtbf_current) {
+		rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+				XM_PROP_MTBF_CURRENT, limit);
+		if (rc)
+			goto release;
+		bcdev->mtbf_current = limit;
+	}
+	schedule_delayed_work(&bcdev->bypass_work,
+			msecs_to_jiffies(BYPASS_PERIOD_MS));
+	goto out;
+release:
+	bcdev->bypass_chg_en = false;
+	bcdev->mtbf_current = 0;
+	write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM], XM_PROP_MTBF_CURRENT, 0);
+out:
+	mutex_unlock(&bcdev->bypass_lock);
+}
+
+void xm_bypass_charge_stop(struct battery_chg_dev *bcdev)
+{
+	mutex_lock(&bcdev->bypass_lock);
+	bcdev->bypass_stopped = true;
+	if (bcdev->bypass_chg_en) {
+		bcdev->bypass_chg_en = false;
+		bcdev->mtbf_current = 0;
+		write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM], XM_PROP_MTBF_CURRENT, 0);
+	}
+	mutex_unlock(&bcdev->bypass_lock);
+	cancel_delayed_work_sync(&bcdev->bypass_work);
+}
+
+static ssize_t bypass_charge_store(const struct class *c,
+					const struct class_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	int rc;
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	if (of_property_match_string(of_root, "model",
+			"Mayfly based on Qualcomm Technologies, Inc SM8475") < 0)
+		return -EOPNOTSUPP;
+	mutex_lock(&bcdev->bypass_lock);
+	rc = 0;
+	if (bcdev->bypass_stopped || (val && !bcdev->bypass_chg_en && bcdev->mtbf_current)) {
+		rc = -EBUSY;
+		goto out;
+	}
+	if (val == bcdev->bypass_chg_en)
+		goto out;
+
+	bcdev->bypass_chg_en = val;
+	if (val) {
+		mod_delayed_work(system_wq, &bcdev->bypass_work, 0);
+		goto out;
+	}
+
+	cancel_delayed_work(&bcdev->bypass_work);
+	bcdev->mtbf_current = 0;
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+				XM_PROP_MTBF_CURRENT, 0);
+out:
+	mutex_unlock(&bcdev->bypass_lock);
+	return rc < 0 ? rc : count;
+}
+
+static ssize_t bypass_charge_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	bool enabled;
+
+	mutex_lock(&bcdev->bypass_lock);
+	enabled = bcdev->bypass_chg_en;
+	mutex_unlock(&bcdev->bypass_lock);
+	return sysfs_emit(buf, "%d\n", enabled);
+}
+static CLASS_ATTR_RW(bypass_charge);
 
 static ssize_t fg1_qmax_show(const struct class *c,
 					const struct class_attribute *attr, char *buf)
@@ -5020,6 +5148,7 @@ static struct attribute *xiaomi_battery_class_attrs[] = {
 	&class_attr_thermal_remove.attr,
 	&class_attr_typec_mode.attr,
 	&class_attr_mtbf_current.attr,
+	&class_attr_bypass_charge.attr,
 	&class_attr_smart_batt.attr,
 #ifndef CONFIG_MI_CHARGER_M81
 	&class_attr_smart_chg.attr,
@@ -5300,11 +5429,13 @@ void xm_charger_debug_info_print_work(struct work_struct *work)
 			rc = read_property_id(bcdev, pst, XM_PROP_WLS_FC_FLAG);
 		}
 
+		mutex_lock(&bcdev->bypass_lock);
 		rc = read_property_id(bcdev, pst, XM_PROP_MTBF_CURRENT);
 		if (!rc && pst->prop[XM_PROP_MTBF_CURRENT] != bcdev->mtbf_current) {
 			rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 					XM_PROP_MTBF_CURRENT, bcdev->mtbf_current);
 		}
+		mutex_unlock(&bcdev->bypass_lock);
 
 		rc = read_property_id(bcdev, pst, XM_PROP_AUTHENTIC);
 		if (!rc && !pst->prop[XM_PROP_AUTHENTIC] && bcdev->battery_auth) {
