@@ -2259,6 +2259,24 @@ cc_binary_with_abi(
 )
 
 cc_binary_with_abi(
+    name = "kselftest_dmabuf_heap_recycle_bench",
+    srcs = [
+        "include/uapi/linux/dma-heap.h",
+        "tools/testing/selftests/dmabuf-heaps/dmabuf-heap-recycle-bench.c",
+    ],
+    copts = _KSELFTEST_COPTS,
+    includes = [
+        "include/uapi",
+        "tools/include",
+        "tools/testing/selftests",
+    ],
+    linkopts = ["-static"],
+    path_prefix = _KSELFTEST_DIR,
+    visibility = ["//visibility:private"],
+    deps = [":kselftest_headers_lib"],
+)
+
+cc_binary_with_abi(
     name = "kselftest_wrapfd_test",
     srcs = [
         "include/uapi/linux/wrapfd.h",
