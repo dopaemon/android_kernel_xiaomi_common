@@ -12,11 +12,20 @@
 #include <linux/cdev.h>
 #include <linux/types.h>
 
+struct dma_buf;
 struct dma_heap;
 
 /**
  * struct dma_heap_ops - ops to operate on a given heap
  * @allocate:		allocate dmabuf and return struct dma_buf ptr
+ * @prepare_recycle:	validate donor dmabufs and perform every fallible step needed to create the
+ *			output dmabufs (allocating and exporting them unpopulated); returns exporter
+ *			private context or ERR_PTR(-errno)
+ * @abort_recycle:	free everything allocated by @prepare_recycle, including @recycle_priv,
+ *			without touching the donors
+ * @recycle:		populate the output dmabufs, which take their own references to the donor
+ *			memory they reuse, store them in @out_bufs and free @recycle_priv; called
+ *			while the donors are still held, and cannot fail
  * @get_pool_size:	if heap maintains memory pools, get pool size in bytes
  *
  * allocate returns dmabuf on success, ERR_PTR(-errno) on error.
@@ -26,6 +35,10 @@ struct dma_heap_ops {
 				    unsigned long len,
 				    u32 fd_flags,
 				    u64 heap_flags);
+	void *(*prepare_recycle)(struct dma_heap *heap, u32 in_count, struct dma_buf **in_bufs,
+				 u32 out_count, const u64 *out_lens, u32 fd_flags, u64 heap_flags);
+	void (*abort_recycle)(struct dma_heap *heap, void *recycle_priv);
+	void (*recycle)(struct dma_heap *heap, void *recycle_priv, struct dma_buf **out_bufs);
 	long (*get_pool_size)(struct dma_heap *heap);
 };
 
