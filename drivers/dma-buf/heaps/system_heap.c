@@ -662,8 +662,10 @@ static void *system_heap_prepare_recycle(struct dma_heap *heap, u32 in_count,
 					      fd_flags, false);
 }
 
-static const struct dma_heap_ops system_heap_ops = {
-	.allocate = system_heap_allocate,
+static const struct dma_heap_ops_ext system_heap_ops = {
+	.ops = {
+		.allocate = system_heap_allocate,
+	},
 	.prepare_recycle = system_heap_prepare_recycle,
 	.abort_recycle = system_heap_abort_recycle,
 	.recycle = system_heap_recycle,
@@ -705,9 +707,11 @@ static void *system_uncached_heap_prepare_recycle_not_initialized(struct dma_hea
 	return ERR_PTR(-EBUSY);
 }
 
-static struct dma_heap_ops system_uncached_heap_ops = {
+static struct dma_heap_ops_ext system_uncached_heap_ops = {
 	/* After system_heap_create is complete, we will swap these */
-	.allocate = system_uncached_heap_not_initialized,
+	.ops = {
+		.allocate = system_uncached_heap_not_initialized,
+	},
 	.prepare_recycle = system_uncached_heap_prepare_recycle_not_initialized,
 	.abort_recycle = system_heap_abort_recycle,
 	.recycle = system_heap_recycle,
@@ -715,13 +719,13 @@ static struct dma_heap_ops system_uncached_heap_ops = {
 
 static int system_heap_create(void)
 {
-	struct dma_heap_export_info exp_info;
+	struct dma_heap_export_info_ext exp_info;
 
 	exp_info.name = "system";
 	exp_info.ops = &system_heap_ops;
 	exp_info.priv = NULL;
 
-	sys_heap = dma_heap_add(&exp_info);
+	sys_heap = dma_heap_add_ext(&exp_info);
 	if (IS_ERR(sys_heap))
 		return PTR_ERR(sys_heap);
 
@@ -729,13 +733,13 @@ static int system_heap_create(void)
 	exp_info.ops = &system_uncached_heap_ops;
 	exp_info.priv = NULL;
 
-	sys_uncached_heap = dma_heap_add(&exp_info);
+	sys_uncached_heap = dma_heap_add_ext(&exp_info);
 	if (IS_ERR(sys_uncached_heap))
 		return PTR_ERR(sys_uncached_heap);
 
 	dma_coerce_mask_and_coherent(dma_heap_get_dev(sys_uncached_heap), DMA_BIT_MASK(64));
 	mb(); /* make sure we only set allocate/prepare_recycle after dma_mask is set */
-	system_uncached_heap_ops.allocate = system_uncached_heap_allocate;
+	system_uncached_heap_ops.ops.allocate = system_uncached_heap_allocate;
 	system_uncached_heap_ops.prepare_recycle = system_uncached_heap_prepare_recycle;
 
 	return 0;
