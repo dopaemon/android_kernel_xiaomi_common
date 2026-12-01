@@ -15,6 +15,7 @@
 #include <linux/interrupt.h>
 #include <linux/kthread.h>
 #include <linux/freezer.h>
+#include <linux/atomic.h>
 #include <linux/kref.h>
 #include <linux/mutex.h>
 #include <linux/kernel.h>
@@ -55,15 +56,22 @@
 struct acc_hid_dev {
 	struct list_head list;
 	struct hid_device *hid;
-	struct acc_dev *dev;
+	/* monotonic non-zero lookup token */
+	unsigned long token;
 	/* accessory defined ID */
 	int id;
+	/* number of active input report callbacks using hid, protected by dev->lock */
+	unsigned int busy;
 	/* HID report descriptor */
 	u8 *report_desc;
 	/* length of HID report descriptor */
 	int report_desc_len;
 	/* number of bytes of report_desc we have received so far */
 	int report_desc_offset;
+	/* set when moved to dead_hid_list, protected by dev->lock */
+	bool dead;
+	/* set while acc_hid_init() is in progress, protected by dev->lock */
+	bool initializing;
 };
 
 struct acc_dev {
@@ -130,6 +138,9 @@ struct acc_dev {
 
 	/* list of dead HID devices to unregister */
 	struct list_head dead_hid_list;
+
+	/* woken when a dead HID device finishes active callbacks or init */
+	wait_queue_head_t hid_wq;
 
 	/* set under dev->lock when instance teardown begins */
 	bool cleanup;
@@ -275,6 +286,19 @@ static struct usb_gadget_strings *acc_strings[] = {
 static DEFINE_MUTEX(acc_init_lock);
 static DEFINE_SPINLOCK(acc_dev_instance_lock);
 static struct acc_dev *acc_dev_instance;
+static atomic_long_t acc_next_hid_token = ATOMIC_LONG_INIT(0);
+
+static unsigned long acc_alloc_hid_token(void)
+{
+	unsigned long token;
+
+	do {
+		token = (unsigned long)atomic_long_inc_return(
+				&acc_next_hid_token);
+	} while (!token);
+
+	return token;
+}
 
 struct acc_instance {
 	struct usb_function_instance func_inst;
@@ -420,6 +444,14 @@ static void acc_complete_out(struct usb_ep *ep, struct usb_request *req)
 	put_acc_dev(dev);
 }
 
+static void acc_complete_setup_noop(struct usb_ep *ep, struct usb_request *req)
+{
+	/*
+	 * Default no-op function when nothing needs to be done for the
+	 * setup request
+	 */
+}
+
 static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 {
 	struct acc_dev *dev = ep->driver_data;
@@ -468,44 +500,114 @@ static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 	}
 }
 
+static struct acc_hid_dev *acc_hid_from_token_locked(struct list_head *list,
+		unsigned long token)
+{
+	struct acc_hid_dev *hid;
+
+	if (!token)
+		return NULL;
+
+	list_for_each_entry(hid, list, list) {
+		if (hid->token == token)
+			return hid;
+	}
+	return NULL;
+}
+
 static void acc_complete_set_hid_report_desc(struct usb_ep *ep,
 		struct usb_request *req)
 {
-	struct acc_hid_dev *hid = req->context;
-	struct acc_dev *dev = hid->dev;
-	int length = req->actual;
+	struct acc_dev *dev;
+	struct acc_hid_dev *hid;
+	unsigned long token = (uintptr_t)req->context;
+	unsigned int length = req->actual;
+	unsigned long flags;
+
+	req->complete = acc_complete_setup_noop;
+	req->context = NULL;
 
 	if (req->status != 0) {
-		pr_err("err %d\n", req->status);
+		pr_err_ratelimited("err %d\n", req->status);
 		return;
 	}
 
-	memcpy(hid->report_desc + hid->report_desc_offset, req->buf, length);
-	hid->report_desc_offset += length;
-	if (hid->report_desc_offset == hid->report_desc_len) {
-		unsigned long flags;
+	if (!length || length > req->length || length > USB_COMP_EP0_BUFSIZ)
+		return;
 
-		/* After we have received the entire report descriptor
-		 * we schedule work to initialize the HID device
-		 */
-		spin_lock_irqsave(&dev->lock, flags);
-		acc_schedule_hid_work_locked(dev);
-		spin_unlock_irqrestore(&dev->lock, flags);
+	dev = get_acc_dev();
+	if (!dev)
+		return;
+
+	spin_lock_irqsave(&dev->lock, flags);
+	hid = acc_hid_from_token_locked(&dev->new_hid_list, token);
+	if (hid && !hid->initializing && !hid->dead &&
+	    length <= hid->report_desc_len - hid->report_desc_offset) {
+		memcpy(hid->report_desc + hid->report_desc_offset, req->buf,
+		       length);
+		hid->report_desc_offset += length;
+		if (hid->report_desc_offset == hid->report_desc_len) {
+			/*
+			 * After we have received the entire report descriptor
+			 * we schedule work to initialize the HID device
+			 */
+			acc_schedule_hid_work_locked(dev);
+		}
 	}
+	spin_unlock_irqrestore(&dev->lock, flags);
+
+	put_acc_dev(dev);
 }
 
 static void acc_complete_send_hid_event(struct usb_ep *ep,
 		struct usb_request *req)
 {
-	struct acc_hid_dev *hid = req->context;
-	int length = req->actual;
+	struct acc_dev *dev;
+	struct acc_hid_dev *hid;
+	unsigned long token = (uintptr_t)req->context;
+	unsigned int length = req->actual;
+	unsigned long flags;
+	bool wake_hid = false;
+
+	req->complete = acc_complete_setup_noop;
+	req->context = NULL;
 
 	if (req->status != 0) {
-		pr_err("err %d\n", req->status);
+		pr_err_ratelimited("err %d\n", req->status);
 		return;
 	}
 
-	__hid_report_raw_event(hid->hid, HID_INPUT_REPORT, req->buf, length, length, 1);
+	if (!length || length > req->length || length > USB_COMP_EP0_BUFSIZ)
+		return;
+
+	dev = get_acc_dev();
+	if (!dev)
+		return;
+
+	spin_lock_irqsave(&dev->lock, flags);
+	hid = acc_hid_from_token_locked(&dev->hid_list, token);
+	if (hid)
+		hid->busy++;
+	spin_unlock_irqrestore(&dev->lock, flags);
+
+	if (!hid) {
+		put_acc_dev(dev);
+		return;
+	}
+
+	hid_input_report(hid->hid, HID_INPUT_REPORT, req->buf, length, 1);
+
+	spin_lock_irqsave(&dev->lock, flags);
+	if (--hid->busy == 0 && hid->dead) {
+		acc_schedule_hid_work_locked(dev);
+		wake_hid = true;
+	}
+	spin_unlock_irqrestore(&dev->lock, flags);
+
+	if (wake_hid)
+		wake_up(&dev->hid_wq);
+
+	put_acc_dev(dev);
 }
 
 static int acc_hid_parse(struct hid_device *hid)
@@ -554,8 +656,7 @@ static struct hid_ll_driver acc_hid_ll_driver = {
 	.max_buffer_size = USB_COMP_EP0_BUFSIZ,
 };
 
-static struct acc_hid_dev *acc_hid_new(struct acc_dev *dev,
-		int id, int desc_len)
+static struct acc_hid_dev *acc_hid_new(int id, int desc_len)
 {
 	struct acc_hid_dev *hdev;
 
@@ -567,7 +668,6 @@ static struct acc_hid_dev *acc_hid_new(struct acc_dev *dev,
 		kfree(hdev);
 		return NULL;
 	}
-	hdev->dev = dev;
 	hdev->id = id;
 	hdev->report_desc_len = desc_len;
 
@@ -598,9 +698,15 @@ static struct acc_hid_dev *acc_hid_get_locked(struct list_head *list, int id)
 	return NULL;
 }
 
+static void acc_hid_delete(struct acc_hid_dev *hid)
+{
+	kfree(hid->report_desc);
+	kfree(hid);
+}
+
 static int acc_register_hid(struct acc_dev *dev, int id, int desc_length)
 {
-	struct acc_hid_dev *hid;
+	struct acc_hid_dev *hid, *new_hid;
 	unsigned long flags;
 
 	/*
@@ -611,27 +717,29 @@ static int acc_register_hid(struct acc_dev *dev, int id, int desc_length)
 			id <= 0 || id > MAX_HID_DEVICES)
 		return -EINVAL;
 
+	new_hid = acc_hid_new(id, desc_length);
+	if (!new_hid)
+		return -ENOMEM;
+
 	spin_lock_irqsave(&dev->lock, flags);
 	if (dev->cleanup) {
 		spin_unlock_irqrestore(&dev->lock, flags);
+		acc_hid_delete(new_hid);
 		return -ENODEV;
 	}
 	/* replace HID if one already exists with this ID */
 	hid = acc_hid_get_locked(&dev->hid_list, id);
 	if (!hid)
 		hid = acc_hid_get_locked(&dev->new_hid_list, id);
-	if (hid)
+	if (hid) {
+		hid->dead = true;
 		list_move(&hid->list, &dev->dead_hid_list);
-
-	hid = acc_hid_new(dev, id, desc_length);
-	if (!hid) {
-		spin_unlock_irqrestore(&dev->lock, flags);
-		return -ENOMEM;
+		acc_schedule_hid_work_locked(dev);
 	}
 
-	list_add(&hid->list, &dev->new_hid_list);
-	/* schedule work to register the HID device */
-	acc_schedule_hid_work_locked(dev);
+	new_hid->token = acc_alloc_hid_token();
+
+	list_add(&new_hid->list, &dev->new_hid_list);
 	spin_unlock_irqrestore(&dev->lock, flags);
 
 	return 0;
@@ -651,6 +759,7 @@ static int acc_unregister_hid(struct acc_dev *dev, int id)
 		return -EINVAL;
 	}
 
+	hid->dead = true;
 	list_move(&hid->list, &dev->dead_hid_list);
 	acc_schedule_hid_work_locked(dev);
 	spin_unlock_irqrestore(&dev->lock, flags);
@@ -980,14 +1089,6 @@ static struct hid_driver acc_hid_driver = {
 	.probe = acc_hid_probe,
 };
 
-static void acc_complete_setup_noop(struct usb_ep *ep, struct usb_request *req)
-{
-	/*
-	 * Default no-op function when nothing needs to be done for the
-	 * setup request
-	 */
-}
-
 static int __acc_function_bind(struct usb_configuration *c,
 		struct usb_function *f, bool configfs)
 {
@@ -1065,14 +1166,27 @@ static bool kill_all_hid_devices_locked(struct acc_dev *dev)
 
 	list_for_each_safe(entry, temp, &dev->hid_list) {
 		hid = list_entry(entry, struct acc_hid_dev, list);
+		hid->dead = true;
 		list_move(&hid->list, &dev->dead_hid_list);
 	}
 	list_for_each_safe(entry, temp, &dev->new_hid_list) {
 		hid = list_entry(entry, struct acc_hid_dev, list);
+		hid->dead = true;
 		list_move(&hid->list, &dev->dead_hid_list);
 	}
 
 	return !list_empty(&dev->dead_hid_list);
+}
+
+static bool acc_dead_hid_busy_locked(struct acc_dev *dev)
+{
+	struct acc_hid_dev *hid;
+
+	list_for_each_entry(hid, &dev->dead_hid_list, list) {
+		if (hid->busy || hid->initializing)
+			return true;
+	}
+	return false;
 }
 
 static void kill_all_hid_devices(struct acc_dev *dev)
@@ -1085,10 +1199,25 @@ static void kill_all_hid_devices(struct acc_dev *dev)
 	spin_unlock_irqrestore(&dev->lock, flags);
 }
 
+static void acc_drain_hid_devices(struct acc_dev *dev, bool force_schedule)
+{
+	spin_lock_irq(&dev->lock);
+	if (kill_all_hid_devices_locked(dev) &&
+	    (force_schedule || !dev->cleanup))
+		schedule_work(&dev->hid_work);
+	wait_event_lock_irq(dev->hid_wq, !acc_dead_hid_busy_locked(dev),
+			    dev->lock);
+	if (!list_empty(&dev->dead_hid_list) &&
+	    (force_schedule || !dev->cleanup))
+		schedule_work(&dev->hid_work);
+	spin_unlock_irq(&dev->lock);
+
+	flush_work(&dev->hid_work);
+}
+
 static void acc_hid_unbind(struct acc_dev *dev)
 {
-	kill_all_hid_devices(dev);
-	flush_work(&dev->hid_work);
+	acc_drain_hid_devices(dev, false);
 	hid_unregister_driver(&acc_hid_driver);
 }
 
@@ -1154,56 +1283,82 @@ static int acc_hid_init(struct acc_hid_dev *hdev)
 	return 0;
 }
 
-static void acc_hid_delete(struct acc_hid_dev *hid)
-{
-	kfree(hid->report_desc);
-	kfree(hid);
-}
-
 static void acc_hid_work(struct work_struct *data)
 {
 	struct acc_dev *dev = container_of(data, struct acc_dev, hid_work);
 	struct list_head *entry, *temp;
 	struct acc_hid_dev *hid;
-	struct list_head new_list, dead_list;
+	struct list_head dead_list;
 	unsigned long flags;
+	unsigned int init_count;
 
-	INIT_LIST_HEAD(&new_list);
+	INIT_LIST_HEAD(&dead_list);
 
 	spin_lock_irqsave(&dev->lock, flags);
 
-	/* copy hids that are ready for initialization to new_list */
-	list_for_each_safe(entry, temp, &dev->new_hid_list) {
-		hid = list_entry(entry, struct acc_hid_dev, list);
-		if (hid->report_desc_offset == hid->report_desc_len)
-			list_move(&hid->list, &new_list);
+	/*
+	 * Keep initializing HID devices on new_hid_list so concurrent
+	 * disconnect, unregister, or duplicate-ID replacement can still find
+	 * and mark them dead while dev->lock is dropped for acc_hid_init().
+	 * Bound initializations per work invocation so continuous replacement
+	 * cannot pin system_wq or starve dead_hid_list reclamation.
+	 */
+	for (init_count = 0; init_count < MAX_HID_DEVICES; init_count++) {
+		int ret;
+
+		if (dev->cleanup)
+			break;
+
+		list_for_each_entry(hid, &dev->new_hid_list, list) {
+			if (hid->report_desc_offset == hid->report_desc_len &&
+			    !hid->initializing && !hid->dead)
+				break;
+		}
+		if (list_entry_is_head(hid, &dev->new_hid_list, list))
+			break;
+
+		hid->initializing = true;
+		spin_unlock_irqrestore(&dev->lock, flags);
+
+		ret = acc_hid_init(hid);
+
+		spin_lock_irqsave(&dev->lock, flags);
+		hid->initializing = false;
+		if (ret || hid->dead) {
+			bool dead = hid->dead;
+
+			list_del(&hid->list);
+			spin_unlock_irqrestore(&dev->lock, flags);
+			if (dead)
+				wake_up(&dev->hid_wq);
+			if (ret)
+				pr_err("can't add HID device %p\n", hid);
+			else if (hid->hid)
+				hid_destroy_device(hid->hid);
+			acc_hid_delete(hid);
+			spin_lock_irqsave(&dev->lock, flags);
+		} else {
+			list_move(&hid->list, &dev->hid_list);
+		}
 	}
 
-	if (list_empty(&dev->dead_hid_list)) {
-		INIT_LIST_HEAD(&dead_list);
-	} else {
-		/* move all of dev->dead_hid_list to dead_list */
-		dead_list.prev = dev->dead_hid_list.prev;
-		dead_list.next = dev->dead_hid_list.next;
-		dead_list.next->prev = &dead_list;
-		dead_list.prev->next = &dead_list;
-		INIT_LIST_HEAD(&dev->dead_hid_list);
+	if (!dev->cleanup) {
+		list_for_each_entry(hid, &dev->new_hid_list, list) {
+			if (hid->report_desc_offset == hid->report_desc_len &&
+			    !hid->initializing && !hid->dead) {
+				acc_schedule_hid_work_locked(dev);
+				break;
+			}
+		}
+	}
+
+	list_for_each_safe(entry, temp, &dev->dead_hid_list) {
+		hid = list_entry(entry, struct acc_hid_dev, list);
+		if (!hid->busy && !hid->initializing)
+			list_move(&hid->list, &dead_list);
 	}
 
 	spin_unlock_irqrestore(&dev->lock, flags);
-
-	/* register new HID devices */
-	list_for_each_safe(entry, temp, &new_list) {
-		hid = list_entry(entry, struct acc_hid_dev, list);
-		if (acc_hid_init(hid)) {
-			pr_err("can't add HID device %p\n", hid);
-			acc_hid_delete(hid);
-		} else {
-			spin_lock_irqsave(&dev->lock, flags);
-			list_move(&hid->list, &dev->hid_list);
-			spin_unlock_irqrestore(&dev->lock, flags);
-		}
-	}
 
 	/* remove dead HID devices */
 	list_for_each_safe(entry, temp, &dead_list) {
@@ -1286,6 +1441,7 @@ static int acc_init(void)
 	spin_lock_init(&dev->lock);
 	init_waitqueue_head(&dev->read_wq);
 	init_waitqueue_head(&dev->write_wq);
+	init_waitqueue_head(&dev->hid_wq);
 	INIT_LIST_HEAD(&dev->tx_idle);
 	INIT_LIST_HEAD(&dev->hid_list);
 	INIT_LIST_HEAD(&dev->new_hid_list);
@@ -1325,6 +1481,13 @@ void android_acc_disconnect(void)
 	put_acc_dev(dev);
 }
 
+static bool acc_hid_lists_empty_locked(struct acc_dev *dev)
+{
+	return list_empty(&dev->hid_list) &&
+	       list_empty(&dev->new_hid_list) &&
+	       list_empty(&dev->dead_hid_list);
+}
+
 static void acc_cleanup(void)
 {
 	struct acc_dev *dev;
@@ -1342,12 +1505,21 @@ static void acc_cleanup(void)
 
 	spin_lock_irqsave(&dev->lock, flags);
 	dev->cleanup = true;
-	/* Drain any registered or pending HID devices while parent is live */
-	if (kill_all_hid_devices_locked(dev))
-		schedule_work(&dev->hid_work);
 	spin_unlock_irqrestore(&dev->lock, flags);
 
-	flush_work(&dev->hid_work);
+	/* Drain any registered or pending HID devices while parent is live */
+	for (;;) {
+		bool empty;
+
+		acc_drain_hid_devices(dev, true);
+
+		spin_lock_irq(&dev->lock);
+		empty = acc_hid_lists_empty_locked(dev);
+		spin_unlock_irq(&dev->lock);
+		if (empty)
+			break;
+	}
+
 	cancel_delayed_work_sync(&dev->start_work);
 	cancel_work_sync(&dev->getprotocol_work);
 	cancel_work_sync(&dev->sendstring_work);
@@ -1494,6 +1666,8 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 		const struct usb_ctrlrequest *ctrl)
 {
 	struct acc_dev *dev = get_acc_dev();
+	void (*orig_complete)(struct usb_ep *ep, struct usb_request *req);
+	void *orig_context;
 	int value = -EOPNOTSUPP;
 	struct acc_hid_dev *hid;
 	int offset;
@@ -1510,6 +1684,9 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 	 */
 	if (!dev)
 		return -ENODEV;
+
+	orig_complete = cdev->req->complete;
+	orig_context = cdev->req->context;
 
 	if (bRequestType == (USB_DIR_OUT | USB_TYPE_VENDOR)) {
 		if (bRequest == ACCESSORY_START) {
@@ -1542,32 +1719,39 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 			cdev->req->complete = acc_complete_setup_noop;
 			value = acc_unregister_hid(dev, wValue);
 		} else if (bRequest == ACCESSORY_SET_HID_REPORT_DESC) {
-			spin_lock_irqsave(&dev->lock, flags);
-			hid = acc_hid_get_locked(&dev->new_hid_list, wValue);
-			spin_unlock_irqrestore(&dev->lock, flags);
-			if (!hid) {
+			if (!wLength) {
 				value = -EINVAL;
 				goto err;
 			}
 			offset = wIndex;
-			if (offset != hid->report_desc_offset
-				|| offset + wLength > hid->report_desc_len) {
+			spin_lock_irqsave(&dev->lock, flags);
+			hid = acc_hid_get_locked(&dev->new_hid_list, wValue);
+			if (!hid || hid->initializing || hid->dead ||
+			    offset != hid->report_desc_offset ||
+			    offset + wLength > hid->report_desc_len) {
+				spin_unlock_irqrestore(&dev->lock, flags);
 				value = -EINVAL;
 				goto err;
 			}
-			cdev->req->context = hid;
+			cdev->req->context = (void *)(uintptr_t)hid->token;
 			cdev->req->complete = acc_complete_set_hid_report_desc;
+			spin_unlock_irqrestore(&dev->lock, flags);
 			value = wLength;
 		} else if (bRequest == ACCESSORY_SEND_HID_EVENT) {
-			spin_lock_irqsave(&dev->lock, flags);
-			hid = acc_hid_get_locked(&dev->hid_list, wValue);
-			spin_unlock_irqrestore(&dev->lock, flags);
-			if (!hid) {
+			if (!wLength) {
 				value = -EINVAL;
 				goto err;
 			}
-			cdev->req->context = hid;
+			spin_lock_irqsave(&dev->lock, flags);
+			hid = acc_hid_get_locked(&dev->hid_list, wValue);
+			if (!hid || hid->dead) {
+				spin_unlock_irqrestore(&dev->lock, flags);
+				value = -EINVAL;
+				goto err;
+			}
+			cdev->req->context = (void *)(uintptr_t)hid->token;
 			cdev->req->complete = acc_complete_send_hid_event;
+			spin_unlock_irqrestore(&dev->lock, flags);
 			value = wLength;
 		}
 	} else if (bRequestType == (USB_DIR_IN | USB_TYPE_VENDOR)) {
@@ -1596,11 +1780,17 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 		cdev->req->zero = 0;
 		cdev->req->length = value;
 		value = usb_ep_queue(cdev->gadget->ep0, cdev->req, GFP_ATOMIC);
-		if (value < 0)
+		if (value < 0) {
+			cdev->req->length = 0;
 			ERROR(cdev, "setup response queue error\n");
+		}
 	}
 
 err:
+	if (value < 0) {
+		cdev->req->complete = orig_complete;
+		cdev->req->context = orig_context;
+	}
 	if (value == -EOPNOTSUPP)
 		DBG(cdev,
 		"unknown class-specific ctrl req %02x.%02x v%04x i%04x l%u\n",
