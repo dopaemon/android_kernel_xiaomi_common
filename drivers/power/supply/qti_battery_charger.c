@@ -287,7 +287,7 @@ int get_property_id(struct psy_state *pst,
 			return i;
 
 	if (pst->psy)
-		pr_err("No property id for property %d in psy %s\n", prop,
+		pr_debug("No property id for property %d in psy %s\n", prop,
 			pst->psy->desc->name);
 
 	return -ENOENT;
@@ -1659,7 +1659,7 @@ static int power_supply_read_temp(struct thermal_zone_device *tzd,
 	*temp = batt_temp * 100;
 	if( batt_temp!= last_temp) {
 		last_temp = batt_temp;
-		pr_err("batt_thermal temp:%d ,delta:%lld rc=%d\n",batt_temp,delta, rc);
+		pr_debug("batt_thermal temp:%d ,delta:%lld rc=%d\n",batt_temp,delta, rc);
 	}
 	return 0;
 }
@@ -2766,7 +2766,7 @@ static void xm_batt_update_work(struct work_struct *work)
 	if (state)
 		interval = BATT_UPDATE_PERIOD_20S;
 
-	pr_err("batt_update_work: batt_temp:%d blank_state:%d\n",
+	pr_debug("batt_update_work: batt_temp:%d blank_state:%d\n",
 		pst->prop[XM_PROP_THERMAL_TEMP] * 100, state);
 	schedule_delayed_work(&bcdev->batt_update_work, interval * HZ);
 }
