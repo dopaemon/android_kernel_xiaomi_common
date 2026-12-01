@@ -526,3 +526,8 @@
 &battery_charger {
 	qcom,shutdown-voltage = <3150>;
 };
+
+&pm8350b_haptics {
+	qcom,vmax-mv = <2500>;
+	qcom,lra-period-us = <5879>;
+};
