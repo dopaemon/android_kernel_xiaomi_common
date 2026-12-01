@@ -1380,7 +1380,7 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 
 	bcdev->curr_thermal_level = val;
 
-	pr_err("chg_type=%s tl:=%d  ffc:=%d, pd_verifed:=%d\n",get_usb_type_name(pst->prop[XM_PROP_REAL_TYPE]),
+	pr_debug("chg_type=%s tl:=%d  ffc:=%d, pd_verifed:=%d\n",get_usb_type_name(pst->prop[XM_PROP_REAL_TYPE]),
 			bcdev->curr_thermal_level, pst->prop[XM_PROP_FASTCHGMODE], pst->prop[XM_PROP_PD_VERIFED]);
 
 #if 0
@@ -2832,7 +2832,7 @@ static void screen_state_for_charge_callback(enum panel_event_notifier_tag notif
 				      blank_state) < 0)
 			pr_err("%s blank state notify fail\n", __func__);
 #endif /* !CONFIG_MI_CHARGER_M81 */
-		printk(KERN_ERR "%s, primary blank_state = %d\n", __func__, blank_state);
+		pr_debug("%s, primary blank_state = %d\n", __func__, blank_state);
 		if (!bcdev->support_soc_update || bcdev->support_screen_update)
 			schedule_work(&bcdev->notify_blankstate_work);
 	} else if(notifier_tag == PANEL_EVENT_NOTIFICATION_SECONDARY) {
@@ -2849,7 +2849,7 @@ static void screen_state_for_charge_callback(enum panel_event_notifier_tag notif
 			default:
 				return;
 		}
-		printk(KERN_ERR "%s, second blank_state = %d\n", __func__, sec_blank_state);
+		pr_debug("%s, second blank_state = %d\n", __func__, sec_blank_state);
 		if (!bcdev->support_soc_update || bcdev->support_screen_update)
 			schedule_work(&bcdev->notify_blankstate_work);
 	}
@@ -2863,12 +2863,13 @@ static void notify_blankstate_changed_work(struct work_struct *work)
 	int rc;
 	int state;
 	state = blank_state & sec_blank_state;
-	printk(KERN_ERR "%s:write BLANK_STATE = %d,blank_state =%d,sec_blank_state =%d\n", __func__,state,blank_state,sec_blank_state);
+	pr_debug("%s:write BLANK_STATE = %d,blank_state =%d,sec_blank_state =%d\n", __func__,state,blank_state,sec_blank_state);
 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_FB_BLANK_STATE, state);
 	if(rc < 0)
 		printk(KERN_ERR "%s:write BLANK_STATE failed\n", __func__);
-	printk(KERN_ERR "%s:write BLANK_STATE sucdess\n", __func__);
+	else
+		pr_debug("%s:write BLANK_STATE success\n", __func__);
 
 }
 static void qti_battery_register_panel_notifier_work(struct work_struct *work)

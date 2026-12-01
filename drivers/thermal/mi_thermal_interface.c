@@ -844,7 +844,7 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		pr_err("%s: %s, screen_light = %d, %s\n", __func__,
+		pr_debug("%s: %s, screen_light = %d, %s\n", __func__,
 		       get_screen_state_name(notification->notif_type),
 		       screen_light, board_sensor_temp);
 	}
@@ -863,18 +863,18 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		pr_err("%s: %s, sencondery_screen_light = %d, %s\n", __func__,
+		pr_debug("%s: %s, sencondery_screen_light = %d, %s\n", __func__,
 		       get_screen_state_name(notification->notif_type),
 		       screen_light, board_sensor_temp);
 	}
 #endif
 	if (screen_light) {
 		screen_state = 1;
-		pr_err("%s: screen_light = %d, so screen_state = %d, %s\n",
+		pr_debug("%s: screen_light = %d, so screen_state = %d, %s\n",
 		       __func__, screen_light, screen_state, board_sensor_temp);
 	} else {
 		screen_state = 0;
-		pr_err("%s: screen_light = %d, so screen_state = %d, %s\n",
+		pr_debug("%s: screen_light = %d, so screen_state = %d, %s\n",
 		       __func__, screen_light, screen_state, board_sensor_temp);
 	}
 	if (screen_last_status != screen_state) {
