@@ -353,6 +353,10 @@ DECLARE_HOOK(android_vh_smaps_swap_shared,
 DECLARE_HOOK(android_vh_show_smap_swap_shared,
 	TP_PROTO(struct seq_file *m, unsigned long swap_shared),
 	TP_ARGS(m, swap_shared));
+struct shrink_control;
+DECLARE_HOOK(android_vh_count_shadow_nodes,
+	TP_PROTO(struct shrink_control *sc, unsigned long *pages),
+	TP_ARGS(sc, pages));
 DECLARE_HOOK(android_vh_count_workingset_refault,
 	TP_PROTO(struct folio *folio),
 	TP_ARGS(folio));
