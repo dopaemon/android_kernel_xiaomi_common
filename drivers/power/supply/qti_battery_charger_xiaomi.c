@@ -1048,6 +1048,9 @@ static ssize_t reverse_chg_mode_store(const struct class *c,
 	int rc;
 	int val;
 
+	if (!bcdev->support_reverse_chg)
+		return -EOPNOTSUPP;
+
 	if (kstrtoint(buf, 10, &val))
 		return -EINVAL;
 
@@ -1067,6 +1070,9 @@ static ssize_t reverse_chg_mode_show(const struct class *c,
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
 	int rc;
 
+	if (!bcdev->support_reverse_chg)
+		return -EOPNOTSUPP;
+
 	rc = read_property_id(bcdev, pst, XM_PROP_REVERSE_CHG_MODE);
 	if (rc < 0)
 		goto out;
@@ -1084,8 +1090,10 @@ static ssize_t reverse_chg_mode_show(const struct class *c,
 	return scnprintf(buf, PAGE_SIZE, "%u", pst->prop[XM_PROP_REVERSE_CHG_MODE]);
 
 out:
-	bcdev->reverse_chg_flag = 0;
-	pm_relax(bcdev->dev);
+	if (bcdev->reverse_chg_flag) {
+		bcdev->reverse_chg_flag = 0;
+		pm_relax(bcdev->dev);
+	}
 	return rc;
 }
 static CLASS_ATTR_RW(reverse_chg_mode);
@@ -1097,6 +1105,9 @@ static ssize_t reverse_chg_state_show(const struct class *c,
 						battery_class);
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
 	int rc;
+
+	if (!bcdev->support_reverse_chg)
+		return -EOPNOTSUPP;
 
 	rc = read_property_id(bcdev, pst, XM_PROP_REVERSE_CHG_STATE);
 	if (rc < 0)
@@ -5477,39 +5488,45 @@ static int add_xiaomi_uevent(const struct device *dev, struct kobj_uevent_env *e
 
 #if defined(CONFIG_MI_WIRELESS)
 #if !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
-	reverse_chg_state_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_STATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (bcdev->support_reverse_chg) {
+		prop_buf[0] = '\0';
+		if (reverse_chg_state_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+			snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_STATE=%s", prop_buf);
+			add_uevent_var(env, uevent_string);
+		}
 
 #if defined(CONFIG_MI_PEN_WIRELESS)
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_CHG_STATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_CHG_STATE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
 
-	pen_hall3_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL3=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-	pen_hall4_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL4=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+		pen_hall3_show( &(bcdev->battery_class), NULL, prop_buf);
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL3=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+		pen_hall4_show( &(bcdev->battery_class), NULL, prop_buf);
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL4=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
 
-	pen_soc_show( &(bcdev->battery_class), NULL, prop_buf);
-	if (!kstrtoint(prop_buf, 10, &val)) {
-		if (val != 0xff) {
-			// if(val < 100)
-			// 	val += 1;
-			snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_SOC=%d", val);
+		pen_soc_show( &(bcdev->battery_class), NULL, prop_buf);
+		if (!kstrtoint(prop_buf, 10, &val)) {
+			if (val != 0xff) {
+				// if(val < 100)
+				// 	val += 1;
+				snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_SOC=%d", val);
+				add_uevent_var(env, uevent_string);
+			}
+		}
+
+		pen_mac_show( &(bcdev->battery_class), NULL, prop_buf);
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_MAC=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+#endif
+
+		prop_buf[0] = '\0';
+		if (reverse_chg_mode_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+			snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_MODE=%s", prop_buf);
 			add_uevent_var(env, uevent_string);
 		}
 	}
-
-	pen_mac_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_MAC=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-#endif
-
-	reverse_chg_mode_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_MODE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
 #endif
 
 	tx_mac_show( &(bcdev->battery_class), NULL, prop_buf);

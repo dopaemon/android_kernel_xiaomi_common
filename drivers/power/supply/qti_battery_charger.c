@@ -2636,6 +2636,7 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 	bcdev->support_dual_panel = of_property_read_bool(node, "mi,support-dual-panel");
 	bcdev->support_soc_update = of_property_read_bool(node, "mi,support-soc-update");
 	bcdev->support_screen_update = of_property_read_bool(node, "mi,support-screen-update");
+	bcdev->support_reverse_chg = of_property_read_bool(node, "mi,support-reverse-chg");
 
 	return 0;
 }

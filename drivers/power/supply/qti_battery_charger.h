@@ -657,6 +657,7 @@ struct battery_chg_dev {
 	/*soc update flag*/
 	bool				support_soc_update;
 	bool				support_screen_update;
+	bool				support_reverse_chg;
 
 	/*battery auth check for ssr*/
 	bool				battery_auth;

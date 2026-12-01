@@ -39,6 +39,7 @@
 };
 
 &battery_charger {
+	mi,support-reverse-chg;
 	qcom,shutdown-voltage = <3350>;
 };
 
