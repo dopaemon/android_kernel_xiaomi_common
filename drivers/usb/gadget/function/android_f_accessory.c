@@ -139,6 +139,9 @@ struct acc_dev {
 	/* list of dead HID devices to unregister */
 	struct list_head dead_hid_list;
 
+	/* number of pending entries on dead_hid_list, protected by dev->lock */
+	unsigned int dead_hid_count;
+
 	/* woken when a dead HID device finishes active callbacks or init */
 	wait_queue_head_t hid_wq;
 
@@ -704,6 +707,14 @@ static void acc_hid_delete(struct acc_hid_dev *hid)
 	kfree(hid);
 }
 
+static void acc_mark_hid_dead_locked(struct acc_dev *dev,
+				     struct acc_hid_dev *hid)
+{
+	hid->dead = true;
+	list_move(&hid->list, &dev->dead_hid_list);
+	dev->dead_hid_count++;
+}
+
 static int acc_register_hid(struct acc_dev *dev, int id, int desc_length)
 {
 	struct acc_hid_dev *hid, *new_hid;
@@ -727,13 +738,17 @@ static int acc_register_hid(struct acc_dev *dev, int id, int desc_length)
 		acc_hid_delete(new_hid);
 		return -ENODEV;
 	}
+	if (dev->dead_hid_count >= MAX_HID_DEVICES) {
+		spin_unlock_irqrestore(&dev->lock, flags);
+		acc_hid_delete(new_hid);
+		return -EBUSY;
+	}
 	/* replace HID if one already exists with this ID */
 	hid = acc_hid_get_locked(&dev->hid_list, id);
 	if (!hid)
 		hid = acc_hid_get_locked(&dev->new_hid_list, id);
 	if (hid) {
-		hid->dead = true;
-		list_move(&hid->list, &dev->dead_hid_list);
+		acc_mark_hid_dead_locked(dev, hid);
 		acc_schedule_hid_work_locked(dev);
 	}
 
@@ -759,8 +774,7 @@ static int acc_unregister_hid(struct acc_dev *dev, int id)
 		return -EINVAL;
 	}
 
-	hid->dead = true;
-	list_move(&hid->list, &dev->dead_hid_list);
+	acc_mark_hid_dead_locked(dev, hid);
 	acc_schedule_hid_work_locked(dev);
 	spin_unlock_irqrestore(&dev->lock, flags);
 
@@ -1166,13 +1180,11 @@ static bool kill_all_hid_devices_locked(struct acc_dev *dev)
 
 	list_for_each_safe(entry, temp, &dev->hid_list) {
 		hid = list_entry(entry, struct acc_hid_dev, list);
-		hid->dead = true;
-		list_move(&hid->list, &dev->dead_hid_list);
+		acc_mark_hid_dead_locked(dev, hid);
 	}
 	list_for_each_safe(entry, temp, &dev->new_hid_list) {
 		hid = list_entry(entry, struct acc_hid_dev, list);
-		hid->dead = true;
-		list_move(&hid->list, &dev->dead_hid_list);
+		acc_mark_hid_dead_locked(dev, hid);
 	}
 
 	return !list_empty(&dev->dead_hid_list);
@@ -1327,6 +1339,8 @@ static void acc_hid_work(struct work_struct *data)
 		if (ret || hid->dead) {
 			bool dead = hid->dead;
 
+			if (dead)
+				dev->dead_hid_count--;
 			list_del(&hid->list);
 			spin_unlock_irqrestore(&dev->lock, flags);
 			if (dead)
@@ -1354,8 +1368,10 @@ static void acc_hid_work(struct work_struct *data)
 
 	list_for_each_safe(entry, temp, &dev->dead_hid_list) {
 		hid = list_entry(entry, struct acc_hid_dev, list);
-		if (!hid->busy && !hid->initializing)
+		if (!hid->busy && !hid->initializing) {
+			dev->dead_hid_count--;
 			list_move(&hid->list, &dead_list);
+		}
 	}
 
 	spin_unlock_irqrestore(&dev->lock, flags);
