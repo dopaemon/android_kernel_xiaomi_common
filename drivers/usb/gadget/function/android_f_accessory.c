@@ -452,6 +452,18 @@ static void acc_complete_setup_noop(struct usb_ep *ep, struct usb_request *req)
 	 */
 }
 
+static void acc_complete_ep0_finish(struct usb_ep *ep, struct usb_request *req)
+{
+	if (ep && ep->driver_data) {
+		struct usb_composite_dev *cdev = ep->driver_data;
+
+		if (cdev->req == req)
+			cdev->setup_pending = false;
+	}
+	req->complete = acc_complete_setup_noop;
+	req->context = NULL;
+}
+
 static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 {
 	struct acc_dev *dev;
@@ -461,8 +473,7 @@ static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 	unsigned int length = req->actual;
 	unsigned long flags;
 
-	req->complete = acc_complete_setup_noop;
-	req->context = NULL;
+	acc_complete_ep0_finish(ep, req);
 
 	if (req->status != 0) {
 		pr_err_ratelimited("err %d\n", req->status);
@@ -543,8 +554,7 @@ static void acc_complete_set_hid_report_desc(struct usb_ep *ep,
 	unsigned int length = req->actual;
 	unsigned long flags;
 
-	req->complete = acc_complete_setup_noop;
-	req->context = NULL;
+	acc_complete_ep0_finish(ep, req);
 
 	if (req->status != 0) {
 		pr_err_ratelimited("err %d\n", req->status);
@@ -588,8 +598,7 @@ static void acc_complete_send_hid_event(struct usb_ep *ep,
 	unsigned long flags;
 	bool wake_hid = false;
 
-	req->complete = acc_complete_setup_noop;
-	req->context = NULL;
+	acc_complete_ep0_finish(ep, req);
 
 	if (req->status != 0) {
 		pr_err_ratelimited("err %d\n", req->status);
@@ -1729,7 +1738,6 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 						      msecs_to_jiffies(10));
 			spin_unlock_irqrestore(&dev->lock, flags);
 			value = 0;
-			cdev->req->complete = acc_complete_setup_noop;
 		} else if (bRequest == ACCESSORY_SEND_STRING) {
 			cdev->req->context = (void *)(uintptr_t)(wIndex + 1);
 			cdev->req->complete = acc_complete_set_string;
@@ -1739,13 +1747,10 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 			spin_lock_irqsave(&dev->lock, flags);
 			dev->audio_mode = wValue;
 			spin_unlock_irqrestore(&dev->lock, flags);
-			cdev->req->complete = acc_complete_setup_noop;
 			value = 0;
 		} else if (bRequest == ACCESSORY_REGISTER_HID) {
-			cdev->req->complete = acc_complete_setup_noop;
 			value = acc_register_hid(dev, wValue, wIndex);
 		} else if (bRequest == ACCESSORY_UNREGISTER_HID) {
-			cdev->req->complete = acc_complete_setup_noop;
 			value = acc_unregister_hid(dev, wValue);
 		} else if (bRequest == ACCESSORY_SET_HID_REPORT_DESC) {
 			if (!wLength) {
@@ -1788,7 +1793,6 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 			*(__le16 *)cdev->req->buf =
 				cpu_to_le16(PROTOCOL_VERSION);
 			value = min_t(int, wLength, sizeof(u16));
-			cdev->req->complete = acc_complete_setup_noop;
 			spin_lock_irqsave(&dev->lock, flags);
 			/* clear strings left over from a previous session */
 			memset(dev->manufacturer, 0,
@@ -1809,8 +1813,10 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 	if (value >= 0) {
 		cdev->req->zero = 0;
 		cdev->req->length = value;
+		cdev->setup_pending = true;
 		value = usb_ep_queue(cdev->gadget->ep0, cdev->req, GFP_ATOMIC);
 		if (value < 0) {
+			cdev->setup_pending = false;
 			cdev->req->length = 0;
 			ERROR(cdev, "setup response queue error\n");
 		}
