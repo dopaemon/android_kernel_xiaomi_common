@@ -103,9 +103,6 @@ struct acc_dev {
 	char uri[ACC_STRING_SIZE];
 	char serial[ACC_STRING_SIZE];
 
-	/* for acc_complete_set_string */
-	int string_index;
-
 	/* set to 1 if we have a pending start request */
 	int start_requested;
 
@@ -457,16 +454,33 @@ static void acc_complete_setup_noop(struct usb_ep *ep, struct usb_request *req)
 
 static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 {
-	struct acc_dev *dev = ep->driver_data;
+	struct acc_dev *dev;
 	char *string_dest = NULL;
-	int length = req->actual;
+	unsigned long raw = (uintptr_t)req->context;
+	unsigned int string_index;
+	unsigned int length = req->actual;
+	unsigned long flags;
+
+	req->complete = acc_complete_setup_noop;
+	req->context = NULL;
 
 	if (req->status != 0) {
-		pr_err("err %d\n", req->status);
+		pr_err_ratelimited("err %d\n", req->status);
 		return;
 	}
 
-	switch (dev->string_index) {
+	if (length > req->length || (req->length && !length))
+		return;
+
+	if (!raw || raw - 1 > U16_MAX)
+		return;
+	string_index = raw - 1;
+
+	dev = get_acc_dev();
+	if (!dev)
+		return;
+
+	switch (string_index) {
 	case ACCESSORY_STRING_MANUFACTURER:
 		string_dest = dev->manufacturer;
 		break;
@@ -487,8 +501,6 @@ static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 		break;
 	}
 	if (string_dest) {
-		unsigned long flags;
-
 		if (length >= ACC_STRING_SIZE)
 			length = ACC_STRING_SIZE - 1;
 
@@ -496,11 +508,15 @@ static void acc_complete_set_string(struct usb_ep *ep, struct usb_request *req)
 		memcpy(string_dest, req->buf, length);
 		/* ensure zero termination */
 		string_dest[length] = 0;
+		if (!dev->cleanup)
+			schedule_work(&dev->sendstring_work);
 		spin_unlock_irqrestore(&dev->lock, flags);
 	} else {
-		pr_err("unknown accessory string index %d\n",
-			dev->string_index);
+		pr_err_ratelimited("unknown accessory string index %u\n",
+				   string_index);
 	}
+
+	put_acc_dev(dev);
 }
 
 static struct acc_hid_dev *acc_hid_from_token_locked(struct list_head *list,
@@ -1715,17 +1731,14 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 			value = 0;
 			cdev->req->complete = acc_complete_setup_noop;
 		} else if (bRequest == ACCESSORY_SEND_STRING) {
-			spin_lock_irqsave(&dev->lock, flags);
-			if (!dev->cleanup)
-				schedule_work(&dev->sendstring_work);
-			spin_unlock_irqrestore(&dev->lock, flags);
-			dev->string_index = wIndex;
-			cdev->gadget->ep0->driver_data = dev;
+			cdev->req->context = (void *)(uintptr_t)(wIndex + 1);
 			cdev->req->complete = acc_complete_set_string;
 			value = wLength;
 		} else if (bRequest == ACCESSORY_SET_AUDIO_MODE &&
 				wIndex == 0 && wLength == 0) {
+			spin_lock_irqsave(&dev->lock, flags);
 			dev->audio_mode = wValue;
+			spin_unlock_irqrestore(&dev->lock, flags);
 			cdev->req->complete = acc_complete_setup_noop;
 			value = 0;
 		} else if (bRequest == ACCESSORY_REGISTER_HID) {
@@ -1772,13 +1785,11 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 		}
 	} else if (bRequestType == (USB_DIR_IN | USB_TYPE_VENDOR)) {
 		if (bRequest == ACCESSORY_GET_PROTOCOL) {
-			spin_lock_irqsave(&dev->lock, flags);
-			if (!dev->cleanup)
-				schedule_work(&dev->getprotocol_work);
-			spin_unlock_irqrestore(&dev->lock, flags);
-			*((u16 *)cdev->req->buf) = PROTOCOL_VERSION;
-			value = sizeof(u16);
+			*(__le16 *)cdev->req->buf =
+				cpu_to_le16(PROTOCOL_VERSION);
+			value = min_t(int, wLength, sizeof(u16));
 			cdev->req->complete = acc_complete_setup_noop;
+			spin_lock_irqsave(&dev->lock, flags);
 			/* clear strings left over from a previous session */
 			memset(dev->manufacturer, 0,
 					sizeof(dev->manufacturer));
@@ -1789,6 +1800,9 @@ static int __acc_setup(struct usb_composite_dev *cdev,
 			memset(dev->serial, 0, sizeof(dev->serial));
 			dev->start_requested = 0;
 			dev->audio_mode = 0;
+			if (!dev->cleanup)
+				schedule_work(&dev->getprotocol_work);
+			spin_unlock_irqrestore(&dev->lock, flags);
 		}
 	}
 
