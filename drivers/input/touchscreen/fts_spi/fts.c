@@ -3726,7 +3726,7 @@ static void fts_enter_pointer_event_handler(struct fts_ts_info *info,
 		tag, __func__, *event, touchId, x, y, major, minor, angle,
 		touchType);
 	if (eventid == 0x13) {
-		logError(1, "%s  %s :  Event 0x%02x - Press ID[%d] type = %d\n",
+		logError(0, "%s  %s :  Event 0x%02x - Press ID[%d] type = %d\n",
 			 tag, __func__, event[0], touchId, touchType);
 	}
 
@@ -3829,10 +3829,10 @@ static void fts_leave_pointer_event_handler(struct fts_ts_info *info,
 	info->last_x[touchId] = info->last_y[touchId] = 0;
 	input_report_abs(info->input_dev, ABS_MT_TRACKING_ID, -1);
 	if (fod_up) {
-		logError(1, "%s  %s :  Event FOD - release ID[%d] type = %d\n",
+		logError(0, "%s  %s :  Event FOD - release ID[%d] type = %d\n",
 			 tag, __func__, touchId, touchType);
 	} else {
-		logError(1,
+		logError(0,
 			 "%s  %s :  Event 0x%02x - release ID[%d] type = %d\n",
 			 tag, __func__, event[0], touchId, touchType);
 	}
@@ -5732,7 +5732,7 @@ fts_drm_panel_notifier_callback(enum panel_event_notifier_tag notifier_tag,
 		return;
 	}
 
-	logError(1, "%s %s: Notification type:%d, early_trigger:%d", tag,
+	logError(0, "%s %s: Notification type:%d, early_trigger:%d", tag,
 		 __func__, notification->notif_type,
 		 notification->notif_data.early_trigger);
 
@@ -5760,7 +5760,7 @@ fts_drm_panel_notifier_callback(enum panel_event_notifier_tag notifier_tag,
 		break;
 	case DRM_PANEL_EVENT_FPS_CHANGE:
 		logError(
-			1,
+			0,
 			"%s %s: shashank:Received fps change old fps:%d new fps:%d\n",
 			tag, __func__, notification->notif_data.old_fps,
 			notification->notif_data.new_fps);
