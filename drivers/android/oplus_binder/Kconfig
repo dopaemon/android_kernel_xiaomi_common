@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPLUS_BINDER_STRATEGY
+	bool "Oplus Binder UX priority inheritance and foreground worklist"
+	depends on ANDROID_BINDER_IPC && ANDROID_VENDOR_HOOKS && ANDROID_VENDOR_OEM_DATA && OPLUS_FEATURE_SCHED_ASSIST
+	default n
+	help
+	  Enables OnePlus 13 synchronous and asynchronous Binder UX priority
+	  inheritance, foreground Binder worklist (fg_todo), and /proc/oplus_binder/
+	  runtime controls.
