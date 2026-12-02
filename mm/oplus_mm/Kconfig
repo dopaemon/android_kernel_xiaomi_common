@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "Oplus Memory Management Optimizations"
+
+config OPLUS_MM_OPT
+	bool "Oplus memory management optimization suite"
+	depends on ANDROID_VENDOR_HOOKS && PROC_FS
+	default n
+	help
+	  Enables the Oplus memory optimization subsystem ported from
+	  OnePlus 13 (SM8750, Linux 6.6).
+
+config OPLUS_FEATURE_KSWAPD_OPT
+	bool "Oplus kswapd high-order allocation optimization"
+	depends on OPLUS_MM_OPT
+	default y
+	help
+	  Prevents costly high-order DMA-IOMMU and kvmalloc allocations from
+	  triggering direct reclaim or kswapd thrashing, and exposes
+	  /proc/oplus_mem/{alloc_adjust_ctrl,kswapd_load_stat,kswapd_nice,
+	  kswapd_debug}.
+
+config OPLUS_COSTLY_ALLOC_MASK_RECLAIM
+	bool "Mask __GFP_RECLAIM globally on costly-order page allocations"
+	depends on OPLUS_FEATURE_KSWAPD_OPT
+	default n
+	help
+	  Strips __GFP_RECLAIM in android_vh_customize_alloc_gfp for all
+	  order > PAGE_ALLOC_COSTLY_ORDER allocations. Disabled by default
+	  (matching OnePlus 13 production config) because callers such as
+	  kmalloc() without vmalloc fallback can fail under fragmentation.
+
+config OPLUS_FEATURE_MGLRU_OPT
+	bool "Oplus MGLRU file-folio activation/deactivation optimization"
+	depends on OPLUS_MM_OPT && LRU_GEN
+	default y
+	help
+	  Optimizes multi-gen LRU file-folio activation during page faults
+	  and accelerates deactivation of unmapped file folios.
+
+config OPLUS_FEATURE_UXMEM_OPT
+	bool "Oplus UX emergency page pool optimization"
+	depends on OPLUS_MM_OPT
+	default y
+	help
+	  Maintains a RAM-scaled pre-warmed order-0/order-1 page pool to
+	  eliminate direct-reclaim stalls for UX, RT, SurfaceFlinger,
+	  system_server, and top-app allocations.
+
+config OPLUS_FEATURE_DYNAMIC_READAHEAD
+	bool "Oplus dynamic low-memory readahead throttling"
+	depends on OPLUS_MM_OPT
+	default y
+	help
+	  Reduces background readahead and mmap readaround under low memory
+	  while preserving full I/O throughput for UX, top-app, and RT tasks.
+
+config OPLUS_FEATURE_PROACTIVE_COMPACT
+	bool "Oplus proactive compaction fragmentation index interface"
+	depends on OPLUS_MM_OPT
+	default y
+	help
+	  Exposes /proc/oplus_mem/fragmentation_index external fragmentation
+	  scoring for userspace memory managers.
+
+endmenu

@@ -415,6 +415,13 @@ static void __lru_cache_activate_folio(struct folio *folio)
 	local_unlock(&cpu_fbatches.lock);
 }
 
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MGLRU_OPT)
+void oplus_lru_cache_activate_folio(struct folio *folio)
+{
+	__lru_cache_activate_folio(folio);
+}
+#endif
+
 #ifdef CONFIG_LRU_GEN
 static void folio_inc_refs(struct folio *folio)
 {

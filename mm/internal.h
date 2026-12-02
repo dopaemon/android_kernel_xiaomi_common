@@ -359,6 +359,9 @@ void folio_rotate_reclaimable(struct folio *folio);
 bool __folio_end_writeback(struct folio *folio);
 void deactivate_file_folio(struct folio *folio);
 void folio_activate(struct folio *folio);
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MGLRU_OPT)
+void oplus_lru_cache_activate_folio(struct folio *folio);
+#endif
 
 void free_pgtables(struct mmu_gather *tlb, struct ma_state *mas,
 		   struct vm_area_struct *start_vma, unsigned long floor,
