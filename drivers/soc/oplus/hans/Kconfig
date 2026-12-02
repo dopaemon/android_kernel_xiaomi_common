@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPLUS_FEATURE_HANS_FREEZE
+	tristate "Oplus HANS background app freeze manager"
+	depends on ANDROID_VENDOR_HOOKS && ANDROID_BINDER_IPC && NETFILTER && NET
+	default n
+	help
+	  Support Oplus HANS (Hibernate App Native Service) background freezer
+	  kernel hooks. Communicates with userspace hans daemon via Generic
+	  Netlink ("oplus_hans") to monitor frozen processes for incoming
+	  Binder IPC transactions, critical signals, and TCP network packets.
