@@ -156,3 +156,5 @@ config SCHED_CLASS_EXT
 	  similar to struct sched_class.
 
 	  See Documentation/scheduler/sched-ext.rst for more details.
+
+source "kernel/oplus_ux/Kconfig"

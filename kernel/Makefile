@@ -147,6 +147,7 @@ KCSAN_SANITIZE_stackleak.o := n
 KCOV_INSTRUMENT_stackleak.o := n
 
 obj-$(CONFIG_SCF_TORTURE_TEST) += scftorture.o
+obj-$(CONFIG_OPLUS_FEATURE_SCHED_ASSIST) += oplus_ux/
 
 $(obj)/configs.o: $(obj)/config_data.gz
 

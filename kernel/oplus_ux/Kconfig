@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPLUS_FEATURE_SCHED_ASSIST
+	bool "Oplus UX Task Assist Core (KMI-safe, WALT/BORE compatible)"
+	depends on ANDROID_VENDOR_HOOKS && ANDROID_VENDOR_OEM_DATA && PROC_FS
+	default n
+	help
+	  Provides the Oplus UX task tagging and priority-inheritance state
+	  framework stored in task_struct->android_oem_data1[0], along with
+	  the /proc/oplus_scheduler/sched_assist/ procfs and ioctl interface
+	  consumed by ColorOS userspace (libSchedAssistExtImpl, oiface,
+	  SurfaceFlinger, system_server), oplus_binder, oplus_locking,
+	  uxmem_opt, and dynamic_readahead.
+
+	  Registers zero android_rvh_* hooks so Qualcomm sched_walt.ko and
+	  CONFIG_SCHED_BORE remain completely unaffected.
