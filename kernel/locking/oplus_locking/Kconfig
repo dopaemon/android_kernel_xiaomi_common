@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPLUS_LOCKING_STRATEGY
+	bool "Oplus UX-aware kernel locking strategy (mutex, rwsem, futex)"
+	depends on ANDROID_VENDOR_HOOKS && ANDROID_VENDOR_OEM_DATA && OPLUS_FEATURE_SCHED_ASSIST
+	default n
+	help
+	  Enables OnePlus 13 UX-aware waiter priority ordering and lock-holder
+	  UX inheritance across mutex, rw_semaphore, and futex waitlists.
+
+config OPLUS_LOCKING_OSQ
+	bool "Oplus UX-aware optimistic spin control for mutex and rwsem"
+	depends on OPLUS_LOCKING_STRATEGY
+	default y
+	help
+	  Extends optimistic spin budgets for UX tasks and prevents non-UX
+	  tasks from spinning when UX/RT tasks are waiting on a mutex or rwsem.
