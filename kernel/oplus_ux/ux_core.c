@@ -13,6 +13,7 @@
 #include <linux/sched/task.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/cgroup.h>
 #include <linux/kernfs.h>
 #include <linux/jiffies.h>
@@ -141,24 +142,21 @@ void set_im_flag_with_bit(int im_flag, struct task_struct *task)
 void oplus_set_ux_state_lock(struct task_struct *t, int ux_state,
 			     int inherit_type, bool need_lock_rq)
 {
-	struct rq *rq;
-	struct rq_flags flags;
+	unsigned long flags;
 	struct oplus_task_struct *ots;
-	bool need_lock_pi = (inherit_type != INHERIT_UX_PIFUTEX);
 
 	if (!t)
 		return;
 
-	if (need_lock_rq && need_lock_pi)
-		rq = task_rq_lock(t, &flags);
-	else if (need_lock_rq && !need_lock_pi)
-		rq = __task_rq_lock(t, &flags);
-	else
-		rq = task_rq(t);
-
 	ots = get_oplus_task_struct(t);
 	if (IS_ERR_OR_NULL(ots))
-		goto out;
+		return;
+
+	/*
+	 * Pure leaf lock on ots->ux_lock: avoids rq->__lock / pi_lock contention
+	 * with sched_walt and eliminates AB-BA deadlocks with locking/binder callers.
+	 */
+	raw_spin_lock_irqsave(&ots->ux_lock, flags);
 
 	if (inherit_type == -1) {
 		if (ux_state & SCHED_ASSIST_UX_MASK) {
@@ -196,10 +194,7 @@ void oplus_set_ux_state_lock(struct task_struct *t, int ux_state,
 	ots->ux_nice = ux_type_to_nice(ux_state);
 
 out:
-	if (need_lock_rq && need_lock_pi)
-		task_rq_unlock(rq, t, &flags);
-	else if (need_lock_rq && !need_lock_pi)
-		__task_rq_unlock(rq, &flags);
+	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
 }
 
 bool test_task_ux(struct task_struct *task)
@@ -366,6 +361,7 @@ static void init_oplus_task_struct_ctor(void *ptr)
 	struct oplus_task_struct *ots = ptr;
 
 	memset(ots, 0, sizeof(*ots));
+	raw_spin_lock_init(&ots->ux_lock);
 	atomic64_set(&ots->inherit_ux, 0);
 	ots->ux_priority = -1;
 	ots->ux_nice = -1;

@@ -16,6 +16,7 @@
 #include <linux/bitops.h>
 #include <linux/err.h>
 #include <linux/slab.h>
+#include <linux/spinlock_types.h>
 
 #define OTS_IDX				0
 #define UX_DEPTH_MAX			5
@@ -127,6 +128,7 @@ struct oplus_locking_info {
 
 struct oplus_task_struct {
 	struct task_struct *task;
+	raw_spinlock_t ux_lock;
 	atomic64_t inherit_ux;
 	u64 inherit_ux_start;
 	int ux_state;

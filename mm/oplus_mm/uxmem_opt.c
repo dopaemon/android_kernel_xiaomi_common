@@ -21,6 +21,8 @@
 #include <linux/cpufreq.h>
 #include <linux/kthread.h>
 #include <linux/delay.h>
+#include <linux/hardirq.h>
+#include <linux/irq_work.h>
 #include <linux/kasan.h>
 #include <linux/page_ref.h>
 #include <linux/vmstat.h>
@@ -31,7 +33,7 @@
 #include "oplus_mem_proc.h"
 
 #define UX_PAGE_POOL_NAME		"ux_page_pool_fillthread"
-#define MAX_UXMEM_POOL_ALLOC_RETRIES	5
+#define MAX_FILL_CONSECUTIVE_FAILS	4
 #define PARA_BUF_LEN			512
 #define KMALLOC_MAX_PAGES		8
 #define UXMEM_POOL_MAX_PAGES		2
@@ -59,6 +61,7 @@ static unsigned int page_pool_nr_pages[NUM_ORDERS];
 static struct ux_page_pool *pools[NUM_ORDERS];
 static struct task_struct *ux_page_pool_tsk;
 static wait_queue_head_t kworkthread_waitq;
+static struct irq_work ux_pool_wakeup_work;
 static unsigned int kworkthread_wait_flag;
 static bool ux_page_pool_enabled;
 static bool fillthread_enabled;
@@ -82,14 +85,24 @@ static int order_to_index(unsigned int order)
 	return -1;
 }
 
+static void ux_pool_wakeup_work_fn(struct irq_work *work)
+{
+	wake_up_interruptible(&kworkthread_waitq);
+}
+
 static void page_pool_wakeup_process(struct ux_page_pool *pool)
 {
 	if (unlikely(!ux_page_pool_enabled || !pool))
 		return;
 
-	if (fillthread_enabled) {
-		kworkthread_wait_flag = 1;
-		wake_up_interruptible(&kworkthread_waitq);
+	/*
+	 * Defer wake_up_interruptible via irq_work: fill_pcplist_from_uxmempool()
+	 * runs under pcp_spin_trylock, so calling try_to_wake_up() directly would
+	 * create a pcp->lock <-> rq->__lock AB-BA deadlock.
+	 */
+	if (READ_ONCE(fillthread_enabled) && !READ_ONCE(kworkthread_wait_flag)) {
+		WRITE_ONCE(kworkthread_wait_flag, 1);
+		irq_work_queue(&ux_pool_wakeup_work);
 	}
 }
 
@@ -135,22 +148,30 @@ static int ux_page_pool_fillthread(void *p)
 
 	while (!kthread_should_stop()) {
 		ret = wait_event_interruptible(kworkthread_waitq,
-					       kworkthread_wait_flag == 1 ||
+					       READ_ONCE(kworkthread_wait_flag) == 1 ||
 					       kthread_should_stop());
 		if (ret < 0 || kthread_should_stop())
 			continue;
 
-		kworkthread_wait_flag = 0;
+		WRITE_ONCE(kworkthread_wait_flag, 0);
 
 		for (i = 0; i < NUM_ORDERS; i++) {
 			pool = pools[i];
 			if (!pool)
 				continue;
 			for (j = 0; j < UX_POOL_MIGRATE_TYPES_SIZE; j++) {
+				int fail_cnt = 0;
+
 				while (READ_ONCE(pool->count[j]) < READ_ONCE(pool->high[j]) &&
+				       READ_ONCE(fillthread_enabled) &&
 				       !kthread_should_stop()) {
-					if (page_pool_fill(pool, j) < 0)
-						msleep_interruptible(20);
+					if (page_pool_fill(pool, j) < 0) {
+						if (++fail_cnt >= MAX_FILL_CONSECUTIVE_FAILS)
+							break;
+						msleep_interruptible(50);
+					} else {
+						fail_cnt = 0;
+					}
 				}
 			}
 		}
@@ -234,8 +255,7 @@ static int page_pool_fill(struct ux_page_pool *pool, int migratetype)
 
 static struct page *ux_page_pool_alloc_pages(unsigned int order, int migratetype)
 {
-	struct page *page = NULL;
-	int retries = 0;
+	struct page *page;
 	struct ux_page_pool *pool;
 	int order_ind = order_to_index(order);
 
@@ -249,13 +269,7 @@ static struct page *ux_page_pool_alloc_pages(unsigned int order, int migratetype
 	if (!pool)
 		return NULL;
 
-retry:
 	page = page_pool_remove(pool, migratetype);
-	if (!page && retries < MAX_UXMEM_POOL_ALLOC_RETRIES) {
-		retries++;
-		goto retry;
-	}
-
 	if (!page)
 		ux_pool_alloc_fail++;
 
@@ -323,12 +337,12 @@ static ssize_t ux_page_pool_write(struct file *file,
 	}
 
 	if (strstr(str, "fillthread_pause")) {
-		fillthread_enabled = false;
+		WRITE_ONCE(fillthread_enabled, false);
 		return len;
 	}
 
 	if (strstr(str, "fillthread_resume")) {
-		fillthread_enabled = true;
+		WRITE_ONCE(fillthread_enabled, true);
 		return len;
 	}
 
@@ -380,12 +394,11 @@ static inline bool current_is_key_task(void)
 {
 	unsigned long im_flag = oplus_get_im_flag(current);
 
+	/* Strict O(1) check only: never take cgroup/RCU/strcmp on page-alloc hotpath */
 	return test_task_ux(current) ||
-	       test_bit(IM_FLAG_SURFACEFLINGER, &im_flag) ||
-	       test_bit(IM_FLAG_SYSTEMSERVER_PID, &im_flag) ||
-	       ta_task(current) ||
 	       rt_task(current) ||
-	       (current->flags & PF_WQ_WORKER);
+	       test_bit(IM_FLAG_SURFACEFLINGER, &im_flag) ||
+	       test_bit(IM_FLAG_SYSTEMSERVER_PID, &im_flag);
 }
 
 static void get_page_from_uxmempool(void *data, gfp_t gfp_mask, int order,
@@ -480,6 +493,9 @@ static void fill_pcplist_from_uxmempool(void *data, unsigned int order,
 					int migratetype, struct list_head *list)
 {
 	struct page *page = NULL;
+
+	if (in_interrupt() || irqs_disabled())
+		return;
 
 	if (current_is_key_task() && !in_dma32_zone(pcp))
 		page = ux_page_pool_alloc_pages(order, migratetype);
@@ -635,12 +651,13 @@ static int ux_page_pool_init(void)
 
 	ux_page_pool_enabled = true;
 	init_waitqueue_head(&kworkthread_waitq);
+	init_irq_work(&ux_pool_wakeup_work, ux_pool_wakeup_work_fn);
 	ux_page_pool_tsk = kthread_run(ux_page_pool_fillthread, NULL, UX_PAGE_POOL_NAME);
 	if (IS_ERR_OR_NULL(ux_page_pool_tsk)) {
 		pr_err("failed to start %s\n", UX_PAGE_POOL_NAME);
 		ux_page_pool_tsk = NULL;
 	} else {
-		fillthread_enabled = true;
+		WRITE_ONCE(fillthread_enabled, true);
 		page_pool_wakeup_process(pools[0]);
 	}
 
@@ -692,7 +709,8 @@ static void __exit uxmem_opt_exit(void)
 {
 	unregister_uxmem_opt_vendor_hooks();
 	ux_page_pool_enabled = false;
-	fillthread_enabled = false;
+	WRITE_ONCE(fillthread_enabled, false);
+	irq_work_sync(&ux_pool_wakeup_work);
 	if (ux_page_pool_tsk)
 		kthread_stop(ux_page_pool_tsk);
 	proc_remove(ux_page_pool_entry);

@@ -137,6 +137,7 @@ static inline bool is_frozen_tg(struct task_struct *task)
 	       freezing(task->group_leader);
 }
 
+bool hans_is_ready(void);
 int hans_report(enum message_type type, int caller_pid, int caller_uid,
 		int target_pid, int target_uid, const char *rpc_name, int code);
 void hans_network_cmd_parse(uid_t uid, int persistent, enum pkg_cmd cmd);

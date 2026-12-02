@@ -1404,15 +1404,14 @@ static bool select_fgtodo_or_proctodo_work(struct binder_proc *proc,
 	int proc_w_type = 0;
 	bool proc_todo_empty = false;
 
-	if (IS_ERR_OR_NULL(fg_work) || IS_ERR_OR_NULL(proc_work) || IS_ERR_OR_NULL(proc)
-		|| IS_ERR_OR_NULL(obp)) {
-		oplus_binder_debug(LOG_FG_LIST_LVL0, "select_work default, fg_w or proc_w or proc null return\n");
+	if (IS_ERR_OR_NULL(fg_work) || IS_ERR_OR_NULL(proc) || IS_ERR_OR_NULL(obp)) {
+		oplus_binder_debug(LOG_FG_LIST_LVL0, "select_work default, fg_w or proc null return\n");
 		binder_ux_state_systrace(current, (thread ? thread->task : NULL),
 			STATE_FG_WORK_PROC_NULL, LOG_BINDER_SYSTRACE_LVL0, NULL, proc);
 		return false;
 	}
 
-	if (list_empty(&proc->todo)) {
+	if (list_empty(&proc->todo) || IS_ERR_OR_NULL(proc_work)) {
 		select_fg = true;
 		proc_todo_empty = true;
 		save_fglist_debug_info(proc, ITEM_SELECT_FG_PROC_EMPTY, false);
@@ -1478,7 +1477,7 @@ end:
 	oplus_binder_debug(LOG_FG_LIST_LVL0, "proc[%d: %s] select_fg: %d, fg_count: %d, fg_w_seq: %lld, \
 		proc_w_seq: %lld proc_w_type: %d, continuous_fg: %d, proc_todo_empty: %d fg_work: %px, proc_work: %px\n",
 		proc->tsk->pid, proc->tsk->comm, select_fg, obp->fg_count, fg_w_seq, proc_w_seq,
-		proc_work->type, obp->continuous_fg, proc_todo_empty, fg_work, proc_work);
+		proc_work ? (int)proc_work->type : -1, obp->continuous_fg, proc_todo_empty, fg_work, proc_work);
 
 	return select_fg;
 }
@@ -1542,7 +1541,7 @@ static inline void binder_select_fg_worklist_ilocked(struct list_head **list,
 		return;
 	}
 	fg_work = list_first_entry(fg_todo, struct binder_work, entry);
-	proc_work = list_first_entry(&proc->todo, struct binder_work, entry);
+	proc_work = list_first_entry_or_null(&proc->todo, struct binder_work, entry);
 	select_fg = select_fgtodo_or_proctodo_work(proc,
 		fg_work, proc_work, thread, obp);
 

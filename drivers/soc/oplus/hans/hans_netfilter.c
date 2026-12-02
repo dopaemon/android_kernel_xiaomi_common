@@ -244,7 +244,7 @@ static unsigned int hans_nf_ipv4v6_in(void *priv, struct sk_buff *skb,
 	bool found;
 	struct net_device *dev = NULL;
 
-	if (!skb || !skb->len || !state)
+	if (unlikely(!hans_is_ready()) || !skb || !skb->len || !state)
 		return NF_ACCEPT;
 
 	if (state->hook == NF_INET_LOCAL_IN)

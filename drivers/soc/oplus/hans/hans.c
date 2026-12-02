@@ -71,6 +71,11 @@ static void hans_kern_support_cgrpv2(void)
 	pr_info("hans support cgroupv2\n");
 }
 
+bool hans_is_ready(void)
+{
+	return atomic_read(&hans_deamon_port) != -1;
+}
+
 /*
  * Netlink report function to tell HANS native daemon unfreeze process info.
  */

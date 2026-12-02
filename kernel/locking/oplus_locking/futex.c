@@ -8,6 +8,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/sched/cputime.h>
 #include <linux/sched/task.h>
 #include <linux/hrtimer.h>
@@ -20,12 +21,6 @@
 #include "../../sched/sched.h"
 #include "../../futex/futex.h"
 #include "locking_main.h"
-
-#define oplus_preempt_enable_no_resched()	\
-do {						\
-	barrier();				\
-	preempt_count_dec();			\
-} while (0)
 
 #define FUTEX_WAIT_NOTIFY_WAITER		15
 #define FUTEX_WAITER_TOLERATE_THRESHOLD		200000000ULL /* 200ms */
@@ -229,9 +224,11 @@ static void android_vh_do_futex_handler(void *unused, int cmd,
 	case FUTEX_WAIT:
 	case FUTEX_WAIT_BITSET:
 		if (uaddr2 && (oplus_locking_thread_info_ctrl || curr_is_ux_thread_nolimit())) {
-			oplus_preempt_enable_no_resched();
-			copy_result = copy_from_user(&info, uaddr2, sizeof(info));
-			preempt_disable();
+			/*
+			 * Called inside trace_android_vh_do_futex (RCU-sched atomic context).
+			 * Never touch preempt_count or sleep/page-fault on arbitrary uaddr2.
+			 */
+			copy_result = copy_from_user_nofault(&info, uaddr2, sizeof(info));
 			if (copy_result)
 				return;
 
@@ -255,9 +252,7 @@ static void android_vh_do_futex_handler(void *unused, int cmd,
 					grp_idx = get_lock_stats_grp_idx(current);
 					info.inform_user |= grp_idx;
 
-					oplus_preempt_enable_no_resched();
-					copy_result = copy_to_user(uaddr2, &info, sizeof(info));
-					preempt_disable();
+					copy_result = copy_to_user_nofault(uaddr2, &info, sizeof(info));
 					if (copy_result)
 						return;
 				}
@@ -353,23 +348,20 @@ static void android_vh_alter_futex_plist_add_handler(void *unused,
 
 #ifdef CONFIG_SCHEDSTATS
 	if (first_normal_waiter) {
-		struct rq *rq;
-		struct rq_flags rf;
-		struct sched_statistics *se_stst;
-		u64 sleep_start, delta;
+		struct sched_statistics *se_stst = __schedstats_from_se(&first_normal_waiter->se);
+		u64 sleep_start = READ_ONCE(se_stst->sleep_start);
 
-		rq = task_rq_lock(first_normal_waiter, &rf);
-		se_stst = __schedstats_from_se(&first_normal_waiter->se);
-		sleep_start = se_stst->sleep_start;
+		/*
+		 * Called with hb->lock held: read sleep_start locklessly instead of
+		 * taking task_rq_lock() to avoid hb->lock <-> pi_lock/rq_lock inversion.
+		 */
 		if (sleep_start) {
-			update_rq_clock(rq);
-			delta = rq_clock(rq) - sleep_start;
-			if ((s64)delta > (s64)FUTEX_WAITER_TOLERATE_THRESHOLD) {
-				task_rq_unlock(rq, first_normal_waiter, &rf);
+			u64 now = sched_clock();
+
+			if (now > sleep_start &&
+			    (now - sleep_start) > FUTEX_WAITER_TOLERATE_THRESHOLD)
 				return;
-			}
 		}
-		task_rq_unlock(rq, first_normal_waiter, &rf);
 	}
 #endif
 

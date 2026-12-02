@@ -62,17 +62,20 @@ rwsem_owner_flags(struct rw_semaphore *sem, unsigned long *pflags)
 	return (struct task_struct *)(owner & ~RWSEM_OWNER_FLAGS_MASK);
 }
 
-static bool rwsem_list_add_ux(struct list_head *entry, struct list_head *head)
+static bool rwsem_list_add_ux(struct list_head *entry, struct list_head *head,
+			      bool skip_first)
 {
-	struct list_head *pos = NULL, *n = NULL;
+	struct list_head *pos, *n;
 	struct rwsem_waiter *waiter, *ux_waiter;
 
 	if (!entry || !head)
 		return false;
 
 	ux_waiter = list_entry(entry, struct rwsem_waiter, list);
+	pos = (skip_first && !list_empty(head)) ? head->next->next : head->next;
 
-	list_for_each_safe(pos, n, head) {
+	for (; pos != head; pos = n) {
+		n = pos->next;
 		waiter = list_entry(pos, struct rwsem_waiter, list);
 		if (!waiter->task)
 			continue;
@@ -100,7 +103,8 @@ static void rwsem_set_inherit_ux(struct rw_semaphore *sem)
 		return;
 	owner = rwsem_owner_flags(sem, &flags);
 
-	if ((is_ux || is_rt) && owner && !test_inherit_ux(owner, INHERIT_UX_RWSEM)) {
+	if ((is_ux || is_rt) && owner && !(owner->flags & PF_EXITING) &&
+	    !test_inherit_ux(owner, INHERIT_UX_RWSEM)) {
 		inherit_type = is_ux ? oplus_get_ux_state(current) : SA_TYPE_LIGHT;
 		cond_trace_printk(locking_opt_debug(LK_DEBUG_FTRACE),
 			"task:%s pid:%d rt:%d set rwsem owner ux type=%d\n",
@@ -164,10 +168,7 @@ static void __android_vh_alter_rwsem_list_add_handler(struct rwsem_waiter *waite
 	if (!handoff_set && !list_empty(&sem->wait_list))
 		handoff_set = rwsem_first_waiter(sem)->handoff_set;
 
-	if (handoff_set && !list_empty(&sem->wait_list))
-		ret = rwsem_list_add_ux(&waiter->list, sem->wait_list.next);
-	else
-		ret = rwsem_list_add_ux(&waiter->list, &sem->wait_list);
+	ret = rwsem_list_add_ux(&waiter->list, &sem->wait_list, handoff_set);
 
 	if (ret)
 		*already_on_list = true;

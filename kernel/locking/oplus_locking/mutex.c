@@ -67,7 +67,8 @@ static void mutex_set_inherit_ux(struct mutex *lock, struct task_struct *task)
 	is_rt = rt_prio(task->prio);
 	owner = oplus_mutex_owner(lock);
 
-	if ((is_ux || is_rt) && owner && !test_inherit_ux(owner, INHERIT_UX_MUTEX)) {
+	if ((is_ux || is_rt) && owner && !(owner->flags & PF_EXITING) &&
+	    !test_inherit_ux(owner, INHERIT_UX_MUTEX)) {
 		if (is_ux)
 			set_inherit_ux(owner, INHERIT_UX_MUTEX,
 				       oplus_get_ux_depth(task),

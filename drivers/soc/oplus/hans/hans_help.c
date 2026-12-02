@@ -56,6 +56,9 @@ void hans_binder_trans_handler(void *data, struct binder_proc *target_proc,
 	int i = 0;
 	int j = 0;
 
+	if (unlikely(!hans_is_ready()))
+		return;
+
 	if (!(tr->flags & TF_ONE_WAY) &&
 	    target_proc && target_proc->tsk && proc && proc->tsk &&
 	    (task_uid(target_proc->tsk).val > MIN_USERAPP_UID) &&
@@ -114,6 +117,9 @@ void hans_binder_reply_handler(void *data, struct binder_proc *target_proc,
 			       struct binder_thread *thread,
 			       struct binder_transaction_data *tr)
 {
+	if (unlikely(!hans_is_ready()))
+		return;
+
 	if (target_proc && target_proc->tsk && proc && proc->tsk &&
 	    (task_uid(target_proc->tsk).val <= MAX_SYSTEM_UID) &&
 	    (proc->pid != target_proc->pid) &&
@@ -134,7 +140,7 @@ void hans_binder_alloc_handler(void *data, size_t size, size_t *free_async_space
 	int target_pid = -1;
 	int target_uid = -1;
 
-	if (!free_async_space)
+	if (unlikely(!hans_is_ready()) || !free_async_space)
 		return;
 
 	alloc = container_of(free_async_space, struct binder_alloc, free_async_space);
@@ -163,7 +169,7 @@ void hans_binder_alloc_handler(void *data, size_t size, size_t *free_async_space
 void hans_send_signal_handler(void *data, int sig, struct task_struct *killer,
 			      struct task_struct *dst)
 {
-	if (!dst || !killer)
+	if (unlikely(!hans_is_ready()) || !dst || !killer)
 		return;
 
 	if (is_frozen_tg(dst) &&
