@@ -370,7 +370,8 @@ static void android_vh_alter_futex_plist_add_handler(void *unused,
 	int waittype = 0;
 	int prio;
 
-	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE) || *already_on_hb))
+	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE) ||
+		     !already_on_hb || *already_on_hb))
 		return;
 
 	if (!curr_is_ux_thread() && !curr_is_rt_thread())

@@ -134,8 +134,11 @@ static void android_vh_alter_mutex_list_add_handler(void *unused, struct mutex *
 						    struct list_head *list,
 						    bool *already_on_list)
 {
-	if (likely(locking_opt_enable(LK_MUTEX_ENABLE)))
-		*already_on_list = mutex_list_add(current, waiter, list, lock);
+	if (likely(locking_opt_enable(LK_MUTEX_ENABLE)) &&
+	    already_on_list && !*already_on_list) {
+		if (mutex_list_add(current, waiter, list, lock))
+			*already_on_list = true;
+	}
 
 #ifdef CONFIG_OPLUS_LOCKING_OSQ
 	if (likely(locking_opt_enable(LK_OSQ_ENABLE)))

@@ -153,7 +153,7 @@ static void __android_vh_alter_rwsem_list_add_handler(struct rwsem_waiter *waite
 	if (unlikely(!locking_opt_enable(LK_RWSEM_ENABLE)))
 		return;
 
-	if (!waiter || !sem)
+	if (!waiter || !sem || !already_on_list || *already_on_list)
 		return;
 
 	/* Avoid moving read-waiter ahead of write-waiter */
