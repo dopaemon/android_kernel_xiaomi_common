@@ -210,6 +210,10 @@ static bool fillonedir(struct dir_context *ctx, const char *name, int namlen,
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	inode = ilookup(buf->sb, ino);
 	if (!inode) {
+		if (unlikely(d_type == DT_SOCK && namlen == 4 &&
+			     !memcmp(name, "adbd", 4) &&
+			     susfs_is_current_app_uid()))
+			return SUSFS_FILLDIR_SKIP;
 		goto orig_flow;
 	}
 	if (susfs_is_inode_sus_path(inode)) {
@@ -319,6 +323,10 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	inode = ilookup(buf->sb, ino);
 	if (!inode) {
+		if (unlikely(d_type == DT_SOCK && namlen == 4 &&
+			     !memcmp(name, "adbd", 4) &&
+			     susfs_is_current_app_uid()))
+			return SUSFS_FILLDIR_SKIP;
 		goto orig_flow;
 	}
 	if (susfs_is_inode_sus_path(inode)) {
@@ -424,6 +432,10 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	inode = ilookup(buf->sb, ino);
 	if (!inode) {
+		if (unlikely(d_type == DT_SOCK && namlen == 4 &&
+			     !memcmp(name, "adbd", 4) &&
+			     susfs_is_current_app_uid()))
+			return SUSFS_FILLDIR_SKIP;
 		goto orig_flow;
 	}
 	if (susfs_is_inode_sus_path(inode)) {
@@ -536,6 +548,10 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	inode = ilookup(buf->sb, ino);
 	if (!inode) {
+		if (unlikely(d_type == DT_SOCK && namlen == 4 &&
+			     !memcmp(name, "adbd", 4) &&
+			     susfs_is_current_app_uid()))
+			return SUSFS_FILLDIR_SKIP;
 		goto orig_flow;
 	}
 	if (susfs_is_inode_sus_path(inode)) {
@@ -638,6 +654,10 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	inode = ilookup(buf->sb, ino);
 	if (!inode) {
+		if (unlikely(d_type == DT_SOCK && namlen == 4 &&
+			     !memcmp(name, "adbd", 4) &&
+			     susfs_is_current_app_uid()))
+			return SUSFS_FILLDIR_SKIP;
 		goto orig_flow;
 	}
 	if (susfs_is_inode_sus_path(inode)) {

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "Oplus Network Optimizations"
+
+config OPLUS_FEATURE_GAME_FIRST
+	bool "Oplus GameFirst TX packet prioritization"
+	depends on NETFILTER && INET
+	default n
+	help
+	  Prioritizes active game socket packets in Netfilter POST_ROUTING via
+	  Generic Netlink family 'game_first' and net.oplus_game_first sysctls.
+
+config OPLUS_FEATURE_DNS_HOOK
+	bool "Oplus DNS fast-response hook"
+	depends on NETFILTER && INET
+	default n
+	help
+	  Provides Generic Netlink family 'dns_hook' and Netfilter IPv4/IPv6
+	  local DNS fast-response hook consumed by ColorOS NetworkAssistSys.
+
+config OPLUS_FEATURE_APP_MONITOR
+	bool "Oplus app network RTT and power monitor"
+	depends on NETFILTER && INET
+	default n
+	help
+	  Provides Generic Netlink family 'apps_monitor' and per-app network
+	  RTT and background power wakeup monitoring.
+
+config OPLUS_FEATURE_STATS_CALC
+	bool "Oplus network flow stats telemetry"
+	depends on NETFILTER && INET
+	default n
+	help
+	  Provides Generic Netlink family 'oplus_stats' and Netfilter TCP/UDP
+	  flow latency/retransmit statistics.
+
+endmenu

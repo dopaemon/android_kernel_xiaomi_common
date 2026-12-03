@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "Oplus Storage Optimizations"
+
+config OPLUS_FEATURE_IO_PRIORITY
+	bool "Oplus UX-aware I/O priority booster"
+	depends on BLOCK
+	default n
+	help
+	  Automatically promotes small read/write and metadata BIOs submitted
+	  by UX, foreground, and top-app threads to RT I/O priority class via
+	  android_vh_check_set_ioprio.
+
+config OPLUS_FEATURE_UFS_FASTDISCARD
+	bool "Oplus UFS multi-segment UNMAP (FastDiscard)"
+	depends on SCSI && BLK_DEV_SD
+	default n
+	help
+	  Supports multi-segment SCSI UNMAP commands for UFS storage via
+	  android_vh_sd_{init,setup}_unmap_multi_segment, controlled through
+	  /proc/ufs_feature/fastdiscard_en.
+
+config OPLUS_FEATURE_RESCTRL
+	bool "Oplus storage IO cost and latency telemetry (/proc/oplus_resctrl)"
+	depends on BLOCK
+	default n
+	help
+	  Provides /proc/oplus_resctrl/* I/O latency distribution and userdata
+	  throughput telemetry consumed by ColorOS oplus-services and resctrl.
+
+endmenu

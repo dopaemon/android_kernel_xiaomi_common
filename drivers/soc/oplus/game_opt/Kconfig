@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPLUS_FEATURE_GAME_OPT
+	bool "Oplus Game Optimization framework (/proc/game_opt)"
+	depends on CPU_FREQ && PROC_FS
+	default n
+	help
+	  Ports the KMI-safe OnePlus 13 /proc/game_opt framework for ColorOS
+	  oiface / GameSpace telemetry, render-thread tracking, frame load
+	  accounting, and cpufreq QoS hints while preserving sched-walt.ko
+	  restricted vendor hook ownership.

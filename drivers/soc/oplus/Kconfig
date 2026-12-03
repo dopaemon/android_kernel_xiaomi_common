@@ -2,5 +2,8 @@
 menu "Oplus SoC drivers"
 
 source "drivers/soc/oplus/hans/Kconfig"
+source "drivers/soc/oplus/storage/Kconfig"
+source "drivers/soc/oplus/network/Kconfig"
+source "drivers/soc/oplus/game_opt/Kconfig"
 
 endmenu
