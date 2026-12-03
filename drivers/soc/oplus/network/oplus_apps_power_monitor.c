@@ -490,7 +490,7 @@ static void report_timer_init(void)
 {
 	printk("[app_monitor]:report_timer_init\n");
 	timer_setup(&apps_monitor_report_timer,
-		    (void *)apps_monitor_report_timer_function, 0);
+		    apps_monitor_report_timer_function, TIMER_DEFERRABLE);
 }
 static void report_timer_start(void)
 {

@@ -25,6 +25,7 @@
 
 #define UFS_FEATURE_DIR "ufs_feature"
 #define FASTDISCARD_DIR "fastdiscard_en"
+#define FASTDISCARD_ENABLE_DIR "fastdiscard_enable"
 #define MULTI_DISCARD_SEGMENTS_DIR "dev_max_discard_segments"
 #define OPLUS_MAX_UNMAP_SEGMENTS ((PAGE_SIZE - 8) / 16)
 
@@ -85,7 +86,7 @@ static const struct proc_ops multi_discard_segments_proc_ops = {
 static int __init proc_oplus_ufs_fastdiscard_init(void)
 {
 	struct proc_dir_entry *oplus_ufs_feature, *oplus_fastdiscard,
-		*oplus_multi_discard_segments;
+		*oplus_fastdiscard_enable, *oplus_multi_discard_segments;
 
 	oplus_ufs_feature = proc_mkdir(UFS_FEATURE_DIR, NULL);
 	if (!oplus_ufs_feature)
@@ -94,6 +95,13 @@ static int __init proc_oplus_ufs_fastdiscard_init(void)
 	oplus_fastdiscard = proc_create(FASTDISCARD_DIR, 0644,
 		oplus_ufs_feature, &fastdiscard_proc_ops);
 	if (!oplus_fastdiscard) {
+		remove_proc_subtree(UFS_FEATURE_DIR, NULL);
+		return -ENOMEM;
+	}
+
+	oplus_fastdiscard_enable = proc_create(FASTDISCARD_ENABLE_DIR, 0644,
+		oplus_ufs_feature, &fastdiscard_proc_ops);
+	if (!oplus_fastdiscard_enable) {
 		remove_proc_subtree(UFS_FEATURE_DIR, NULL);
 		return -ENOMEM;
 	}

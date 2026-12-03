@@ -740,7 +740,7 @@ static int is_need_period_timer(void)
 
 static void apps_monitor_timer_init(void)
 {
-	timer_setup(&apps_monitor_timer, apps_monitor_timer_function, 0);
+	timer_setup(&apps_monitor_timer, apps_monitor_timer_function, TIMER_DEFERRABLE);
 	apps_monitor_timer.expires = jiffies + rrt_period_report_timer * TIMER_EXPIRES;
 	add_timer(&apps_monitor_timer);
 }

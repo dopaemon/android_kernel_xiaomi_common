@@ -33,4 +33,12 @@ config OPLUS_FEATURE_STATS_CALC
 	  Provides Generic Netlink family 'oplus_stats' and Netfilter TCP/UDP
 	  flow latency/retransmit statistics.
 
+config OPLUS_FEATURE_LINKPOWER
+	bool "Oplus LinkPower network wakeup and socket monitor"
+	depends on NETFILTER && INET && KPROBES
+	default n
+	help
+	  Provides Generic Netlink family 'linkpower' consumed by ColorOS
+	  LinkPowerService / OAppNetControlService (OAppNetworkMonitor).
+
 endmenu
