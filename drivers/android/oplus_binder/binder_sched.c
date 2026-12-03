@@ -134,7 +134,7 @@ static inline struct oplus_binder_struct *get_oplus_binder_struct(
 	}
 
 	obs = (struct oplus_binder_struct *)(t->android_oem_data1);
-	if (!alloc) {
+	if (!alloc || !IS_ERR_OR_NULL(obs)) {
 		trace_binder_get_obs(t, obs, alloc, "no alloc");
 		return obs;
 	} else {
@@ -175,7 +175,7 @@ static inline struct oplus_binder_proc *get_oplus_binder_proc(
 	}
 
 	obp = (struct oplus_binder_proc *)(proc->android_oem_data1);
-	if (!alloc) {
+	if (!alloc || !IS_ERR_OR_NULL(obp)) {
 		return obp;
 	} else {
 		obp = alloc_oplus_binder_proc();
@@ -216,7 +216,7 @@ void set_task_async_ux_enable(pid_t pid, int enable)
 	if (unlikely(!g_async_ux_enable)) {
 		return;
 	}
-	if (enable >= ASYNC_UX_ENABLE_MAX) {
+	if (enable < 0 || enable >= ASYNC_UX_ENABLE_MAX) {
 		trace_binder_set_get_ux(task, pid, enable, "set, enable error");
 		return;
 	}
@@ -260,6 +260,7 @@ bool get_task_async_ux_enable(pid_t pid)
 	struct task_struct *task = NULL;
 	struct oplus_task_struct *ots = NULL;
 	int enable = 0;
+	bool rcu_lock = false;
 
 	if (unlikely(!g_async_ux_enable)) {
 		return false;
@@ -272,20 +273,25 @@ bool get_task_async_ux_enable(pid_t pid)
 			trace_binder_set_get_ux(task, pid, enable, "get, pid error");
 			return false;
 		}
+		rcu_read_lock();
+		rcu_lock = true;
 		task = find_task_by_vpid(pid);
 		if (IS_ERR_OR_NULL(task)) {
 			trace_binder_set_get_ux(NULL, pid, enable, "get, task null");
-			return false;
+			goto out;
 		}
 	}
 
 	ots = get_oplus_task_struct(task);
 	if (IS_ERR_OR_NULL(ots)) {
 		trace_binder_set_get_ux(task, pid, enable, "get, ots null");
-		return false;
+		goto out;
 	}
 	enable = ots->binder_async_ux_enable;
 	trace_binder_set_get_ux(task, pid, enable, "get end");
+out:
+	if (rcu_lock)
+		rcu_read_unlock();
 	return enable;
 }
 
@@ -295,20 +301,26 @@ void get_all_tasks_async_ux_enable(void)
 	struct task_struct *t = NULL;
 	struct oplus_task_struct *ots = NULL;
 	bool async_ux_task = false;
+	int printed = 0;
 
+	rcu_read_lock();
 	for_each_process_thread(p, t) {
 		ots = get_oplus_task_struct(t);
 		if (IS_ERR_OR_NULL(ots)) {
-			pr_info("[async_ux_tasks] ots err, pid=%d tgid=%d comm=%s async_ux_enable=unknown\n",
+			pr_debug("[async_ux_tasks] ots err, pid=%d tgid=%d comm=%s async_ux_enable=unknown\n",
 				t->pid, t->tgid, t->comm);
 			trace_binder_set_get_ux(t, INVALID_VALUE, INVALID_VALUE, "[async_ux_tasks] ots err");
 		} else if (ots->binder_async_ux_enable) {
 			async_ux_task = true;
-			pr_info("[async_ux_tasks] pid=%d tgid=%d comm=%s async_ux_enable=%d\n",
-				t->pid, t->tgid, t->comm, ots->binder_async_ux_enable);
+			if (printed < 64) {
+				pr_info("[async_ux_tasks] pid=%d tgid=%d comm=%s async_ux_enable=%d\n",
+					t->pid, t->tgid, t->comm, ots->binder_async_ux_enable);
+				printed++;
+			}
 			trace_binder_set_get_ux(t, INVALID_VALUE, ots->binder_async_ux_enable, "[async_ux_tasks]");
 		}
 	}
+	rcu_read_unlock();
 	if (!async_ux_task) {
 		pr_info("[async_ux_tasks] no async_ux task\n");
 		trace_binder_set_get_ux(NULL, INVALID_VALUE, INVALID_VALUE,
@@ -560,15 +572,17 @@ static void save_fglist_debug_info(struct binder_proc *proc,
 	}
 
 	if (fg_debug_pid != fg_debug_pid_pre) {
+		rcu_read_lock();
 		pre_task = find_task_by_vpid(fg_debug_pid_pre);
 		oplus_binder_debug(LOG_FG_LIST_LVL0, "[BINDER_FG] [pre %d: %s] sync_ux_nothread = %d \
 			add_to_fg = %d select_fg = %d select_proc = %d select_fg_directly = %d \
 			fg_works_overflow = %d select_fg_comp_seq = %d select_proc_comp_seq = %d \
 			select_fg_proc_empty = %d select_proc_when_ux = %d select_proc_when_async = %d\n",
-			fg_debug_pid_pre, (pre_task ? pre_task->comm : NULL), sync_ux_nothread, add_to_fg,
+			fg_debug_pid_pre, (pre_task ? pre_task->comm : "null"), sync_ux_nothread, add_to_fg,
 			select_fg, select_proc, select_fg_directly, fg_works_overflow,
 			select_fg_comp_seq, select_proc_comp_seq,
 			select_fg_proc_empty, select_proc_when_ux, select_proc_when_async);
+		rcu_read_unlock();
 
 		fg_debug_pid_pre = fg_debug_pid;
 		sync_ux_nothread = 0;
@@ -779,7 +793,7 @@ void binder_ux_state_systrace(struct task_struct *from, struct task_struct *targ
 				ux_depth = oplus_get_ux_depth(target);
 			}
 			if (proc) {
-				proc_pid = proc->tsk->pid;
+				proc_pid = proc->tsk ? proc->tsk->pid : proc->pid;
 				waiting_threads = list_count(&proc->waiting_threads, 0);
 				requested_threads = proc->requested_threads;
 				requested_threads_started = proc->requested_threads_started;
@@ -869,7 +883,7 @@ static void sync_binder_set_inherit_ux(struct task_struct *thread_task, struct t
 		return;
 	}
 	if (from_task && test_set_inherit_ux(from_task)) {
-		inherit_ux = oplus_get_inherit_ux(thread_task);
+		inherit_ux = oplus_get_inherit_ux(thread_task) & 0xffULL;
 		if (!test_inherit_ux(thread_task, INHERIT_UX_BINDER)) {
 			set_inherit_ux(thread_task, INHERIT_UX_BINDER, from_depth, from_state);
 			set_sync_t_ux_state(t, true, true, is_servicemg);
@@ -894,7 +908,7 @@ static void sync_binder_set_inherit_ux(struct task_struct *thread_task, struct t
 			}
 		}
 	}  else if (from_task && test_task_is_rt(from_task)) { /* rt trans can be set as ux if binder thread is cfs class */
-		inherit_ux = oplus_get_inherit_ux(thread_task);
+		inherit_ux = oplus_get_inherit_ux(thread_task) & 0xffULL;
 		if (!test_inherit_ux(thread_task, INHERIT_UX_BINDER)) {
 			set_inherit_ux(thread_task, INHERIT_UX_BINDER, from_depth, SA_TYPE_HEAVY);
 			set_sync_t_ux_state(t, true, true, is_servicemg);
@@ -1115,6 +1129,10 @@ void android_vh_binder_wait_for_work_handler(void *unused,
 		return;
 
 	if (do_proc_work) {
+		struct oplus_task_struct *ots = get_oplus_task_struct(tsk->task);
+
+		if (!IS_ERR_OR_NULL(ots))
+			ots->binder_thread_node = NULL;
 		trace_binder_ux_task(1, INVALID_VALUE, INVALID_VALUE, tsk->task, INVALID_VALUE,
 			NULL, NULL, "sync_ux unset wait_for_work");
 		binder_unset_inherit_ux(tsk->task, SYNC_OR_ASYNC_UNSET, NULL, proc);
@@ -1209,7 +1227,7 @@ static void set_binder_thread_node(struct binder_transaction *t,
 	struct binder_node *node = NULL;
 	bool set_node = false;
 
-	if (unlikely(!g_sched_enable) || unlikely(!g_async_ux_enable) || (!g_set_last_async_ux)) {
+	if (!reset && (unlikely(!g_sched_enable) || unlikely(!g_async_ux_enable) || (!g_set_last_async_ux))) {
 		return;
 	}
 	if (sync) {	/* don't use t->flags here because t maybe NULL */
@@ -1225,9 +1243,8 @@ static void set_binder_thread_node(struct binder_transaction *t,
 	ots = get_oplus_task_struct(task);
 	if (!IS_ERR_OR_NULL(ots)) {
 		oplus_binder_debug(LOG_TRACK_ASYNC_NODE, "before, thread(pid:%d tgid:%d comm:%s) sync:%d, reset:%d \
-			ots_node:[%d has_async:%d], node:[%d has_async:%d] t:%d\n",
-			task->pid, task->tgid, task->comm, sync, reset, ots->binder_thread_node ? ots->binder_thread_node->debug_id : 0,
-			ots->binder_thread_node ? ots->binder_thread_node->has_async_transaction : 0,
+			ots_node:%px, node:[%d has_async:%d] t:%d\n",
+			task->pid, task->tgid, task->comm, sync, reset, ots->binder_thread_node,
 			node ? node->debug_id : 0, node ? node->has_async_transaction : 0, t ? t->debug_id : 0);
 		if (reset) {
 			ots->binder_thread_node = NULL;
@@ -1239,9 +1256,8 @@ static void set_binder_thread_node(struct binder_transaction *t,
 			trace_set_thread_node(task, node, sync, "async set");
 		}
 		oplus_binder_debug(LOG_TRACK_ASYNC_NODE, "after, thread(pid:%d tgid:%d comm:%s) sync:%d, reset:%d \
-			ots_node:[%d has_async:%d], node:[%d has_async:%d], set_node:%d t:%d\n",
-			task->pid, task->tgid, task->comm, sync, reset, ots->binder_thread_node ? ots->binder_thread_node->debug_id : 0,
-			ots->binder_thread_node ? ots->binder_thread_node->has_async_transaction : 0,
+			ots_node:%px, node:[%d has_async:%d], set_node:%d t:%d\n",
+			task->pid, task->tgid, task->comm, sync, reset, ots->binder_thread_node,
 			node ? node->debug_id : 0, node ? node->has_async_transaction : 0, set_node, t ? t->debug_id : 0);
 	} else {
 		trace_set_thread_node(task, NULL, sync, "ots null");
@@ -1270,7 +1286,8 @@ static void android_vh_binder_transaction_received_handler(void *unused,
 	if (unlikely(!g_sched_enable) || unlikely(!g_async_ux_enable)) {
 		return;
 	}
-	if(sync_insert_queue && !strncmp(proc->tsk->comm, SYSTEM_SERVER_NAME, TASK_COMM_LEN)) {
+	if (sync_insert_queue && proc && proc->tsk &&
+	    !strncmp(proc->tsk->comm, SYSTEM_SERVER_NAME, TASK_COMM_LEN)) {
 		if(t->debug_id == insert_limit[NUM_INSERT_ID1]) {
 			insert_limit[NUM_INSERT_ID1] = 0;
 		} else if (t->debug_id == insert_limit[NUM_INSERT_ID2]) {
@@ -1286,11 +1303,7 @@ static void android_vh_binder_transaction_received_handler(void *unused,
 static void android_vh_binder_buffer_release_handler(void *unused,
 	struct binder_proc *proc, struct binder_thread *thread, struct binder_buffer *buffer, bool has_transaction)
 {
-	if (unlikely(!g_sched_enable) || unlikely(!g_async_ux_enable)) {
-		return;
-	}
-
-	if (IS_ERR_OR_NULL(thread) || IS_ERR_OR_NULL(thread->task)) {
+	if (IS_ERR_OR_NULL(thread) || IS_ERR_OR_NULL(thread->task) || IS_ERR_OR_NULL(buffer)) {
 		return;
 	}
 	if (buffer->async_transaction) {
@@ -1304,11 +1317,15 @@ static void android_vh_binder_buffer_release_handler(void *unused,
 
 static void android_vh_free_oplus_binder_struct_handler(void *unused, struct binder_transaction *t)
 {
-	struct oplus_binder_struct *obs = (struct oplus_binder_struct *)(t->android_oem_data1);
+	struct oplus_binder_struct *obs;
 
-	if (unlikely(!g_async_ux_enable)) {
+	if (IS_ERR_OR_NULL(t))
 		return;
-	}
+
+	obs = (struct oplus_binder_struct *)(t->android_oem_data1);
+	if (IS_ERR_OR_NULL(obs))
+		return;
+
 	trace_binder_t_obs(t, obs, "free_obs");
 	free_oplus_binder_struct(obs);
 	t->android_oem_data1 = 0;
@@ -1610,7 +1627,7 @@ static bool binder_dynamic_enqueue_work_ilocked(struct binder_work *work,
 			if (!binder_is_sync_mode(t->flags)) {
 				continue;
 			}
-			if (!t->from) {
+			if (!t->from || !t->from->task) {
 				continue;
 			}
 			if ((test_task_ux(t->from->task) || test_task_is_rt(t->from->task))) {
@@ -1634,7 +1651,7 @@ static bool binder_dynamic_enqueue_work_ilocked(struct binder_work *work,
 
 	set_work_seq(work);
 	if (insert && !IS_ERR_OR_NULL(w) && !IS_ERR_OR_NULL(&w->entry)) {
-		list_add(&work->entry, &w->entry);
+		list_add_tail(&work->entry, &w->entry);
 
 		if (sync_insert_queue) {
 			if(!insert_limit[NUM_INSERT_ID1] && (t->debug_id != insert_limit[NUM_INSERT_ID2])) {
@@ -1783,7 +1800,7 @@ static void android_vh_binder_free_proc_handler(void *unused, struct binder_proc
 {
 	struct oplus_binder_proc *obp = NULL;
 
-	if (!fg_list_enable || IS_ERR_OR_NULL(proc)) {
+	if (IS_ERR_OR_NULL(proc)) {
 		return;
 	}
 
@@ -1796,7 +1813,8 @@ static void android_vh_binder_free_proc_handler(void *unused, struct binder_proc
 	proc->android_oem_data1 = 0;
 
 	oplus_binder_debug(LOG_FG_LIST_LVL0, "free proc[%d: %s]\n",
-		proc->tsk->pid, proc->tsk->comm);
+		proc->tsk ? proc->tsk->pid : proc->pid,
+		proc->tsk ? proc->tsk->comm : "null");
 }
 
 static bool sync_mode_check_ux(struct binder_proc *proc,
@@ -1858,10 +1876,13 @@ static struct task_struct *get_same_node_task(struct binder_proc *proc,
 		}
 		if ((g_sched_debug & LOG_TRACK_SELECT_TASK) && !IS_ERR_OR_NULL(ots) && task) {
 			oplus_binder_debug(LOG_TRACK_SELECT_TASK, "get_same_node t:%d proc(pid:%d tgid:%d comm:%s) task(pid:%d tgid:%d comm:%s) \
-				max_threads:%d request:%d started:%d count:%d ots_node:%d node:%d\n",
-				t ? t->debug_id : 0, proc->tsk->pid, proc->tsk->tgid, proc->tsk->comm, task->pid, task->tgid,
+				max_threads:%d request:%d started:%d count:%d ots_node:%px node:%d\n",
+				t ? t->debug_id : 0,
+				proc->tsk ? proc->tsk->pid : proc->pid,
+				proc->tsk ? proc->tsk->tgid : proc->pid,
+				proc->tsk ? proc->tsk->comm : "null", task->pid, task->tgid,
 				task->comm, proc->max_threads, proc->requested_threads, proc->requested_threads_started,
-				count, (ots->binder_thread_node ? ots->binder_thread_node->debug_id : 0), node->debug_id);
+				count, ots->binder_thread_node, node->debug_id);
 		}
 	}
 
@@ -1874,7 +1895,10 @@ end:
 	}
 	oplus_binder_debug(LOG_GET_SELECT_TASK, "get_same_node end t:%d proc(pid:%d tgid:%d comm:%s) task(pid:%d tgid:%d comm:%s) \
 		max_threads:%d request:%d started:%d count:%d node:%d, has_async:%d node get_result:%d get:%d, not_get:%d\n",
-		t ? t->debug_id : 0, proc->tsk->pid, proc->tsk->tgid, proc->tsk->comm,
+		t ? t->debug_id : 0,
+		proc->tsk ? proc->tsk->pid : proc->pid,
+		proc->tsk ? proc->tsk->tgid : proc->pid,
+		proc->tsk ? proc->tsk->comm : "null",
 		select_task ? task->pid : 0, select_task ? task->tgid : 0,
 		select_task ? task->comm : "null", proc->max_threads, proc->requested_threads,
 		proc->requested_threads_started, count, node->debug_id,
@@ -2414,7 +2438,8 @@ static void android_vh_binder_proc_transaction_handler(void *data,
 	if (!binder_th_task || !t)
 		return;
 
-	if (binder_th_task->prio < MAX_RT_PRIO) {
+	if (binder_th_task->prio < MAX_RT_PRIO &&
+	    binder_th_task->prio <= t->priority.prio) {
 		t->set_priority_called = true;
 	}
 }
@@ -2446,7 +2471,8 @@ static void android_vh_binder_thread_read_handler(void *unused,
 	if (IS_ERR_OR_NULL(task)) {
 		return;
 	}
-	if (task->prio < MAX_RT_PRIO) {
+	if (task->prio < MAX_RT_PRIO &&
+	    task->prio <= t->priority.prio) {
 		t->set_priority_called = true;
 	}
 }

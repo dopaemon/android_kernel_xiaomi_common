@@ -7,6 +7,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/rcupdate.h>
 #include <linux/sched.h>
 #include <linux/sched/clock.h>
 #include <linux/sched/rt.h>
@@ -99,8 +100,9 @@ static void rwsem_set_inherit_ux(struct rw_semaphore *sem)
 	unsigned long flags = 0;
 	struct task_struct *owner;
 
+	rcu_read_lock();
 	if (is_rwsem_reader_owned(sem))
-		return;
+		goto out;
 	owner = rwsem_owner_flags(sem, &flags);
 
 	if ((is_ux || is_rt) && owner && !(owner->flags & PF_EXITING) &&
@@ -112,6 +114,8 @@ static void rwsem_set_inherit_ux(struct rw_semaphore *sem)
 		set_inherit_ux(owner, INHERIT_UX_RWSEM,
 			       oplus_get_ux_depth(current), inherit_type);
 	}
+out:
+	rcu_read_unlock();
 }
 
 static void rwsem_unset_inherit_ux(struct rw_semaphore *sem)
@@ -198,8 +202,7 @@ static void rwsem_update_ux_cnt_when_remove(struct rw_semaphore *sem)
 		return;
 
 	if (ots->lkinfo.is_block_ux) {
-		WARN_ON_ONCE(!atomic_long_read(&osem->count));
-		atomic_long_dec(&osem->count);
+		atomic_long_dec_if_positive(&osem->count);
 		ots->lkinfo.is_block_ux = false;
 	}
 }
@@ -228,6 +231,12 @@ static void android_vh_rwsem_wake_handler(void *unused, struct rw_semaphore *sem
 }
 
 static void android_vh_rwsem_wake_finish_handler(void *unused, struct rw_semaphore *sem)
+{
+	rwsem_unset_inherit_ux(sem);
+}
+
+static void android_vh_rwsem_downgrade_wake_finish_handler(void *unused,
+							   struct rw_semaphore *sem)
 {
 	rwsem_unset_inherit_ux(sem);
 }
@@ -331,6 +340,8 @@ void register_rwsem_vendor_hooks(void)
 			android_vh_rwsem_wake_handler, NULL);
 	register_trace_android_vh_rwsem_wake_finish(
 			android_vh_rwsem_wake_finish_handler, NULL);
+	register_trace_android_vh_rwsem_downgrade_wake_finish(
+			android_vh_rwsem_downgrade_wake_finish_handler, NULL);
 #ifdef CONFIG_OPLUS_LOCKING_OSQ
 	register_trace_android_vh_rwsem_opt_spin_start(
 			android_vh_rwsem_opt_spin_start_handler, NULL);
@@ -353,6 +364,8 @@ void unregister_rwsem_vendor_hooks(void)
 			android_vh_rwsem_wake_handler, NULL);
 	unregister_trace_android_vh_rwsem_wake_finish(
 			android_vh_rwsem_wake_finish_handler, NULL);
+	unregister_trace_android_vh_rwsem_downgrade_wake_finish(
+			android_vh_rwsem_downgrade_wake_finish_handler, NULL);
 #ifdef CONFIG_OPLUS_LOCKING_OSQ
 	unregister_trace_android_vh_rwsem_opt_spin_start(
 			android_vh_rwsem_opt_spin_start_handler, NULL);

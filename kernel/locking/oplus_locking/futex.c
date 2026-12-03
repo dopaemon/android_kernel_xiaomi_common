@@ -31,6 +31,9 @@
 #define NOTIFY_WAITER_SHIFT			16
 #define NOTIFY_OWNER_MASK			((1UL << NOTIFY_WAITER_SHIFT) - 1)
 #define FLAGS_OWNER_SHIFT			8
+#define FLAGS_OWNER_BITS			(LOCK_TYPE_SHIFT - FLAGS_OWNER_SHIFT)
+#define FLAGS_OWNER_MAX				((1U << FLAGS_OWNER_BITS) - 1)
+#define FLAGS_OWNER_MASK			(FLAGS_OWNER_MAX << FLAGS_OWNER_SHIFT)
 
 static atomic_long_t futex_ux_set_cnt = ATOMIC_LONG_INIT(0);
 static atomic_long_t futex_ux_unset_cnt = ATOMIC_LONG_INIT(0);
@@ -86,7 +89,7 @@ static void futex_unset_inherit_ux_refs(struct task_struct *p, int value)
 	if (test_inherit_ux(p, INHERIT_UX_FUTEX))
 		unset_inherit_ux_value(p, INHERIT_UX_FUTEX, value);
 
-	atomic_long_sub(value, &futex_ux_unset_cnt);
+	atomic_long_add(value, &futex_ux_unset_cnt);
 }
 
 static inline bool curr_is_ux_thread(void)
@@ -117,21 +120,34 @@ static bool boost_holder(struct task_struct *holder, struct task_struct *waiter,
 			 int waittype)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(waiter);
+	unsigned long lock_flags;
+	bool already_or_stale;
 
-	if (unlikely(IS_ERR_OR_NULL(ots)))
+	if (unlikely(IS_ERR_OR_NULL(ots) || !holder))
 		return false;
 
 	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE)))
 		return false;
 
-	if (ots->lkinfo.ux_contrib)
-		return true;
+	raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
+	already_or_stale = (ots->lkinfo.holder != holder) || ots->lkinfo.ux_contrib;
+	raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
+	if (already_or_stale)
+		return ots->lkinfo.ux_contrib;
 
-	if (futex_set_inherit_ux_refs(holder, waiter, waittype)) {
+	if (!futex_set_inherit_ux_refs(holder, waiter, waittype))
+		return false;
+
+	raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
+	if (ots->lkinfo.holder == holder && !ots->lkinfo.ux_contrib) {
 		ots->lkinfo.ux_contrib = true;
+		raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
 		return true;
 	}
+	raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
 
+	/* Lost race with wait_end/set_holder/concurrent boost: roll back extra ref */
+	futex_unset_inherit_ux_refs(holder, 1);
 	return false;
 }
 
@@ -163,13 +179,34 @@ static bool set_holder(struct task_struct *waiter, struct task_struct *holder,
 		       int waittype)
 {
 	struct oplus_task_struct *ots;
+	struct task_struct *old_holder = NULL;
+	bool old_contrib = false;
+	unsigned long lock_flags;
 
 	if (waiter->tgid == holder->tgid) {
 		ots = get_oplus_task_struct(waiter);
 		if (likely(!IS_ERR_OR_NULL(ots))) {
+			raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
+			if (ots->lkinfo.holder == holder) {
+				if (waittype != 0)
+					ots->lkinfo.waittype = waittype;
+				raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
+				put_task_struct(holder);
+				return true;
+			}
+			old_holder = ots->lkinfo.holder;
+			old_contrib = ots->lkinfo.ux_contrib;
 			ots->lkinfo.holder = holder;
+			ots->lkinfo.ux_contrib = false;
 			if (waittype != 0)
 				ots->lkinfo.waittype = waittype;
+			raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
+
+			if (old_holder) {
+				if (unlikely(old_contrib))
+					futex_unset_inherit_ux_refs(old_holder, 1);
+				put_task_struct(old_holder);
+			}
 			return true;
 		}
 	}
@@ -235,8 +272,10 @@ static void android_vh_do_futex_handler(void *unused, int cmd,
 			info.inform_user = 0;
 			if ((info.cmd & MAGIC_MASK) == MAGIC_NUM) {
 				if ((info.cmd & OWNER_BIT) &&
-				    info.owner_tid > 0 && info.owner_tid <= PID_MAX_LIMIT)
-					*flags += info.owner_tid << FLAGS_OWNER_SHIFT;
+				    info.owner_tid > 0 &&
+				    info.owner_tid <= min_t(u32, PID_MAX_DEFAULT, FLAGS_OWNER_MAX))
+					*flags = (*flags & ~FLAGS_OWNER_MASK) |
+						 (info.owner_tid << FLAGS_OWNER_SHIFT);
 
 				if (info.cmd & THREAD_INFO_BIT) {
 					if (curr_is_ux_thread_nolimit())
@@ -283,7 +322,7 @@ static void android_vh_futex_wait_start_handler(void *unused, unsigned int flags
 	    (!curr_is_ux_thread() && !curr_is_rt_thread()))
 		return;
 
-	owner_tid = (flags & ~(-1U << LOCK_TYPE_SHIFT)) >> FLAGS_OWNER_SHIFT;
+	owner_tid = (flags & FLAGS_OWNER_MASK) >> FLAGS_OWNER_SHIFT;
 	holder = futex_find_task_by_pid(owner_tid);
 	if (!holder)
 		return;
@@ -296,21 +335,26 @@ static void android_vh_futex_wait_end_handler(void *unused, unsigned int flags,
 					      u32 bitset)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(current);
+	struct task_struct *holder = NULL;
+	bool was_contrib = false;
+	unsigned long lock_flags;
 
 	if (IS_ERR_OR_NULL(ots))
 		return;
 
-	if (ots->lkinfo.holder) {
-		if (unlikely(ots->lkinfo.ux_contrib)) {
-			futex_unset_inherit_ux_refs(ots->lkinfo.holder, 1);
-			ots->lkinfo.ux_contrib = false;
-		}
-		put_task_struct(ots->lkinfo.holder);
-		ots->lkinfo.holder = NULL;
-	}
+	raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
+	holder = ots->lkinfo.holder;
+	was_contrib = ots->lkinfo.ux_contrib;
+	ots->lkinfo.holder = NULL;
+	ots->lkinfo.ux_contrib = false;
+	ots->lkinfo.waittype = 0;
+	raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
 
-	if (ots->lkinfo.waittype != 0)
-		ots->lkinfo.waittype = 0;
+	if (holder) {
+		if (unlikely(was_contrib))
+			futex_unset_inherit_ux_refs(holder, 1);
+		put_task_struct(holder);
+	}
 }
 
 static void android_vh_alter_futex_plist_add_handler(void *unused,
@@ -320,7 +364,10 @@ static void android_vh_alter_futex_plist_add_handler(void *unused,
 {
 	struct futex_q *this, *next, *cur;
 	struct task_struct *first_normal_waiter = NULL;
+	struct task_struct *holder = NULL;
 	struct oplus_task_struct *ots;
+	unsigned long lock_flags;
+	int waittype = 0;
 	int prio;
 
 	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE) || *already_on_hb))
@@ -333,8 +380,18 @@ static void android_vh_alter_futex_plist_add_handler(void *unused,
 	if (unlikely(IS_ERR_OR_NULL(ots)))
 		return;
 
-	if (ots->lkinfo.holder)
-		boost_holder(ots->lkinfo.holder, current, ots->lkinfo.waittype);
+	raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
+	if (ots->lkinfo.holder && !ots->lkinfo.ux_contrib) {
+		holder = ots->lkinfo.holder;
+		get_task_struct(holder);
+		waittype = ots->lkinfo.waittype;
+	}
+	raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
+
+	if (holder) {
+		boost_holder(holder, current, waittype);
+		put_task_struct(holder);
+	}
 
 	cur = container_of(node, struct futex_q, list);
 	plist_for_each_entry_safe(this, next, head, list) {
@@ -377,6 +434,7 @@ static void android_vh_futex_wake_traverse_plist_handler(void *unused,
 {
 	struct futex_q *this, *next;
 	struct oplus_task_struct *ots;
+	unsigned long lock_flags;
 
 	*target_nr = 0;
 	if (likely(!curr_is_inherit_futex()))
@@ -388,10 +446,12 @@ static void android_vh_futex_wake_traverse_plist_handler(void *unused,
 			if (unlikely(IS_ERR_OR_NULL(ots)))
 				continue;
 
+			raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
 			if (ots->lkinfo.holder == current && ots->lkinfo.ux_contrib) {
 				*target_nr += 1;
 				ots->lkinfo.ux_contrib = false;
 			}
+			raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
 		}
 	}
 }
@@ -400,13 +460,23 @@ static void android_vh_futex_wake_this_handler(void *unused, int ret, int nr_wak
 					       int target_nr, struct task_struct *p)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(p);
+	struct task_struct *holder = NULL;
+	unsigned long lock_flags;
 
 	if (unlikely(IS_ERR_OR_NULL(ots)))
 		return;
 
+	raw_spin_lock_irqsave(&ots->ux_lock, lock_flags);
 	if (ots->lkinfo.ux_contrib && ots->lkinfo.holder) {
-		futex_unset_inherit_ux_refs(ots->lkinfo.holder, 1);
+		holder = ots->lkinfo.holder;
+		get_task_struct(holder);
 		ots->lkinfo.ux_contrib = false;
+	}
+	raw_spin_unlock_irqrestore(&ots->ux_lock, lock_flags);
+
+	if (holder) {
+		futex_unset_inherit_ux_refs(holder, 1);
+		put_task_struct(holder);
 	}
 }
 

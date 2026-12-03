@@ -219,10 +219,9 @@ struct oplus_binder_proc {
 static inline void oplus_bd_feat_enable(unsigned int bd_feat, bool enable)
 {
 	bd_feat &= BD_FEATURE_MASK;
-	if (enable)
-		g_sched_enable = !!(bd_feat);
-	else
-		g_sched_enable = !!(~bd_feat);
+	if (!bd_feat)
+		return;
+	g_sched_enable = enable ? 1 : 0;
 }
 
 void binder_ux_state_systrace(struct task_struct *from, struct task_struct *target,

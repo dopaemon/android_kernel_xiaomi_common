@@ -23,10 +23,17 @@ static atomic_t hans_deamon_port = ATOMIC_INIT(-1);
 static unsigned long log_jiffies;
 static int hans_handler(struct sk_buff *skb, struct genl_info *info);
 
+static const struct nla_policy hans_genl_policy[HANS_ATTR_MSG_MAX + 1] = {
+	[HANS_ATTR_MSG_GENL] = {
+		.type = NLA_BINARY,
+		.len = sizeof(struct hans_message),
+	},
+};
+
 static const struct genl_ops hans_genl_ops[] = {
 	{
 		.cmd = HANS_CMD_GENL,
-		.flags = 0,
+		.flags = GENL_ADMIN_PERM,
 		.doit = hans_handler,
 		.dumpit = NULL,
 	},
@@ -38,6 +45,7 @@ static struct genl_family hans_genl_family = {
 	.name = HANS_FAMILY,
 	.version = HANS_FAMILY_VERSION,
 	.maxattr = HANS_ATTR_MSG_MAX,
+	.policy = hans_genl_policy,
 	.ops = hans_genl_ops,
 	.n_ops = ARRAY_SIZE(hans_genl_ops),
 	.resv_start_op = HANS_CMD_GENL + 1,
@@ -142,91 +150,86 @@ int hans_report(enum message_type type, int caller_pid, int caller_uid,
 static int hans_handler(struct sk_buff *skb, struct genl_info *info)
 {
 	struct hans_message *data = NULL;
-	struct nlmsghdr *nlh = NULL;
-	struct genlmsghdr *genlhdr = NULL;
 	struct nlattr *nla = NULL;
 	unsigned int len = 0;
 
-	if (!skb) {
-		pr_err("%s: recv skb NULL\n", __func__);
-		return HANS_ERROR;
+	if (!skb || !info || !info->attrs) {
+		pr_err("%s: recv skb/info NULL\n", __func__);
+		return -EINVAL;
 	}
 
-	if (skb->len >= NLMSG_SPACE(0)) {
-		nlh = nlmsg_hdr(skb);
-		genlhdr = nlmsg_data(nlh);
-		nla = genlmsg_data(genlhdr);
+	nla = info->attrs[HANS_ATTR_MSG_GENL];
+	if (!nla) {
+		pr_err("%s: missing HANS_ATTR_MSG_GENL attribute\n", __func__);
+		return -EINVAL;
+	}
 
-		if (nla->nla_type == HANS_ATTR_MSG_GENL) {
-			len = NLA_PAYLOAD(nla->nla_len);
-			data = (struct hans_message *)NLA_DATA(nla);
+	len = nla_len(nla);
+	data = nla_data(nla);
+	if (len < (sizeof(struct hans_message) - sizeof(int))) {
+		pr_err("%s: hans_message len check failed, len=%u min=%zu\n",
+		       __func__, len,
+		       sizeof(struct hans_message) - sizeof(int));
+		return -EINVAL;
+	}
 
-			if (len < (sizeof(struct hans_message) - sizeof(int))) {
-				pr_err("%s: hans_message len check failed, len=%u min=%zu\n",
-				       __func__, len,
-				       sizeof(struct hans_message) - sizeof(int));
-				return HANS_ERROR;
-			}
+	if (data->port < 0) {
+		pr_err("%s: portid = %d invalid\n", __func__, data->port);
+		return -EINVAL;
+	}
+	if (data->type < 0 || data->type >= TYPE_MAX) {
+		pr_err("%s: type = %d invalid\n", __func__, data->type);
+		return -EINVAL;
+	}
+	if (atomic_read(&hans_deamon_port) == -1 && data->type != LOOP_BACK) {
+		pr_err("%s: handshake not setup, type = %d\n", __func__, data->type);
+		return -EINVAL;
+	}
 
-			if (data->port < 0) {
-				pr_err("%s: portid = %d invalid\n", __func__, data->port);
-				return HANS_ERROR;
-			}
-			if (data->type < 0 || data->type >= TYPE_MAX) {
-				pr_err("%s: type = %d invalid\n", __func__, data->type);
-				return HANS_ERROR;
-			}
-			if (atomic_read(&hans_deamon_port) == -1 && data->type != LOOP_BACK) {
-				pr_err("%s: handshake not setup, type = %d\n", __func__, data->type);
-				return HANS_ERROR;
-			}
+	switch (data->type) {
+	case LOOP_BACK:
+		atomic_set(&hans_deamon_port, data->port);
+		hans_report(LOOP_BACK, -1, -1, -1, -1, "loop back", CPUCTL_VERSION);
+		pr_info("--> LOOP_BACK, port = %d\n", data->port);
+		hans_kern_support_cgrpv2();
+		break;
 
-			switch (data->type) {
-			case LOOP_BACK:
-				atomic_set(&hans_deamon_port, data->port);
-				hans_report(LOOP_BACK, -1, -1, -1, -1, "loop back", CPUCTL_VERSION);
-				pr_info("--> LOOP_BACK, port = %d\n", data->port);
-				hans_kern_support_cgrpv2();
-				break;
-
-			case PKG:
-				if (len < sizeof(struct hans_message)) {
-					hans_network_cmd_parse(data->target_uid, 0, data->pkg_cmd);
-					break;
-				}
-				if (printk_timed_ratelimit(&log_jiffies, PRINT_LIMIT)) {
-					pr_debug("--> PKG, uid=%d persistent=%d pkg_cmd=%d\n",
-						 data->target_uid, data->persistent, data->pkg_cmd);
-				}
-				hans_network_cmd_parse(data->target_uid, data->persistent,
-						       data->pkg_cmd);
-				break;
-
-			case FROZEN_TRANS:
-			case CPUCTL_TRANS:
-				if (CHECK_KERN_SUPPORT_CGRPV2 == data->target_uid) {
-					hans_kern_support_cgrpv2();
-				} else {
-					if (len < sizeof(struct hans_message)) {
-						hans_check_frozen_transcation(data->target_uid,
-									      data->type, 0);
-						break;
-					}
-					if (printk_timed_ratelimit(&log_jiffies, PRINT_LIMIT)) {
-						pr_debug("--> FROZEN_TRANS, uid=%d check_type=%d\n",
-							 data->target_uid, data->persistent);
-					}
-					hans_check_frozen_transcation(data->target_uid,
-								      data->type,
-								      data->persistent);
-				}
-				break;
-
-			default:
-				pr_err("%s: hans_message type invalid %d\n", __func__, data->type);
-				break;
-			}
+	case PKG:
+		if (len < sizeof(struct hans_message)) {
+			hans_network_cmd_parse(data->target_uid, 0, data->pkg_cmd);
+			break;
 		}
+		if (printk_timed_ratelimit(&log_jiffies, PRINT_LIMIT)) {
+			pr_debug("--> PKG, uid=%d persistent=%d pkg_cmd=%d\n",
+				 data->target_uid, data->persistent, data->pkg_cmd);
+		}
+		hans_network_cmd_parse(data->target_uid, data->persistent,
+				       data->pkg_cmd);
+		break;
+
+	case FROZEN_TRANS:
+	case CPUCTL_TRANS:
+		if (CHECK_KERN_SUPPORT_CGRPV2 == data->target_uid) {
+			hans_kern_support_cgrpv2();
+		} else {
+			if (len < sizeof(struct hans_message)) {
+				hans_check_frozen_transcation(data->target_uid,
+							      data->type, 0);
+				break;
+			}
+			if (printk_timed_ratelimit(&log_jiffies, PRINT_LIMIT)) {
+				pr_debug("--> FROZEN_TRANS, uid=%d check_type=%d\n",
+					 data->target_uid, data->persistent);
+			}
+			hans_check_frozen_transcation(data->target_uid,
+						      data->type,
+						      data->persistent);
+		}
+		break;
+
+	default:
+		pr_err("%s: hans_message type invalid %d\n", __func__, data->type);
+		break;
 	}
 
 	return HANS_NOERROR;

@@ -37,6 +37,8 @@
 #define PARA_BUF_LEN			512
 #define KMALLOC_MAX_PAGES		8
 #define UXMEM_POOL_MAX_PAGES		2
+#define UX_POOL_MAX_ORDER0_PAGES	(SZ_128M >> PAGE_SHIFT)
+#define UX_POOL_MAX_ORDER1_PAGES	(SZ_16M >> (PAGE_SHIFT + 1))
 
 enum ux_pool_migratetype {
 	UX_POOL_MIGRATE_UNMOVABLE = 0,
@@ -221,8 +223,12 @@ static struct page *page_pool_remove(struct ux_page_pool *pool, int migratetype)
 
 	spin_lock_irqsave(&pool->lock, flags);
 	page = list_first_entry_or_null(&pool->items[migratetype], struct page, lru);
-	if (!page) {
-		migratetype = (migratetype + 1) % UX_POOL_MIGRATE_TYPES_SIZE;
+	/*
+	 * Never hand a MOVABLE page to an UNMOVABLE caller (risks pinning
+	 * movable/CMA pageblocks). Only MOVABLE may fall back to UNMOVABLE.
+	 */
+	if (!page && migratetype == UX_POOL_MIGRATE_MOVABLE) {
+		migratetype = UX_POOL_MIGRATE_UNMOVABLE;
 		page = list_first_entry_or_null(&pool->items[migratetype], struct page, lru);
 	}
 	if (page) {
@@ -241,13 +247,27 @@ static struct page *page_pool_remove(struct ux_page_pool *pool, int migratetype)
 static int page_pool_fill(struct ux_page_pool *pool, int migratetype)
 {
 	struct page *page;
+	gfp_t gfp;
 
 	if (!pool)
 		return -1;
 
-	page = alloc_pages(pool->gfp_mask, pool->order);
+	/* Match pageblock mobility to bucket; never pull CMA into the UX pool */
+	if (migratetype == UX_POOL_MIGRATE_UNMOVABLE)
+		gfp = (GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN | __GFP_NORETRY) &
+		      ~__GFP_RECLAIM;
+	else
+		gfp = (GFP_HIGHUSER_MOVABLE | __GFP_ZERO | __GFP_NOWARN | __GFP_NORETRY) &
+		      ~__GFP_RECLAIM;
+
+	page = alloc_pages(gfp, pool->order);
 	if (!page)
 		return -1;
+
+	if (is_migrate_cma_page(page)) {
+		__free_pages(page, pool->order);
+		return -1;
+	}
 
 	page_pool_add(pool, page, migratetype);
 	return 1;
@@ -320,6 +340,13 @@ static ssize_t ux_page_pool_write(struct file *file,
 
 	ret = sscanf(str, "%d %d", &high_0, &high_1);
 	if (ret == 2 && high_0 >= 0 && high_1 >= 0) {
+		unsigned long max_combined = totalram_pages() / 20;
+
+		if ((unsigned long)high_0 > UX_POOL_MAX_ORDER0_PAGES ||
+		    (unsigned long)high_1 > UX_POOL_MAX_ORDER1_PAGES ||
+		    (unsigned long)high_0 + ((unsigned long)high_1 << 1) > max_combined)
+			return -EINVAL;
+
 		for (i = 0; i < UX_POOL_MIGRATE_TYPES_SIZE; i++) {
 			pool = pools[0];
 			spin_lock_irqsave(&pool->lock, flags);
@@ -439,6 +466,7 @@ static void uxmempool_refill(void *data, struct page *page, int order,
 
 	if (migratetype <= MIGRATE_MOVABLE &&
 	    zone_idx(zone) == ZONE_NORMAL &&
+	    !is_migrate_cma_page(page) &&
 	    free_pages > (long)mark) {
 		if (ux_page_pool_refill(page, order, migratetype))
 			*bypass = true;
@@ -502,7 +530,7 @@ static void fill_pcplist_from_uxmempool(void *data, unsigned int order,
 
 	if (page) {
 		set_page_count(page, 0);
-		list_add_tail(&page->lru, list);
+		list_add_tail(&page->pcp_list, list);
 		pcp->count += 1 << order;
 	}
 }
@@ -529,7 +557,7 @@ static void meminfo_adjust(void *data, unsigned long *totalram, unsigned long *f
 	if (unlikely(!ux_page_pool_enabled))
 		return;
 
-	if ((unsigned long)totalram > PAGE_SIZE)
+	if (totalram && *totalram > PAGE_SIZE)
 		*freeram += total_pool_pages();
 }
 
@@ -625,7 +653,7 @@ static int ux_page_pool_init(void)
 	if (total_mb >= 11264) {
 		page_pool_nr_pages[0] = (SZ_64M + SZ_32M) >> PAGE_SHIFT;
 		page_pool_nr_pages[1] = SZ_8M >> PAGE_SHIFT;
-	} else if (total_mb >= 7168) {
+	} else if (total_mb >= 6656) {
 		page_pool_nr_pages[0] = (SZ_32M + SZ_16M) >> PAGE_SHIFT;
 		page_pool_nr_pages[1] = SZ_8M >> PAGE_SHIFT;
 	} else {
@@ -661,9 +689,13 @@ static int ux_page_pool_init(void)
 		page_pool_wakeup_process(pools[0]);
 	}
 
-	if (root)
-		ux_page_pool_entry = proc_create("ux_page_pool", 0666, root,
+	if (root) {
+		ux_page_pool_entry = proc_create("ux_page_pool", 0660, root,
 						 &ux_page_pool_fops);
+		if (ux_page_pool_entry)
+			proc_set_user(ux_page_pool_entry,
+				      KUIDT_INIT(ROOT_UID), KGIDT_INIT(SYSTEM_UID));
+	}
 
 	for_each_zone(zone) {
 		if (!strcmp(zone->name, "DMA32") && populated_zone(zone))

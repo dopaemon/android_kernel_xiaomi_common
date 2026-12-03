@@ -139,6 +139,45 @@ void set_im_flag_with_bit(int im_flag, struct task_struct *task)
 	}
 }
 
+static void __oplus_set_ux_state_locked(struct oplus_task_struct *ots,
+					int ux_state, int inherit_type)
+{
+	if (inherit_type == -1) {
+		if (ux_state & SCHED_ASSIST_UX_MASK) {
+			if (ots->ux_state & SA_TYPE_INHERIT)
+				ots->sub_ux_state = ots->ux_state;
+		} else {
+			if (ots->ux_state & SA_TYPE_INHERIT) {
+				return;
+			} else if (ots->sub_ux_state & SCHED_ASSIST_UX_MASK) {
+				ux_state = ots->sub_ux_state;
+				ots->sub_ux_state = 0;
+			}
+		}
+	} else {
+		if (ux_state & SCHED_ASSIST_UX_MASK) {
+			if ((ots->ux_state & SCHED_ASSIST_UX_MASK) &&
+			    !(ots->ux_state & SA_TYPE_INHERIT)) {
+				ots->sub_ux_state = ux_state;
+				return;
+			}
+		} else {
+			if (!(ots->ux_state & SA_TYPE_INHERIT)) {
+				if (ots->sub_ux_state & SCHED_ASSIST_UX_MASK)
+					ots->sub_ux_state = ux_state;
+				return;
+			}
+		}
+	}
+
+	if (ux_state == ots->ux_state)
+		return;
+
+	WRITE_ONCE(ots->ux_state, ux_state);
+	ots->ux_priority = ux_state_to_priority(ux_state);
+	ots->ux_nice = ux_type_to_nice(ux_state);
+}
+
 void oplus_set_ux_state_lock(struct task_struct *t, int ux_state,
 			     int inherit_type, bool need_lock_rq)
 {
@@ -157,43 +196,7 @@ void oplus_set_ux_state_lock(struct task_struct *t, int ux_state,
 	 * with sched_walt and eliminates AB-BA deadlocks with locking/binder callers.
 	 */
 	raw_spin_lock_irqsave(&ots->ux_lock, flags);
-
-	if (inherit_type == -1) {
-		if (ux_state & SCHED_ASSIST_UX_MASK) {
-			if (ots->ux_state & SA_TYPE_INHERIT)
-				ots->sub_ux_state = ots->ux_state;
-		} else {
-			if (ots->ux_state & SA_TYPE_INHERIT) {
-				goto out;
-			} else if (ots->sub_ux_state & SCHED_ASSIST_UX_MASK) {
-				ux_state = ots->sub_ux_state;
-				ots->sub_ux_state = 0;
-			}
-		}
-	} else {
-		if (ux_state & SCHED_ASSIST_UX_MASK) {
-			if ((ots->ux_state & SCHED_ASSIST_UX_MASK) &&
-			    !(ots->ux_state & SA_TYPE_INHERIT)) {
-				ots->sub_ux_state = ux_state;
-				goto out;
-			}
-		} else {
-			if (!(ots->ux_state & SA_TYPE_INHERIT)) {
-				if (ots->sub_ux_state & SCHED_ASSIST_UX_MASK)
-					ots->sub_ux_state = ux_state;
-				goto out;
-			}
-		}
-	}
-
-	if (ux_state == ots->ux_state)
-		goto out;
-
-	WRITE_ONCE(ots->ux_state, ux_state);
-	ots->ux_priority = ux_state_to_priority(ux_state);
-	ots->ux_nice = ux_type_to_nice(ux_state);
-
-out:
+	__oplus_set_ux_state_locked(ots, ux_state, inherit_type);
 	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
 }
 
@@ -244,21 +247,40 @@ bool test_inherit_ux(struct task_struct *task, int type)
 static inline void inherit_ux_inc(struct task_struct *task, int type)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(task);
+	s64 old, new;
+	u64 slot;
 
-	if (IS_ERR_OR_NULL(ots))
+	if (IS_ERR_OR_NULL(ots) || type < 0 || type >= INHERIT_UX_MAX)
 		return;
 
-	atomic64_add(inherit_ux_value(type, 1), &ots->inherit_ux);
+	old = atomic64_read(&ots->inherit_ux);
+	do {
+		slot = inherit_ux_get_bits(old, type);
+		if (slot >= INHERIT_UX_MASK_BASE)
+			return;
+		new = (s64)(((u64)old & ~inherit_ux_mask_of(type)) |
+			    inherit_ux_value(type, slot + 1));
+	} while (!atomic64_try_cmpxchg(&ots->inherit_ux, &old, new));
 }
 
 static inline void inherit_ux_sub(struct task_struct *task, int type, int value)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(task);
+	s64 old, new;
+	u64 slot, dec;
 
-	if (IS_ERR_OR_NULL(ots))
+	if (IS_ERR_OR_NULL(ots) || type < 0 || type >= INHERIT_UX_MAX || value <= 0)
 		return;
 
-	atomic64_sub(inherit_ux_value(type, value), &ots->inherit_ux);
+	old = atomic64_read(&ots->inherit_ux);
+	do {
+		slot = inherit_ux_get_bits(old, type);
+		if (slot == 0)
+			return;
+		dec = min_t(u64, slot, (u64)value);
+		new = (s64)(((u64)old & ~inherit_ux_mask_of(type)) |
+			    inherit_ux_value(type, slot - dec));
+	} while (!atomic64_try_cmpxchg(&ots->inherit_ux, &old, new));
 }
 
 void inc_inherit_ux_refs(struct task_struct *task, int type)
@@ -276,6 +298,8 @@ bool test_set_inherit_ux(struct task_struct *tsk)
 void set_inherit_ux(struct task_struct *task, int type, int depth, int inherit_val)
 {
 	struct oplus_task_struct *ots;
+	unsigned long flags;
+	int ux_state;
 
 	if (!task || type < 0 || type >= INHERIT_UX_MAX)
 		return;
@@ -287,12 +311,15 @@ void set_inherit_ux(struct task_struct *task, int type, int depth, int inherit_v
 	if (type != INHERIT_UX_PIFUTEX && !test_task_is_fair(task))
 		return;
 
+	ux_state = (inherit_val & (SCHED_ASSIST_UX_PRIORITY_MASK | SCHED_ASSIST_UX_MASK)) |
+		   SA_TYPE_INHERIT;
+
+	raw_spin_lock_irqsave(&ots->ux_lock, flags);
 	inherit_ux_inc(task, type);
-	oplus_set_ux_depth(task, depth + 1);
-	oplus_set_ux_state_lock(task,
-		(inherit_val & (SCHED_ASSIST_UX_PRIORITY_MASK | SCHED_ASSIST_UX_MASK)) | SA_TYPE_INHERIT,
-		type, true);
-	oplus_set_inherit_ux_start(task, jiffies_to_nsecs(jiffies));
+	WRITE_ONCE(ots->ux_depth, (u8)(depth + 1));
+	__oplus_set_ux_state_locked(ots, ux_state, type);
+	ots->inherit_ux_start = task->se.sum_exec_runtime;
+	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
 }
 
 void reset_inherit_ux(struct task_struct *inherit_task, struct task_struct *ux_task,
@@ -319,24 +346,25 @@ void unset_inherit_ux_value(struct task_struct *task, int type, int value)
 {
 	s64 inherit_ux;
 	struct oplus_task_struct *ots;
+	unsigned long flags;
 
 	if (!task || type < 0 || type >= INHERIT_UX_MAX)
 		return;
-
-	inherit_ux_sub(task, type, value);
-	inherit_ux = oplus_get_inherit_ux(task);
-	if (inherit_ux > 0)
-		return;
-
-	if (inherit_ux < 0)
-		oplus_set_inherit_ux(task, 0);
 
 	ots = get_oplus_task_struct(task);
 	if (IS_ERR_OR_NULL(ots))
 		return;
 
-	ots->ux_depth = 0;
-	oplus_set_ux_state_lock(task, 0, type, true);
+	raw_spin_lock_irqsave(&ots->ux_lock, flags);
+	inherit_ux_sub(task, type, value);
+	inherit_ux = atomic64_read(&ots->inherit_ux);
+	if (inherit_ux <= 0) {
+		if (inherit_ux < 0)
+			atomic64_set(&ots->inherit_ux, 0);
+		WRITE_ONCE(ots->ux_depth, 0);
+		__oplus_set_ux_state_locked(ots, 0, type);
+	}
+	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
 }
 
 void unset_inherit_ux(struct task_struct *task, int type)
@@ -347,13 +375,16 @@ void unset_inherit_ux(struct task_struct *task, int type)
 void clear_all_inherit_type(struct task_struct *p)
 {
 	struct oplus_task_struct *ots = get_oplus_task_struct(p);
+	unsigned long flags;
 
 	if (IS_ERR_OR_NULL(ots))
 		return;
 
+	raw_spin_lock_irqsave(&ots->ux_lock, flags);
 	atomic64_set(&ots->inherit_ux, 0);
-	ots->ux_depth = 0;
-	oplus_set_ux_state_lock(p, 0, INHERIT_UX_MAX, true);
+	WRITE_ONCE(ots->ux_depth, 0);
+	__oplus_set_ux_state_locked(ots, 0, INHERIT_UX_MAX);
+	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
 }
 
 static void init_oplus_task_struct_ctor(void *ptr)
@@ -401,6 +432,9 @@ static void oplus_ux_dup_task_struct_handler(void *unused,
 static void oplus_ux_free_task_handler(void *unused, struct task_struct *tsk)
 {
 	struct oplus_task_struct *ots;
+	struct task_struct *holder = NULL;
+	bool was_contrib = false;
+	unsigned long flags;
 
 	if (!tsk)
 		return;
@@ -411,6 +445,19 @@ static void oplus_ux_free_task_handler(void *unused, struct task_struct *tsk)
 
 	WRITE_ONCE(tsk->android_oem_data1[OTS_IDX], 0);
 	smp_mb();
+
+	raw_spin_lock_irqsave(&ots->ux_lock, flags);
+	holder = ots->lkinfo.holder;
+	was_contrib = ots->lkinfo.ux_contrib;
+	ots->lkinfo.holder = NULL;
+	ots->lkinfo.ux_contrib = false;
+	raw_spin_unlock_irqrestore(&ots->ux_lock, flags);
+
+	if (holder) {
+		if (unlikely(was_contrib) && test_inherit_ux(holder, INHERIT_UX_FUTEX))
+			unset_inherit_ux_value(holder, INHERIT_UX_FUTEX, 1);
+		put_task_struct(holder);
+	}
 
 	ots->task = NULL;
 	ots->im_flag = 0;

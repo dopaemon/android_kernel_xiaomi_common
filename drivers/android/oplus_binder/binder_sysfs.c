@@ -9,9 +9,21 @@
 #include <linux/uaccess.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/cred.h>
+#include <linux/rcupdate.h>
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
+#include <linux/oplus_ux.h>
+#endif
 
 #include "binder_sched.h"
 #include "binder_sysfs.h"
+
+#ifndef ROOT_UID
+#define ROOT_UID 0
+#endif
+#ifndef SYSTEM_UID
+#define SYSTEM_UID 1000
+#endif
 
 #define OPLUS_BINDER_PROC_DIR	"oplus_binder"
 
@@ -170,6 +182,24 @@ static ssize_t proc_async_ux_flag_write(struct file *file, const char __user *bu
 		return err;
 
 	if (!strncmp(opt_str[BINDER_OPT_STR_TYPE], "p", 1)) {
+		uid_t uid = current_uid().val;
+
+		if (uid != ROOT_UID && uid != SYSTEM_UID) {
+			struct task_struct *t;
+			bool same_tgid = false;
+
+			if (pid == CURRENT_TASK_PID) {
+				same_tgid = true;
+			} else if (pid > 0 && pid <= PID_MAX_DEFAULT) {
+				rcu_read_lock();
+				t = find_task_by_vpid(pid);
+				if (t && t->tgid == current->tgid)
+					same_tgid = true;
+				rcu_read_unlock();
+			}
+			if (!same_tgid)
+				return -EPERM;
+		}
 		set_task_async_ux_enable(pid, ux_flag);
 	}
 
@@ -483,6 +513,17 @@ static const struct proc_ops proc_get_random_binder_task_fops = {
 	.proc_lseek		= default_llseek,
 };
 
+static struct proc_dir_entry *binder_proc_create_sys(const char *name,
+		umode_t mode, struct proc_dir_entry *parent,
+		const struct proc_ops *ops)
+{
+	struct proc_dir_entry *ent = proc_create(name, mode, parent, ops);
+
+	if (ent)
+		proc_set_user(ent, KUIDT_INIT(ROOT_UID), KGIDT_INIT(SYSTEM_UID));
+	return ent;
+}
+
 int oplus_binder_sysfs_init(void)
 {
 	struct proc_dir_entry *proc_node;
@@ -493,18 +534,18 @@ int oplus_binder_sysfs_init(void)
 		goto err_create_d_oplus_binder;
 	}
 
-	proc_node = proc_create("async_ux_enable", 0666, d_oplus_binder, &proc_async_ux_enable_fops);
+	proc_node = binder_proc_create_sys("async_ux_enable", 0660, d_oplus_binder, &proc_async_ux_enable_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_async_ux_enable_fops\n");
 		goto err_create_async_ux_enable;
 	}
 
-	proc_node = proc_create("set_last_async_ux", 0666, d_oplus_binder, &proc_set_last_async_ux_fops);
+	proc_node = binder_proc_create_sys("set_last_async_ux", 0660, d_oplus_binder, &proc_set_last_async_ux_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_set_last_async_ux_fops\n");
 		goto err_create_set_last_async_ux;
 	}
-	proc_node = proc_create("set_async_ux_after_pending", 0666, d_oplus_binder, &proc_set_async_ux_after_pending_fops);
+	proc_node = binder_proc_create_sys("set_async_ux_after_pending", 0660, d_oplus_binder, &proc_set_async_ux_after_pending_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_set_async_ux_after_pending_fops\n");
 		goto err_create_set_async_ux_after_pending;
@@ -516,43 +557,43 @@ int oplus_binder_sysfs_init(void)
 		goto err_create_async_ux_flag;
 	}
 
-	proc_node = proc_create("all_tasks_ux_sts", 0444, d_oplus_binder, &proc_binder_all_tasks_ux_sts_fops);
+	proc_node = proc_create("all_tasks_ux_sts", 0400, d_oplus_binder, &proc_binder_all_tasks_ux_sts_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_binder_all_tasks_ux_sts_fops\n");
 		goto err_create_all_tasks_ux_sts;
 	}
 
-	proc_node = proc_create("sched_debug", 0666, d_oplus_binder, &proc_binder_sched_debug_enable_fops);
+	proc_node = binder_proc_create_sys("sched_debug", 0660, d_oplus_binder, &proc_binder_sched_debug_enable_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_binder_sched_debug_enable_fops\n");
 		goto err_create_sched_debug;
 	}
 
-	proc_node = proc_create("unset_ux_match_t", 0666, d_oplus_binder, &proc_unset_ux_match_t_fops);
+	proc_node = binder_proc_create_sys("unset_ux_match_t", 0660, d_oplus_binder, &proc_unset_ux_match_t_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node proc_use_t_vendordata_fops\n");
 		goto err_create_unset_ux_match_t;
 	}
 
-	proc_node = proc_create("sync_insert_queue", 0666, d_oplus_binder, &proc_sync_insert_queue_fops);
+	proc_node = binder_proc_create_sys("sync_insert_queue", 0660, d_oplus_binder, &proc_sync_insert_queue_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node sync_insert_queue\n");
 		goto err_create_sync_insert_queue;
 	}
 
-	proc_node = proc_create("fg_list_enable", 0666, d_oplus_binder, &proc_fg_list_enable_fops);
+	proc_node = binder_proc_create_sys("fg_list_enable", 0660, d_oplus_binder, &proc_fg_list_enable_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node fg_list_enable\n");
 		goto err_create_fg_list_enable;
 	}
 
-	proc_node = proc_create("fg_list_async_first", 0666, d_oplus_binder, &proc_fg_list_async_first_fops);
+	proc_node = binder_proc_create_sys("fg_list_async_first", 0660, d_oplus_binder, &proc_fg_list_async_first_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node fg_list_async_first\n");
 		goto err_create_fg_list_async_first;
 	}
 
-	proc_node = proc_create("get_random_binder_task", 0666, d_oplus_binder, &proc_get_random_binder_task_fops);
+	proc_node = binder_proc_create_sys("get_random_binder_task", 0660, d_oplus_binder, &proc_get_random_binder_task_fops);
 	if (!proc_node) {
 		pr_err("failed to create proc node get_random_binder_task\n");
 		goto err_create_get_random_binder_task;
@@ -595,7 +636,7 @@ void oplus_binder_sysfs_deinit(void)
 	remove_proc_entry("ux_flag", d_oplus_binder);
 	remove_proc_entry("all_tasks_ux_sts", d_oplus_binder);
 	remove_proc_entry("sched_debug", d_oplus_binder);
-	remove_proc_entry("use_t_vendordata", d_oplus_binder);
+	remove_proc_entry("unset_ux_match_t", d_oplus_binder);
 	remove_proc_entry("sync_insert_queue", d_oplus_binder);
 	remove_proc_entry("fg_list_enable", d_oplus_binder);
 	remove_proc_entry("fg_list_async_first", d_oplus_binder);

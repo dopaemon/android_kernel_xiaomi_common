@@ -7,6 +7,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/rcupdate.h>
 #include <linux/sched/clock.h>
 #include <linux/sched/rt.h>
 #include <linux/oplus_ux.h>
@@ -17,6 +18,9 @@
 #include "mutex.h"
 #endif
 
+#define MUTEX_FLAG_WAITERS	0x01
+#define MUTEX_FLAG_HANDOFF	0x02
+#define MUTEX_FLAG_PICKUP	0x04
 #define MUTEX_FLAGS		0x07
 
 static inline struct task_struct *oplus_mutex_owner(struct mutex *lock)
@@ -31,7 +35,7 @@ static void mutex_list_add_ux(struct list_head *entry, struct list_head *head)
 
 	list_for_each_safe(pos, n, head) {
 		waiter = list_entry(pos, struct mutex_waiter, list);
-		if (!test_task_ux(waiter->task)) {
+		if (!rt_prio(waiter->task->prio) && !test_task_ux(waiter->task)) {
 			list_add(entry, waiter->list.prev);
 			return;
 		}
@@ -41,14 +45,21 @@ static void mutex_list_add_ux(struct list_head *entry, struct list_head *head)
 		list_add_tail(entry, head);
 }
 
-static bool mutex_list_add(struct task_struct *task, struct list_head *entry,
+static bool mutex_list_add(struct task_struct *task, struct mutex_waiter *waiter,
 			   struct list_head *head, struct mutex *lock)
 {
-	if (!entry || !head || !lock)
+	if (!waiter || !head || !lock)
+		return false;
+
+	/* Never reorder ww_mutex wait lists or cut ahead of a HANDOFF/PICKUP waiter */
+	if (head != &lock->wait_list || waiter->ww_ctx != NULL)
+		return false;
+
+	if (atomic_long_read(&lock->owner) & (MUTEX_FLAG_HANDOFF | MUTEX_FLAG_PICKUP))
 		return false;
 
 	if (test_task_ux(task)) {
-		mutex_list_add_ux(entry, head);
+		mutex_list_add_ux(&waiter->list, head);
 		return true;
 	}
 
@@ -65,6 +76,8 @@ static void mutex_set_inherit_ux(struct mutex *lock, struct task_struct *task)
 
 	is_ux = test_set_inherit_ux(task);
 	is_rt = rt_prio(task->prio);
+
+	rcu_read_lock();
 	owner = oplus_mutex_owner(lock);
 
 	if ((is_ux || is_rt) && owner && !(owner->flags & PF_EXITING) &&
@@ -77,6 +90,7 @@ static void mutex_set_inherit_ux(struct mutex *lock, struct task_struct *task)
 			set_inherit_ux(owner, INHERIT_UX_MUTEX,
 				       oplus_get_ux_depth(task), SA_TYPE_LIGHT);
 	}
+	rcu_read_unlock();
 }
 
 static void mutex_unset_inherit_ux(struct mutex *lock, struct task_struct *task)
@@ -109,8 +123,7 @@ static void mutex_update_ux_cnt_when_remove(struct mutex *lock)
 		return;
 
 	if (ots->lkinfo.is_block_ux) {
-		WARN_ON_ONCE(!atomic_long_read(&om->count));
-		atomic_long_dec(&om->count);
+		atomic_long_dec_if_positive(&om->count);
 		ots->lkinfo.is_block_ux = false;
 	}
 }
@@ -122,7 +135,7 @@ static void android_vh_alter_mutex_list_add_handler(void *unused, struct mutex *
 						    bool *already_on_list)
 {
 	if (likely(locking_opt_enable(LK_MUTEX_ENABLE)))
-		*already_on_list = mutex_list_add(current, &waiter->list, list, lock);
+		*already_on_list = mutex_list_add(current, waiter, list, lock);
 
 #ifdef CONFIG_OPLUS_LOCKING_OSQ
 	if (likely(locking_opt_enable(LK_OSQ_ENABLE)))

@@ -1059,6 +1059,13 @@ static ssize_t reverse_chg_mode_store(const struct class *c,
 				XM_PROP_REVERSE_CHG_MODE, val);
 	if (rc < 0)
 		return rc;
+	if (!!val != !!bcdev->reverse_chg_flag) {
+		if (val)
+			pm_stay_awake(bcdev->dev);
+		else
+			pm_relax(bcdev->dev);
+		bcdev->reverse_chg_flag = !!val;
+	}
 	return count;
 }
 
@@ -1077,14 +1084,14 @@ static ssize_t reverse_chg_mode_show(const struct class *c,
 	if (rc < 0)
 		goto out;
 
-	if (bcdev->reverse_chg_flag != pst->prop[XM_PROP_REVERSE_CHG_MODE]) {
+	if (!!bcdev->reverse_chg_flag != !!pst->prop[XM_PROP_REVERSE_CHG_MODE]) {
 		if (pst->prop[XM_PROP_REVERSE_CHG_MODE]) {
 			pm_stay_awake(bcdev->dev);
 		}
 		else {
 			pm_relax(bcdev->dev);
 		}
-		bcdev->reverse_chg_flag = pst->prop[XM_PROP_REVERSE_CHG_MODE];
+		bcdev->reverse_chg_flag = !!pst->prop[XM_PROP_REVERSE_CHG_MODE];
 	}
 
 	return scnprintf(buf, PAGE_SIZE, "%u", pst->prop[XM_PROP_REVERSE_CHG_MODE]);
@@ -2276,7 +2283,7 @@ static CLASS_ATTR_RW(mtbf_current);
 #define BYPASS_PERIOD_MS	2000
 #define BYPASS_START_MA		500
 #define BYPASS_MIN_MA		100
-#define BYPASS_MAX_MA		1500
+#define BYPASS_MAX_MA		3000
 #define BYPASS_DEADBAND_MA	30
 
 void xm_bypass_charge_work(struct work_struct *work)
@@ -2295,11 +2302,16 @@ void xm_bypass_charge_work(struct work_struct *work)
 	    read_property_id(bcdev, batt, BATT_HEALTH) ||
 	    batt->prop[BATT_HEALTH] != POWER_SUPPLY_HEALTH_GOOD ||
 	    read_property_id(bcdev, usb, USB_CURR_MAX) ||
-	    read_property_id(bcdev, usb, USB_INPUT_CURR_LIMIT) ||
 	    read_property_id(bcdev, batt, BATT_CURR_NOW))
 		goto release;
-	ceiling_ma = min_t(int, usb->prop[USB_CURR_MAX],
-			   usb->prop[USB_INPUT_CURR_LIMIT]) / 1000;
+	/*
+	 * Use adapter USB_CURR_MAX (not USB_INPUT_CURR_LIMIT) as the ceiling:
+	 * XM_PROP_MTBF_CURRENT directly lowers USB_INPUT_CURR_LIMIT, so
+	 * min(USB_CURR_MAX, USB_INPUT_CURR_LIMIT) would ratchet ceiling_ma down.
+	 */
+	ceiling_ma = (int)usb->prop[USB_CURR_MAX] / 1000;
+	if (ceiling_ma <= 0)
+		ceiling_ma = BYPASS_MAX_MA;
 	ceiling_ma = min(ceiling_ma, BYPASS_MAX_MA);
 	if (ceiling_ma < BYPASS_MIN_MA)
 		goto release;
@@ -3383,6 +3395,7 @@ static ssize_t batt_sn_show(const struct class *c, const struct class_attribute 
 }
 static CLASS_ATTR_RO(batt_sn);
 
+#ifndef CONFIG_MI_CHARGER_M81
 static ssize_t max_life_vol_show(const struct class *c, const struct class_attribute *attr,
 				 char *buf)
 {
@@ -3433,6 +3446,7 @@ static ssize_t over_vol_duration_show(const struct class *c,
 			 pst->prop[XM_PROP_GET_OVER_VOL_DURATION]);
 }
 static CLASS_ATTR_RO(over_vol_duration);
+#endif /* !CONFIG_MI_CHARGER_M81 */
 
 static ssize_t get_learn_time_dev_show(const struct class *c,
 					const struct class_attribute *attr, char *buf)
@@ -5196,9 +5210,11 @@ static struct attribute *xiaomi_battery_class_attrs[] = {
 	&class_attr_get_learn_power_b.attr,
 	&class_attr_get_learn_power_dev_b.attr,
 	&class_attr_batt_sn.attr,
+#ifndef CONFIG_MI_CHARGER_M81
 	&class_attr_max_life_vol.attr,
 	&class_attr_max_life_temp.attr,
 	&class_attr_over_vol_duration.attr,
+#endif /* !CONFIG_MI_CHARGER_M81 */
 #if defined(CONFIG_MI_DTPT) && defined(CONFIG_DUAL_FUEL_GAUGE)
 	&class_attr_fg2_over_peak_flag.attr,
 	&class_attr_fg2_current_deviation.attr,

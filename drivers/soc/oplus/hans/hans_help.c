@@ -61,7 +61,7 @@ void hans_binder_trans_handler(void *data, struct binder_proc *target_proc,
 
 	if (!(tr->flags & TF_ONE_WAY) &&
 	    target_proc && target_proc->tsk && proc && proc->tsk &&
-	    (task_uid(target_proc->tsk).val > MIN_USERAPP_UID) &&
+	    (task_uid(target_proc->tsk).val >= MIN_USERAPP_UID) &&
 	    (proc->pid != target_proc->pid) &&
 	    is_frozen_tg(target_proc->tsk)) {
 		hans_report(SYNC_BINDER,
@@ -73,7 +73,7 @@ void hans_binder_trans_handler(void *data, struct binder_proc *target_proc,
 #if defined(CONFIG_CFS_BANDWIDTH)
 	if (!(tr->flags & TF_ONE_WAY) &&
 	    target_proc && target_proc->tsk && proc && proc->tsk &&
-	    (task_uid(target_proc->tsk).val > MIN_USERAPP_UID ||
+	    (task_uid(target_proc->tsk).val >= MIN_USERAPP_UID ||
 	     task_uid(target_proc->tsk).val == HANS_SYSTEM_UID) &&
 	    is_belong_cpugrp(target_proc->tsk)) {
 		hans_report(SYNC_BINDER_CPUCTL,
@@ -85,7 +85,7 @@ void hans_binder_trans_handler(void *data, struct binder_proc *target_proc,
 
 	if ((tr->flags & TF_ONE_WAY) &&
 	    target_proc && target_proc->tsk && proc && proc->tsk &&
-	    (task_uid(target_proc->tsk).val > MIN_USERAPP_UID) &&
+	    (task_uid(target_proc->tsk).val >= MIN_USERAPP_UID) &&
 	    (proc->pid != target_proc->pid) &&
 	    is_frozen_tg(target_proc->tsk)) {
 		buf_data_size = min_t(size_t, tr->data_size, INTERFACETOKEN_BUFF_SIZE);

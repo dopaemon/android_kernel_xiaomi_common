@@ -228,7 +228,10 @@ static ssize_t proc_ux_task_write(struct file *file, const char __user *buf,
 			}
 
 			if (need_update) {
-				if (ux_original & SA_TYPE_SWIFT)
+				bool clearing_swift = (ux_state == SA_OPT_CLEAR) ||
+						      (!(ux_state & SA_OPT_SET) &&
+						       (ux_state & SA_TYPE_SWIFT));
+				if ((ux_original & SA_TYPE_SWIFT) && !clearing_swift)
 					ux_orig |= SA_TYPE_SWIFT;
 				oplus_set_ux_state_lock(ux_task, ux_orig, -1, true);
 			}
@@ -413,7 +416,14 @@ static long write_task_ux(pid_t pid, pid_t tid, int ux_value, bool from_sys)
 		}
 
 		if (need_update) {
-			if (ux_original & SA_TYPE_SWIFT)
+			bool clearing_swift =
+				(ux_value & SA_OPT_RESET) ||
+				((ux_value & SA_OPT_SET) &&
+				 ((ux_value & SCHED_ASSIST_UX_MASK) == SA_OPT_CLEAR)) ||
+				(!(ux_value & (SA_OPT_SET | SA_OPT_SET_PRIORITY | SA_OPT_RESET)) &&
+				 (((ux_value & SCHED_ASSIST_UX_MASK) == SA_OPT_CLEAR) ||
+				  (ux_value & SA_TYPE_SWIFT)));
+			if ((ux_original & SA_TYPE_SWIFT) && !clearing_swift)
 				ux_state |= SA_TYPE_SWIFT;
 			oplus_set_ux_state_lock(ux_task, ux_state, -1, true);
 		}
@@ -492,8 +502,21 @@ static ssize_t do_im_flag_write(const char __user *buf, size_t count, bool app_o
 			err = kstrtoint(strstrip(opt_str[OPT_STR_PID]), 10, &pid);
 			if (err)
 				return err;
-			if (pid > 0 && pid <= PID_MAX_DEFAULT)
+			if (pid > 0 && pid <= PID_MAX_DEFAULT) {
+				if (app_only) {
+					struct task_struct *t;
+					bool same_tgid = false;
+
+					rcu_read_lock();
+					t = find_task_by_vpid(pid);
+					if (t && t->tgid == current->tgid)
+						same_tgid = true;
+					rcu_read_unlock();
+					if (!same_tgid)
+						return -EPERM;
+				}
 				global_im_flag_pid = pid;
+			}
 			return count;
 		}
 		return -EINVAL;
@@ -719,6 +742,16 @@ static const struct proc_ops proc_disable_setting_fops = {
 	.proc_lseek = default_llseek,
 };
 
+static void oplus_ux_proc_create_sys(const char *name, umode_t mode,
+				     struct proc_dir_entry *parent,
+				     const struct proc_ops *ops)
+{
+	struct proc_dir_entry *ent = proc_create(name, mode, parent, ops);
+
+	if (ent)
+		proc_set_user(ent, KUIDT_INIT(ROOT_UID), KGIDT_INIT(SYSTEM_UID));
+}
+
 int oplus_ux_sysfs_init(void)
 {
 	d_oplus_scheduler = proc_mkdir(OPLUS_SCHEDULER_PROC_DIR, NULL);
@@ -735,15 +768,15 @@ int oplus_ux_sysfs_init(void)
 		return -ENOMEM;
 	}
 
-	proc_create("debug_enabled", 0666, d_sched_assist, &proc_debug_enabled_fops);
-	proc_create("sched_assist_enabled", 0666, d_sched_assist, &proc_sched_assist_enabled_fops);
-	proc_create("sched_assist_scene", 0666, d_sched_assist, &proc_sched_assist_scene_fops);
-	proc_create("ux_task", 0666, d_sched_assist, &proc_ux_task_fops);
+	oplus_ux_proc_create_sys("debug_enabled", 0660, d_sched_assist, &proc_debug_enabled_fops);
+	oplus_ux_proc_create_sys("sched_assist_enabled", 0660, d_sched_assist, &proc_sched_assist_enabled_fops);
+	oplus_ux_proc_create_sys("sched_assist_scene", 0660, d_sched_assist, &proc_sched_assist_scene_fops);
+	oplus_ux_proc_create_sys("ux_task", 0660, d_sched_assist, &proc_ux_task_fops);
 	proc_create("ux_task_app", 0666, d_sched_assist, &proc_ux_task_app_fops);
-	proc_create("im_flag", 0666, d_sched_assist, &proc_im_flag_fops);
+	oplus_ux_proc_create_sys("im_flag", 0660, d_sched_assist, &proc_im_flag_fops);
 	proc_create("im_flag_app", 0666, d_sched_assist, &proc_im_flag_app_fops);
-	proc_create("sched_impt_task", 0666, d_sched_assist, &proc_sched_impt_task_fops);
-	proc_create("disable_setting", 0666, d_sched_assist, &proc_disable_setting_fops);
+	oplus_ux_proc_create_sys("sched_impt_task", 0660, d_sched_assist, &proc_sched_impt_task_fops);
+	oplus_ux_proc_create_sys("disable_setting", 0660, d_sched_assist, &proc_disable_setting_fops);
 
 	return 0;
 }

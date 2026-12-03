@@ -9,7 +9,7 @@
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
 #include <linux/netfilter_ipv6.h>
-#include <net/rtnetlink.h>
+#include <net/net_namespace.h>
 #include <net/sock.h>
 #include <net/ip.h>
 #include <net/ipv6.h>
@@ -18,6 +18,7 @@
 #include <linux/hashtable.h>
 #include <linux/types.h>
 #include <linux/slab.h>
+#include <linux/uidgid.h>
 #include "hans.h"
 
 #define HANS_UID_HASH_BITS   6
@@ -114,49 +115,65 @@ static int hans_add_uid_hash(uid_t target_uid, int persistent)
 	return 0;
 }
 
-static void hans_save_persistent_uid_info_hash(uid_t target_uid, struct sk_buff *skb)
+static void hans_save_persistent_uid_info_hash(uid_t target_uid, struct sk_buff *skb,
+					       u8 pf, unsigned int thoff)
 {
 	unsigned long flags;
 	struct p_uid_info *p_info;
-	struct iphdr *iph;
-	struct tcphdr *tcph;
-	int tcp_payload_len;
+	struct tcphdr _tcph, *tcph;
+	int tcp_payload_len = 0;
+	unsigned int tcp_hdr_len;
 
-	if (ip_hdr(skb)->version == 4) {
-		iph = ip_hdr(skb);
-		if (iph->protocol == IPPROTO_TCP) {
-			tcph = tcp_hdr(skb);
-			tcp_payload_len = ntohs(iph->tot_len) - ip_hdrlen(skb) - (tcph->doff * 4);
-			if (tcp_payload_len > 0) {
-				spin_lock_irqsave(&hans_map_lock, flags);
-				hash_for_each_possible(p_uid_map, p_info, hnode, target_uid) {
-					if (p_info->uid == target_uid) {
-						p_info->last_arrival_time = jiffies;
-						break;
-					}
-				}
-				spin_unlock_irqrestore(&hans_map_lock, flags);
-			}
-		}
+	if (pf == NFPROTO_IPV4) {
+		struct iphdr _iph, *iph;
+		unsigned int ihl;
+
+		iph = skb_header_pointer(skb, skb_network_offset(skb),
+					 sizeof(_iph), &_iph);
+		if (!iph || iph->protocol != IPPROTO_TCP)
+			return;
+		ihl = iph->ihl * 4;
+		if (ihl < sizeof(struct iphdr))
+			return;
+		tcph = skb_header_pointer(skb, skb_network_offset(skb) + ihl,
+					  sizeof(_tcph), &_tcph);
+		if (!tcph)
+			return;
+		tcp_hdr_len = tcph->doff * 4;
+		if (tcp_hdr_len < sizeof(struct tcphdr))
+			return;
+		tcp_payload_len = (int)ntohs(iph->tot_len) - (int)ihl - (int)tcp_hdr_len;
 #if IS_ENABLED(CONFIG_IPV6)
-	} else if (ip_hdr(skb)->version == 6) {
-		struct ipv6hdr *ipv6h = ipv6_hdr(skb);
+	} else if (pf == NFPROTO_IPV6) {
+		struct ipv6hdr _ipv6h, *ipv6h;
+		int net_off = skb_network_offset(skb);
+		int ext_len;
 
-		if (ipv6h && ipv6h->nexthdr == NEXTHDR_TCP) {
-			tcph = tcp_hdr(skb);
-			tcp_payload_len = ntohs(ipv6h->payload_len) - (tcph->doff * 4);
-			if (tcp_payload_len > 0) {
-				spin_lock_irqsave(&hans_map_lock, flags);
-				hash_for_each_possible(p_uid_map, p_info, hnode, target_uid) {
-					if (p_info->uid == target_uid) {
-						p_info->last_arrival_time = jiffies;
-						break;
-					}
-				}
-				spin_unlock_irqrestore(&hans_map_lock, flags);
+		ipv6h = skb_header_pointer(skb, net_off, sizeof(_ipv6h), &_ipv6h);
+		if (!ipv6h || thoff < net_off + sizeof(struct ipv6hdr))
+			return;
+		tcph = skb_header_pointer(skb, thoff, sizeof(_tcph), &_tcph);
+		if (!tcph)
+			return;
+		tcp_hdr_len = tcph->doff * 4;
+		if (tcp_hdr_len < sizeof(struct tcphdr))
+			return;
+		ext_len = (int)thoff - (net_off + (int)sizeof(struct ipv6hdr));
+		tcp_payload_len = (int)ntohs(ipv6h->payload_len) - ext_len - (int)tcp_hdr_len;
+#endif
+	} else {
+		return;
+	}
+
+	if (tcp_payload_len > 0) {
+		spin_lock_irqsave(&hans_map_lock, flags);
+		hash_for_each_possible(p_uid_map, p_info, hnode, target_uid) {
+			if (p_info->uid == target_uid) {
+				p_info->last_arrival_time = jiffies;
+				break;
 			}
 		}
-#endif
+		spin_unlock_irqrestore(&hans_map_lock, flags);
 	}
 }
 
@@ -211,9 +228,9 @@ static void hans_remove_all_monitored_uid_hash(void)
 
 static inline uid_t sock2uid(struct sock *sk)
 {
-	if (sk && sk->sk_socket)
-		return SOCK_INODE(sk->sk_socket)->i_uid.val;
-	return 0;
+	if (!sk)
+		return 0;
+	return from_kuid_munged(&init_user_ns, sk->sk_uid);
 }
 
 void hans_network_cmd_parse(uid_t uid, int persistent, enum pkg_cmd cmd)
@@ -252,11 +269,15 @@ static unsigned int hans_nf_ipv4v6_in(void *priv, struct sk_buff *skb,
 	if (!dev)
 		return NF_ACCEPT;
 
-	if (ip_hdr(skb)->version == 4) {
-		if (ip_hdr(skb)->protocol != IPPROTO_TCP)
+	if (state->pf == NFPROTO_IPV4) {
+		struct iphdr _iph, *iph;
+
+		iph = skb_header_pointer(skb, skb_network_offset(skb),
+					 sizeof(_iph), &_iph);
+		if (!iph || iph->protocol != IPPROTO_TCP)
 			return NF_ACCEPT;
 #if IS_ENABLED(CONFIG_IPV6)
-	} else if (ip_hdr(skb)->version == 6) {
+	} else if (state->pf == NFPROTO_IPV6) {
 		if (ipv6_find_hdr(skb, &thoff, -1, &frag_off, NULL) != IPPROTO_TCP)
 			return NF_ACCEPT;
 #endif
@@ -272,7 +293,7 @@ static unsigned int hans_nf_ipv4v6_in(void *priv, struct sk_buff *skb,
 	if (uid < MIN_USERAPP_UID)
 		return NF_ACCEPT;
 
-	hans_save_persistent_uid_info_hash(uid, skb);
+	hans_save_persistent_uid_info_hash(uid, skb, state->pf, thoff);
 
 	found = hans_find_remove_monitored_uid_hash(uid);
 	if (!found)
@@ -301,37 +322,38 @@ static struct nf_hook_ops hans_nf_ops[] = {
 #endif
 };
 
+static int __net_init hans_nf_net_init(struct net *net)
+{
+	return nf_register_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
+}
+
+static void __net_exit hans_nf_net_exit(struct net *net)
+{
+	nf_unregister_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
+}
+
+static struct pernet_operations hans_net_ops = {
+	.init = hans_nf_net_init,
+	.exit = hans_nf_net_exit,
+};
+
 void hans_netfilter_deinit(void)
 {
-	struct net *net;
-
-	rtnl_lock();
-	for_each_net(net)
-		nf_unregister_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
-	rtnl_unlock();
+	unregister_pernet_subsys(&hans_net_ops);
+	hans_remove_all_monitored_uid_hash();
 }
 
 int hans_netfilter_init(void)
 {
-	struct net *net = NULL;
-	int err = 0;
+	int err;
 
 	spin_lock_init(&hans_map_lock);
 	hash_init(uid_map);
 	hash_init(p_uid_map);
 
-	rtnl_lock();
-	for_each_net(net) {
-		err = nf_register_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
-		if (err) {
-			pr_err("register netfilter hooks failed, err=%d\n", err);
-			break;
-		}
-	}
-	rtnl_unlock();
-
+	err = register_pernet_subsys(&hans_net_ops);
 	if (err) {
-		hans_netfilter_deinit();
+		pr_err("register pernet netfilter hooks failed, err=%d\n", err);
 		return HANS_ERROR;
 	}
 	return HANS_NOERROR;
