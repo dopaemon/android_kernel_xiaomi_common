@@ -21,3 +21,14 @@
 	qcom,board-id = <0x10008 0>, <0x03010008 0x03>;
 	xiaomi,miboard-id = <0x1 0>;
 };
+
+/* Xiaomi 12 Pro (zeus) only populates pm8008j@c/d; disable unused pm8008i@8/9 from waipio-pm8008.dtsi */
+&qupv3_se5_i2c {
+	pm8008i@8 {
+		status = "disabled";
+	};
+
+	pm8008i@9 {
+		status = "disabled";
+	};
+};

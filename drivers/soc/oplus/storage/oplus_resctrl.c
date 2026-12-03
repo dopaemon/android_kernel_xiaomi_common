@@ -351,7 +351,7 @@ static int __init oplus_resctrl_init(void)
 	struct proc_dir_entry *pentry_dir;
 
 	memset(&iocost_config, 0, sizeof(iocost_config));
-	strscpy(iocost_config.part_name, "sda36", sizeof(iocost_config.part_name));
+	strscpy(iocost_config.part_name, "userdata", sizeof(iocost_config.part_name));
 
 	iocost_config.ioc_dist_stat = alloc_percpu(struct ioc_dist_stat);
 	if (!iocost_config.ioc_dist_stat)

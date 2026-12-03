@@ -18,7 +18,9 @@
 	#size-cells = <0>;
 	status = "ok";
 
+	/* Xiaomi MIX Fold 2 (zizhan) only populates pm8008j@c/d; pm8008i@8/9 fails -107 and blocks RPMH sync_state() */
 	pm8008i@8 {
+		status = "disabled";
 		compatible = "qcom,i2c-pmic";
 		reg = <0x8>;
 		#address-cells = <1>;
@@ -43,6 +45,7 @@
 	};
 
 	pm8008i@9 {
+		status = "disabled";
 		compatible = "qcom,i2c-pmic";
 		reg = <0x9>;
 		#address-cells = <1>;

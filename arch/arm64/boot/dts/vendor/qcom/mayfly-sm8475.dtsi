@@ -268,21 +268,6 @@
 		qcom,hw-settle-time = <200>;
 		qcom,pre-scaling = <1 1>;
 	};
-
-	/* Xiaomi 12S (mayfly) does not populate PMR735B (SPMI SID 0x5) */
-	/delete-node/ pmr735b_ref_gnd;
-	/delete-node/ pmr735b_vref_1p25;
-	/delete-node/ pmr735b_die_temp;
-};
-
-&spmi_bus {
-	qcom,pmr735b@5 {
-		status = "disabled";
-	};
-
-	qcom,pmr735b-debug@5 {
-		status = "disabled";
-	};
 };
 
 &pmk8350_adc_tm {
@@ -361,10 +346,6 @@
 };
 
 &thermal_zones {
-	pmr735b_tz {
-		status = "disabled";
-	};
-
 	cpu_therm {
 		polling-delay-passive = <0>;
 		polling-delay = <0>;
@@ -543,9 +524,4 @@
 &battery_charger {
 	mi,support-reverse-chg;
 	qcom,shutdown-voltage = <3150>;
-};
-
-&pm8350b_haptics {
-	qcom,vmax-mv = <2500>;
-	qcom,lra-period-us = <5879>;
 };

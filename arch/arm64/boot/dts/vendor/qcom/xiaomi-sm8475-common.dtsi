@@ -114,6 +114,8 @@
 
 &pm8350b_haptics {
 	qcom,fifo-vmax-mv = <4200>;
+	qcom,vmax-mv = <2500>;
+	qcom,lra-period-us = <5879>;
 };
 
 &qupv3_se9_i2c {
@@ -208,7 +210,28 @@
 	};
 };
 
+/* Xiaomi SM8475/SM7475 boards do not populate PMR735B (SPMI SID 0x5) */
+&pmk8350_vadc {
+	/delete-node/ pmr735b_ref_gnd;
+	/delete-node/ pmr735b_vref_1p25;
+	/delete-node/ pmr735b_die_temp;
+};
+
+&spmi_bus {
+	qcom,pmr735b@5 {
+		status = "disabled";
+	};
+
+	qcom,pmr735b-debug@5 {
+		status = "disabled";
+	};
+};
+
 &thermal_zones {
+	pmr735b_tz {
+		status = "disabled";
+	};
+
 	pm8350b-bcl-lvl2 {
 		cooling-maps {
 			vbat_gpu2 {

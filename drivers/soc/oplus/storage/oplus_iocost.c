@@ -5,7 +5,8 @@
  * Hardened in-tree port of oplus_resctrl / iocost telemetry for Linux 6.6:
  * - Guards all div64_u64 denominators against zero.
  * - Uses mod_timer() with TIMER_DEFERRABLE so screen-off deep sleep is never woken.
- * - Defaults part_name to "sda36" (mayfly userdata) while honoring runtime overrides.
+ * - Defaults part_name to "userdata" (matching GPT volname or block device name)
+ *   while honoring runtime overrides (e.g. "sda36").
  */
 
 #include <linux/blkdev.h>
@@ -94,12 +95,20 @@ static void oplus_block_rq_complete_handler(void *unused, struct request *rq,
 	part = READ_ONCE(iocost_config.part);
 	if (rq->part && rq->part->bd_disk && part != rq->part) {
 		char buffer[DISK_NAME_LEN];
+		bool matched = false;
 
 		if (!iocost_config.part_name[0])
 			return;
-		scnprintf(buffer, sizeof(buffer), "%s%u",
-			  rq->part->bd_disk->disk_name, rq->part->bd_partno);
-		if (strcmp(buffer, iocost_config.part_name) == 0)
+		if (rq->part->bd_meta_info && rq->part->bd_meta_info->volname[0] &&
+		    strcmp(rq->part->bd_meta_info->volname, iocost_config.part_name) == 0) {
+			matched = true;
+		} else {
+			scnprintf(buffer, sizeof(buffer), "%s%u",
+				  rq->part->bd_disk->disk_name, rq->part->bd_partno);
+			if (strcmp(buffer, iocost_config.part_name) == 0)
+				matched = true;
+		}
+		if (matched)
 			WRITE_ONCE(iocost_config.part, rq->part);
 		else
 			return;

@@ -2364,9 +2364,6 @@ static ssize_t bypass_charge_store(const struct class *c,
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
 
-	if (of_property_match_string(of_root, "model",
-			"Mayfly based on Qualcomm Technologies, Inc SM8475") < 0)
-		return -EOPNOTSUPP;
 	mutex_lock(&bcdev->bypass_lock);
 	rc = 0;
 	if (bcdev->bypass_stopped || (val && !bcdev->bypass_chg_en && bcdev->mtbf_current)) {

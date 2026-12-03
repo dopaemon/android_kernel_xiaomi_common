@@ -96,6 +96,9 @@
 
 &pm8350b_haptics {
 	status = "ok";
+	qcom,fifo-vmax-mv = <4200>;
+	qcom,vmax-mv = <2500>;
+	qcom,lra-period-us = <5879>;
 };
 
 &pm8350c_switch0 {
@@ -208,5 +211,28 @@
 		reg = <0x0 0xa7000000 0x0 0x400000>;
 		console-size = <0x200000>;
 		pmsg-size = <0x200000>;
+	};
+};
+
+/* Xiaomi SM8450 boards do not populate PMR735B (SPMI SID 0x5) */
+&pmk8350_vadc {
+	/delete-node/ pmr735b_ref_gnd;
+	/delete-node/ pmr735b_vref_1p25;
+	/delete-node/ pmr735b_die_temp;
+};
+
+&spmi_bus {
+	qcom,pmr735b@5 {
+		status = "disabled";
+	};
+
+	qcom,pmr735b-debug@5 {
+		status = "disabled";
+	};
+};
+
+&thermal_zones {
+	pmr735b_tz {
+		status = "disabled";
 	};
 };

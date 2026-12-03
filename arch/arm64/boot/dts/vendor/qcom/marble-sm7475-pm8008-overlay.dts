@@ -50,3 +50,14 @@
 	regulator-min-microvolt = <2800000>;
 	regulator-max-microvolt = <2800000>;
 };
+
+/* Xiaomi marble only populates pm8008j@c/d; disable unused pm8008i@8/9 from waipio-pm8008.dtsi */
+&qupv3_se5_i2c {
+	pm8008i@8 {
+		status = "disabled";
+	};
+
+	pm8008i@9 {
+		status = "disabled";
+	};
+};
