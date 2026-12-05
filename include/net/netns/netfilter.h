@@ -35,6 +35,6 @@ struct netns_nf {
 	unsigned int defrag_ipv6_users;
 #endif
 
-	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_USE(1, unsigned int hook_base_seq);
 };
 #endif
