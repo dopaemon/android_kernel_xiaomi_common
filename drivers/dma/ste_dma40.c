@@ -1822,7 +1822,7 @@ static irqreturn_t d40_handle_interrupt(int irq, void *data)
 	u32 il_size = base->gen_dmac.il_size;
 	int ret;
 
-	ret = pm_runtime_get_if_active(base->dev);
+	ret = pm_runtime_get_if_active(base->dev, true);
 	if (IS_ENABLED(CONFIG_PM) && ret <= 0)
 		return IRQ_NONE;
 

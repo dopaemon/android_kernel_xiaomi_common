@@ -5836,8 +5836,8 @@ check_abort:
 	}
 
 	/*
-	 *  If too many file cache in the coldest generation can't be evicted
-	 *  due to being dirty, wake up the flusher.
+	 * If too many file cache in the coldest generation can't be evicted
+	 * due to being dirty, wake up the flusher.
 	 */
 	if (sc->nr.unqueued_dirty && sc->nr.unqueued_dirty == sc->nr.file_taken) {
 		struct pglist_data *pgdat = lruvec_pgdat(lruvec);

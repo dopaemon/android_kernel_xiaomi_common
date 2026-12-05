@@ -644,6 +644,9 @@ int ir_raw_event_register(struct rc_dev *dev)
 
 void ir_raw_event_free(struct rc_dev *dev)
 {
+	if (!dev)
+		return;
+
 	if (dev->raw) {
 		timer_delete_sync(&dev->raw->edge_handle);
 		mutex_lock(&ir_raw_handler_lock);
@@ -683,6 +686,8 @@ void ir_raw_event_unregister(struct rc_dev *dev)
 	mutex_unlock(&ir_raw_handler_lock);
 
 	mutex_unlock(&ir_raw_client_lock);
+
+	ir_raw_event_free(dev);
 }
 
 /*

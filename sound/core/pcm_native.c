@@ -475,29 +475,12 @@ static int fixup_unreferenced_params(struct snd_pcm_substream *substream,
 {
 	const struct snd_interval *i;
 	const struct snd_mask *m;
-	struct snd_mask *m_rw;
 	int err;
 
 	if (!params->msbits) {
 		i = hw_param_interval_c(params, SNDRV_PCM_HW_PARAM_SAMPLE_BITS);
 		if (snd_interval_single(i))
 			params->msbits = snd_interval_value(i);
-	}
-
-	if (params->msbits) {
-		m = hw_param_mask_c(params, SNDRV_PCM_HW_PARAM_FORMAT);
-		if (snd_mask_single(m)) {
-			snd_pcm_format_t format = (__force snd_pcm_format_t)snd_mask_min(m);
-
-			if (snd_pcm_format_linear(format) &&
-			    snd_pcm_format_width(format) != params->msbits) {
-				m_rw = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
-				snd_mask_reset(m_rw,
-					       (__force unsigned)SNDRV_PCM_SUBFORMAT_MSBITS_MAX);
-				if (snd_mask_empty(m_rw))
-					return -EINVAL;
-			}
-		}
 	}
 
 	if (!params->rate_den) {
@@ -2185,6 +2168,9 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 	for (;;) {
 		long tout;
 		struct snd_pcm_runtime *to_check;
+		unsigned int drain_rate;
+		snd_pcm_uframes_t drain_bufsz;
+		bool drain_no_period_wakeup;
 
 		if (signal_pending(current)) {
 			result = -ERESTARTSYS;
@@ -2199,35 +2185,45 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 			runtime = s->runtime;
 			if (runtime->state == SNDRV_PCM_STATE_DRAINING) {
 				to_check = runtime;
-				/* pin the draining substream */
-				snd_refcount_get(&to_check->refcnt);
-
-				init_wait_entry(&wait, 0);
-				prepare_to_wait(&to_check->sleep, &wait,
-						TASK_INTERRUPTIBLE);
-				if (to_check->no_period_wakeup) {
-					tout = MAX_SCHEDULE_TIMEOUT;
-				} else {
-					tout = 100;
-					if (to_check->rate) {
-						long t = to_check->buffer_size *
-							1100 / to_check->rate;
-						tout = max(t, tout);
-					}
-					tout = msecs_to_jiffies(tout);
-				}
 				break;
 			}
 		}
 		snd_pcm_group_unref(group, substream);
 		if (!to_check)
 			break; /* all drained */
+		/*
+		 * Cache the runtime fields needed after unlock.
+		 * A concurrent close() on the linked stream may free
+		 * its runtime via snd_pcm_detach_substream() once we
+		 * release the stream lock below.
+		 */
+		drain_no_period_wakeup = to_check->no_period_wakeup;
+		drain_rate = to_check->rate;
+		drain_bufsz = to_check->buffer_size;
+		init_wait_entry(&wait, 0);
+		prepare_to_wait(&to_check->sleep, &wait, TASK_INTERRUPTIBLE);
 		snd_pcm_stream_unlock_irq(substream);
+		if (drain_no_period_wakeup)
+			tout = MAX_SCHEDULE_TIMEOUT;
+		else {
+			tout = 100;
+			if (drain_rate) {
+				long t = drain_bufsz * 1100 / drain_rate;
+				tout = max(t, tout);
+			}
+			tout = msecs_to_jiffies(tout);
+		}
 		tout = schedule_timeout(tout);
+
 		snd_pcm_stream_lock_irq(substream);
-		finish_wait(&to_check->sleep, &wait);
-		/* unpin the draining substream again now */
-		snd_refcount_put(&to_check->refcnt);
+		group = snd_pcm_stream_group_ref(substream);
+		snd_pcm_group_for_each_entry(s, substream) {
+			if (s->runtime == to_check) {
+				finish_wait(&to_check->sleep, &wait);
+				break;
+			}
+		}
+		snd_pcm_group_unref(group, substream);
 
 		if (card->shutdown) {
 			result = -ENODEV;
@@ -2524,41 +2520,6 @@ static int snd_pcm_hw_rule_buffer_bytes_max(struct snd_pcm_hw_params *params,
 	return snd_interval_refine(hw_param_interval(params, rule->var), &t);
 }		
 
-static int snd_pcm_hw_rule_subformats(struct snd_pcm_hw_params *params,
-				      struct snd_pcm_hw_rule *rule)
-{
-	struct snd_mask *sfmask = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
-	struct snd_mask *fmask = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
-	u32 *subformats = rule->private;
-	snd_pcm_format_t f;
-	struct snd_mask m;
-
-	snd_mask_none(&m);
-	/* All PCMs support at least the default STD subformat. */
-	snd_mask_set(&m, (__force unsigned)SNDRV_PCM_SUBFORMAT_STD);
-
-	pcm_for_each_format(f) {
-		if (!snd_mask_test(fmask, (__force unsigned)f))
-			continue;
-
-		if (f == SNDRV_PCM_FORMAT_S32_LE && *subformats)
-			m.bits[0] |= *subformats;
-		else if (snd_pcm_format_linear(f))
-			snd_mask_set(&m, (__force unsigned)SNDRV_PCM_SUBFORMAT_MSBITS_MAX);
-	}
-
-	return snd_mask_refine(sfmask, &m);
-}
-
-static int snd_pcm_hw_constraint_subformats(struct snd_pcm_runtime *runtime,
-					   unsigned int cond, u32 *subformats)
-{
-	return snd_pcm_hw_rule_add(runtime, cond, -1,
-				   snd_pcm_hw_rule_subformats, (void *)subformats,
-				   SNDRV_PCM_HW_PARAM_SUBFORMAT,
-				   SNDRV_PCM_HW_PARAM_FORMAT, -1);
-}
-
 static int snd_pcm_hw_constraints_init(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -2710,7 +2671,8 @@ static int snd_pcm_hw_constraints_complete(struct snd_pcm_substream *substream)
 	if (err < 0)
 		return err;
 
-	err = snd_pcm_hw_constraint_subformats(runtime, 0, &hw->subformats);
+	err = snd_pcm_hw_constraint_mask(runtime, SNDRV_PCM_HW_PARAM_SUBFORMAT,
+					 PARAM_MASK_BIT(SNDRV_PCM_SUBFORMAT_STD));
 	if (err < 0)
 		return err;
 
@@ -2776,7 +2738,6 @@ void snd_pcm_release_substream(struct snd_pcm_substream *substream)
 
 	snd_pcm_drop(substream);
 	if (substream->hw_opened) {
-		snd_refcount_sync(&substream->runtime->refcnt);
 		if (substream->runtime->state != SNDRV_PCM_STATE_OPEN)
 			do_hw_free(substream);
 		substream->ops->close(substream);

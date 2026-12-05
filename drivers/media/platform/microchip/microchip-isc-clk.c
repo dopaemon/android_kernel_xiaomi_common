@@ -100,7 +100,7 @@ static int isc_clk_is_enabled(struct clk_hw *hw)
 	u32 status;
 
 	/* Runs in atomic context, so must not sleep to resume the ISC. */
-	if (pm_runtime_get_if_active(isc_clk->dev) <= 0)
+	if (pm_runtime_get_if_active(isc_clk->dev, true) <= 0)
 		return 0;
 
 	regmap_read(isc_clk->regmap, ISC_CLKSR, &status);

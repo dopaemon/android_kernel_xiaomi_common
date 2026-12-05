@@ -767,7 +767,7 @@ bool sk_mc_loop(struct sock *sk)
 {
 	if (dev_recursion_level())
 		return false;
-	sk = sk_const_to_full_sk(sk);
+	sk = sk_to_full_sk(sk);
 	if (!sk)
 		return true;
 

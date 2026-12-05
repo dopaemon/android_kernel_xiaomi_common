@@ -3259,21 +3259,6 @@ static inline void wp_page_reuse(struct vm_fault *vmf)
 	count_vm_event(PGREUSE);
 }
 
-static vm_fault_t vmf_anon_prepare(struct vm_fault *vmf)
-{
-	struct vm_area_struct *vma = vmf->vma;
-
-	if (likely(vma->anon_vma))
-		return 0;
-	if (vmf->flags & FAULT_FLAG_VMA_LOCK) {
-		vma_end_read(vma);
-		return VM_FAULT_RETRY;
-	}
-	if (__anon_vma_prepare(vma))
-		return VM_FAULT_OOM;
-	return 0;
-}
-
 /*
  * We could add a bitflag somewhere, but for now, we know that all
  * vm_ops that have a ->map_pages have been audited and don't need

@@ -54,24 +54,6 @@ void io_sq_thread_park(struct io_sq_data *sqd)
 		wake_up_process(sqd->thread);
 }
 
-/*
- * The sqd has two holders: its rings, as one, and its thread. Neither waits
- * for the other to let go. The one that lets go last frees the sqd.
- */
-static void io_sq_data_release(struct io_sq_data *sqd)
-{
-	if (refcount_dec_and_test(&sqd->free_refs))
-		kfree(sqd);
-}
-
-/*
- * Ask the thread to exit, and don't wait for it. A thread that is stopped or
- * frozen exits only when a user lets it run again, and the exit work of the
- * ring would keep its place in the workqueue until then. All rings have left
- * ctx_list by now and have no request left, so the thread can reach none of
- * them. What it still uses is its own or counted: the sqd by free_refs, the
- * hash of its io-wq by hash->refs.
- */
 void io_sq_thread_stop(struct io_sq_data *sqd)
 {
 	WARN_ON_ONCE(sqd->thread == current);
@@ -82,6 +64,7 @@ void io_sq_thread_stop(struct io_sq_data *sqd)
 	if (sqd->thread)
 		wake_up_process(sqd->thread);
 	mutex_unlock(&sqd->lock);
+	wait_for_completion(&sqd->exited);
 }
 
 void io_put_sq_data(struct io_sq_data *sqd)
@@ -90,7 +73,7 @@ void io_put_sq_data(struct io_sq_data *sqd)
 		WARN_ON_ONCE(atomic_read(&sqd->park_pending));
 
 		io_sq_thread_stop(sqd);
-		io_sq_data_release(sqd);
+		kfree(sqd);
 	}
 }
 
@@ -172,10 +155,10 @@ static struct io_sq_data *io_get_sq_data(struct io_uring_params *p,
 
 	atomic_set(&sqd->park_pending, 0);
 	refcount_set(&sqd->refs, 1);
-	refcount_set(&sqd->free_refs, 2);
 	INIT_LIST_HEAD(&sqd->ctx_list);
 	mutex_init(&sqd->lock);
 	init_waitqueue_head(&sqd->wait);
+	init_completion(&sqd->exited);
 	return sqd;
 }
 
@@ -416,7 +399,7 @@ static int io_sq_thread(void *data)
 	io_run_task_work();
 	mutex_unlock(&sqd->lock);
 err_out:
-	io_sq_data_release(sqd);
+	complete(&sqd->exited);
 	do_exit(0);
 }
 
@@ -540,8 +523,7 @@ __cold int io_sq_offload_create(struct io_ring_ctx *ctx,
 		put_task_struct(task_to_put);
 	return 0;
 err_sqpoll:
-	/* no thread was made: let go of its share */
-	io_sq_data_release(ctx->sq_data);
+	complete(&ctx->sq_data->exited);
 err:
 	io_sq_thread_finish(ctx);
 	if (task_to_put)

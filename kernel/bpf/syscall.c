@@ -3577,7 +3577,6 @@ static int bpf_perf_link_fill_common(const struct perf_event *event,
 		return err;
 	if (!uname)
 		goto out;
-
 	if (buf) {
 		len = strlen(buf);
 		err = bpf_copy_to_user(uname, buf, ulen, len);
@@ -3618,39 +3617,14 @@ static int bpf_perf_link_fill_kprobe(const struct perf_event *event,
 	info->perf_event.kprobe.addr = addr;
 	return 0;
 }
-
-static void bpf_perf_link_fdinfo_kprobe(const struct perf_event *event,
-					struct seq_file *seq)
-{
-	const char *name;
-	int err;
-	u32 prog_id, type;
-	u64 offset, addr;
-
-	err = bpf_get_perf_event_info(event, &prog_id, &type, &name,
-				      &offset, &addr);
-	if (err)
-		return;
-
-	seq_printf(seq,
-		   "name:\t%s\n"
-		   "offset:\t%#llx\n"
-		   "addr:\t%#llx\n"
-		   "event_type:\t%s\n"
-		   "cookie:\t%llu\n",
-		   name, offset, addr,
-		   type == BPF_FD_TYPE_KRETPROBE ?  "kretprobe" : "kprobe",
-		   event->bpf_cookie);
-	kfree_const(name);
-}
 #endif
 
 #ifdef CONFIG_UPROBE_EVENTS
 static int bpf_perf_link_fill_uprobe(const struct perf_event *event,
 				     struct bpf_link_info *info)
 {
-	u64 addr, offset;
 	char __user *uname;
+	u64 addr, offset;
 	u32 ulen, type;
 	int err;
 
@@ -3667,30 +3641,6 @@ static int bpf_perf_link_fill_uprobe(const struct perf_event *event,
 		info->perf_event.type = BPF_PERF_EVENT_UPROBE;
 	info->perf_event.uprobe.offset = offset;
 	return 0;
-}
-
-static void bpf_perf_link_fdinfo_uprobe(const struct perf_event *event,
-					struct seq_file *seq)
-{
-	const char *name;
-	int err;
-	u32 prog_id, type;
-	u64 offset, addr;
-
-	err = bpf_get_perf_event_info(event, &prog_id, &type, &name,
-				      &offset, &addr);
-	if (err)
-		return;
-
-	seq_printf(seq,
-		   "name:\t%s\n"
-		   "offset:\t%#llx\n"
-		   "event_type:\t%s\n"
-		   "cookie:\t%llu\n",
-		   name, offset,
-		   type == BPF_FD_TYPE_URETPROBE ?  "uretprobe" : "uprobe",
-		   event->bpf_cookie);
-	kfree_const(name);
 }
 #endif
 
@@ -3752,80 +3702,10 @@ static int bpf_perf_link_fill_link_info(const struct bpf_link *link,
 	}
 }
 
-static void bpf_perf_event_link_show_fdinfo(const struct perf_event *event,
-					    struct seq_file *seq)
-{
-	seq_printf(seq,
-		   "type:\t%u\n"
-		   "config:\t%llu\n"
-		   "event_type:\t%s\n"
-		   "cookie:\t%llu\n",
-		   event->attr.type, event->attr.config,
-		   "event", event->bpf_cookie);
-}
-
-static void bpf_tracepoint_link_show_fdinfo(const struct perf_event *event,
-					    struct seq_file *seq)
-{
-	int err;
-	const char *name;
-	u32 prog_id;
-
-	err = bpf_get_perf_event_info(event, &prog_id, NULL, &name, NULL,
-				      NULL);
-	if (err)
-		return;
-
-	seq_printf(seq,
-		   "tp_name:\t%s\n"
-		   "event_type:\t%s\n"
-		   "cookie:\t%llu\n",
-		   name, "tracepoint", event->bpf_cookie);
-	kfree_const(name);
-}
-
-static void bpf_probe_link_show_fdinfo(const struct perf_event *event,
-				       struct seq_file *seq)
-{
-#ifdef CONFIG_KPROBE_EVENTS
-	if (event->tp_event->flags & TRACE_EVENT_FL_KPROBE)
-		return bpf_perf_link_fdinfo_kprobe(event, seq);
-#endif
-
-#ifdef CONFIG_UPROBE_EVENTS
-	if (event->tp_event->flags & TRACE_EVENT_FL_UPROBE)
-		return bpf_perf_link_fdinfo_uprobe(event, seq);
-#endif
-}
-
-static void bpf_perf_link_show_fdinfo(const struct bpf_link *link,
-				      struct seq_file *seq)
-{
-	struct bpf_perf_link *perf_link;
-	const struct perf_event *event;
-
-	perf_link = container_of(link, struct bpf_perf_link, link);
-	event = perf_get_event(perf_link->perf_file);
-	if (IS_ERR(event))
-		return;
-
-	switch (event->prog->type) {
-	case BPF_PROG_TYPE_PERF_EVENT:
-		return bpf_perf_event_link_show_fdinfo(event, seq);
-	case BPF_PROG_TYPE_TRACEPOINT:
-		return bpf_tracepoint_link_show_fdinfo(event, seq);
-	case BPF_PROG_TYPE_KPROBE:
-		return bpf_probe_link_show_fdinfo(event, seq);
-	default:
-		return;
-	}
-}
-
 static const struct bpf_link_ops bpf_perf_link_lops = {
 	.release = bpf_perf_link_release,
 	.dealloc = bpf_perf_link_dealloc,
 	.fill_link_info = bpf_perf_link_fill_link_info,
-	.show_fdinfo = bpf_perf_link_show_fdinfo,
 };
 
 static int bpf_perf_link_attach(const union bpf_attr *attr, struct bpf_prog *prog)

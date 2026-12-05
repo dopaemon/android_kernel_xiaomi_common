@@ -644,10 +644,12 @@ check_b_path_acs:
 		/* Drop the final semicolon; the list is not empty here */
 		if (!seq_buf_has_overflowed(&acs_list))
 			acs_list.buffer[acs_list.len - 1] = '\0';
+		else
+			seq_buf_terminate(&acs_list);
 		pci_warn(client, "ACS redirect is set between the client and provider (%s)\n",
 			 pci_name(provider));
 		pci_warn(client, "to disable ACS redirect for this path, add the kernel parameter: pci=disable_acs_redir=%s\n",
-			 seq_buf_str(&acs_list));
+			 acs_list.buffer);
 	}
 
 map_through_host_bridge:

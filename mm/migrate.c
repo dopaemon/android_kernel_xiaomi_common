@@ -2684,7 +2684,7 @@ int migrate_misplaced_folio(struct folio *folio, struct vm_area_struct *vma,
 	int isolated;
 	int nr_remaining;
 	unsigned int nr_succeeded;
-	int src_node = page_to_nid(page);
+	int src_node = folio_nid(folio);
 	LIST_HEAD(migratepages);
 	int nr_pages = folio_nr_pages(folio);
 
