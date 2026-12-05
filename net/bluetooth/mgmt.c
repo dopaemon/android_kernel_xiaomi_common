@@ -5724,7 +5724,7 @@ static void mgmt_remove_adv_monitor_complete(struct hci_dev *hdev,
 		cp = cmd->param;
 		rp.monitor_handle = cp->monitor_handle;
 
-		mgmt_cmd_complete(cmd->sk, cmd->hdev->id, cmd->opcode,
+		mgmt_cmd_complete(cmd->sk, cmd->index, cmd->opcode,
 				  mgmt_status(status), &rp, sizeof(rp));
 		mgmt_pending_free(cmd);
 		return;
