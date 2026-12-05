@@ -72,6 +72,7 @@
 #define DWC3_GUCTL1_IP_GAP_ADD_ON_MASK	DWC3_GUCTL1_IP_GAP_ADD_ON(7)
 #define DWC3_GUCTL1_L1_SUSP_THRLD_EN_FOR_HOST	BIT(8)
 #define DWC3_GUCTL1_RESUME_OPMODE_HS_HOST	BIT(10)
+#define DWC3_GUCTL_SPRSCTRLTRANSEN		BIT(17)
 #define DWC3_GUCTL3_USB20_RETRY_DISABLE	BIT(16)
 #define DWC3_GUSB3PIPECTL_DISRXDETU3	BIT(22)
 
@@ -6996,6 +6997,13 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 			mdwc3_dis_sending_cm_l1(mdwc);
 
 		/*
+		 * Enable sparse control transfers in host mode so slow-responding
+		 * USB OTG peripherals/hubs receive each control phase cleanly.
+		 */
+		dwc3_msm_write_reg_field(mdwc->base, DWC3_GUCTL,
+				DWC3_GUCTL_SPRSCTRLTRANSEN, 1);
+
+		/*
 		 * Increase Inter-packet delay by 1 UTMI clock cycle (EL_23).
 		 *
 		 * STAR 9001346572: Host: When a Single USB 2.0 Endpoint Receives NAKs Continuously,
@@ -7028,9 +7036,24 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_HOST);
 		if (dwc->dr_mode == USB_DR_MODE_OTG)
 			flush_work(&dwc->drd_work);
+		if (!dwc->xhci) {
+			dev_err(mdwc->dev, "%s: xhci device not initialized\n", __func__);
+			usb_unregister_notify(&mdwc->host_nb);
+			usb_phy_notify_disconnect(mdwc->hs_phy, USB_SPEED_HIGH);
+			if (mdwc->ss_phy->flags & PHY_HOST_MODE) {
+				usb_phy_notify_disconnect(mdwc->ss_phy, USB_SPEED_SUPER);
+				mdwc->ss_phy->flags &= ~PHY_HOST_MODE;
+			}
+			usb_redriver_notify_disconnect(mdwc->redriver);
+			mdwc->hs_phy->flags &= ~PHY_HOST_MODE;
+			pm_runtime_put_sync_autosuspend(mdwc->dev);
+			if (mdwc->wcd_usbss)
+				wcd_usbss_switch_update(WCD_USBSS_USB, WCD_USBSS_CABLE_DISCONNECT);
+			vbus_regulator_toggle(mdwc, false);
+			return -ENODEV;
+		}
 		dwc3_msm_override_pm_ops(&dwc->xhci->dev, mdwc->xhci_pm_ops, true);
 		mdwc->in_host_mode = true;
-		dwc3_msm_override_pm_ops(&dwc->xhci->dev, mdwc->xhci_pm_ops, true);
 		pm_runtime_use_autosuspend(&dwc->xhci->dev);
 		pm_runtime_set_autosuspend_delay(&dwc->xhci->dev, 3000);
 		pm_runtime_allow(&dwc->xhci->dev);
