@@ -1049,6 +1049,7 @@
   strpbrk
 
 # required by system_heap.ko
+  dma_buf_put
   dma_heap_add
   dma_heap_get_dev
   dma_heap_get_name

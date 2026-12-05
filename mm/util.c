@@ -631,8 +631,8 @@ void *kvmalloc_node(size_t size, gfp_t flags, int node)
 	 * contribute to a long term fragmentation less than vmalloc fallback.
 	 * However make sure that larger requests are not too disruptive - i.e.
 	 * do not direct reclaim unless physically continuous memory is preferred
-	 * (__GFP_RETRY_MAYFAIL mode). We still kick in kswapd/kcompactd to start
-	 * working in the background but the allocation itself.
+	 * (__GFP_RETRY_MAYFAIL mode). We still kick in kswapd/kcompactd to
+	 * start working in the background
 	 */
 	if (size > PAGE_SIZE) {
 		kmalloc_flags |= __GFP_NOWARN;

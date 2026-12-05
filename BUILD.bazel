@@ -1113,6 +1113,7 @@ ddk_headers(
     name = "all_headers_allowlist_aarch64",
     hdrs = [
         "drivers/dma-buf/heaps/deferred-free-helper.h",
+        "drivers/dma-buf/heaps/recycle_helper.h",
         "drivers/dma/dmaengine.h",
         "drivers/extcon/extcon.h",
         "drivers/input/touchscreen/xiaomi/xiaomi_touch.h",
@@ -1136,6 +1137,7 @@ ddk_headers(
         "arch/arm64/include",
         "arch/arm64/include/uapi",
         "drivers/dma-buf",
+        "drivers/dma-buf/heaps",
         "drivers/dma",
         "drivers/extcon",
         "drivers/input/touchscreen/xiaomi",
@@ -1172,6 +1174,7 @@ ddk_headers(
 ddk_headers(
     name = "all_headers_allowlist_x86_64",
     hdrs = [
+        "drivers/dma-buf/heaps/recycle_helper.h",
         ":all_headers_allowlist_common_globs",
         ":all_headers_allowlist_x86_64_globs",
     ],
@@ -1181,6 +1184,7 @@ ddk_headers(
     linux_includes = [
         "arch/x86/include",
         "arch/x86/include/uapi",
+        "drivers/dma-buf/heaps",
         "include",
         "include/uapi",
     ],
@@ -2253,11 +2257,50 @@ cc_binary_with_abi(
 )
 
 cc_binary_with_abi(
+    name = "kselftest_dmabuf_heap_recycle",
+    srcs = [
+        "include/uapi/linux/dma-buf.h",
+        "include/uapi/linux/dma-heap.h",
+        "include/uapi/linux/wrapfd.h",
+        "tools/testing/selftests/dmabuf-heaps/dmabuf-heap-recycle.c",
+    ],
+    copts = _KSELFTEST_COPTS,
+    includes = [
+        "include/uapi",
+        "tools/include",
+        "tools/testing/selftests",
+    ],
+    linkopts = ["-static"],
+    path_prefix = _KSELFTEST_DIR,
+    visibility = ["//visibility:private"],
+    deps = [":kselftest_headers_lib"],
+)
+
+cc_binary_with_abi(
+    name = "kselftest_dmabuf_heap_recycle_bench",
+    srcs = [
+        "include/uapi/linux/dma-heap.h",
+        "tools/testing/selftests/dmabuf-heaps/dmabuf-heap-recycle-bench.c",
+    ],
+    copts = _KSELFTEST_COPTS,
+    includes = [
+        "include/uapi",
+        "tools/include",
+        "tools/testing/selftests",
+    ],
+    linkopts = ["-static"],
+    path_prefix = _KSELFTEST_DIR,
+    visibility = ["//visibility:private"],
+    deps = [":kselftest_headers_lib"],
+)
+
+cc_binary_with_abi(
     name = "kselftest_wrapfd_test",
     srcs = [
         "include/uapi/linux/wrapfd.h",
         "tools/include/linux/align.h",
         "tools/include/uapi/linux/const.h",
+        "tools/testing/selftests/drivers/wrapfd/load_gate.h",
         "tools/testing/selftests/drivers/wrapfd/wrapfd.c",
     ],
     copts = _KSELFTEST_COPTS,
@@ -2291,6 +2334,7 @@ android_filegroup(
         ":kselftest_breakpoints_breakpoint_test_x86_64",
         ":kselftest_capabilities_test_execve_x86_64",
         ":kselftest_capabilities_validate_cap_x86_64",
+        ":kselftest_dmabuf_heap_recycle_x86_64",
         ":kselftest_futex_futex_requeue_pi_mismatched_ops_x86_64",
         ":kselftest_futex_futex_requeue_pi_signal_restart_x86_64",
         ":kselftest_futex_futex_requeue_pi_x86_64",
@@ -2497,6 +2541,7 @@ android_filegroup(
         ":kselftest_breakpoints_breakpoint_test_arm64",
         ":kselftest_capabilities_test_execve_arm64",
         ":kselftest_capabilities_validate_cap_arm64",
+        ":kselftest_dmabuf_heap_recycle_arm64",
         ":kselftest_futex_futex_requeue_arm64",
         ":kselftest_futex_futex_requeue_pi_arm64",
         ":kselftest_futex_futex_requeue_pi_mismatched_ops_arm64",

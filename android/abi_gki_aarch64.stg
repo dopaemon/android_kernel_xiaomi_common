@@ -343829,6 +343829,14 @@ function {
   parameter_id: 0x3eb9b5ea
 }
 function {
+  id: 0x9b247817
+  return_type_id: 0x6720d32f
+  parameter_id: 0x18bd6530
+  parameter_id: 0x2170d06d
+  parameter_id: 0x39182992
+  parameter_id: 0x11cfee5a
+}
+function {
   id: 0x9b247911
   return_type_id: 0x6720d32f
   parameter_id: 0x18bd6530
@@ -347270,6 +347278,13 @@ function {
   parameter_id: 0x18bd6530
   parameter_id: 0x0622699d
   parameter_id: 0x11cfee5a
+}
+function {
+  id: 0x9bb48ec4
+  return_type_id: 0x6720d32f
+  parameter_id: 0x18bd6530
+  parameter_id: 0x0258f96e
+  parameter_id: 0x495d0861
 }
 function {
   id: 0x9bb5603b
@@ -372044,6 +372059,42 @@ elf_symbol {
   full_name: "__traceiter_android_vh_rmqueue_smallest_bypass"
 }
 elf_symbol {
+  id: 0x4c418fbd
+  name: "__traceiter_android_vh_rpm_resume_wait_finish"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xb83c8cab
+  type_id: 0x9ba6d986
+  full_name: "__traceiter_android_vh_rpm_resume_wait_finish"
+}
+elf_symbol {
+  id: 0x4cd0c3f3
+  name: "__traceiter_android_vh_rpm_resume_wait_start"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0x40ea5e6d
+  type_id: 0x9ba6d986
+  full_name: "__traceiter_android_vh_rpm_resume_wait_start"
+}
+elf_symbol {
+  id: 0xffd6dc5f
+  name: "__traceiter_android_vh_rpm_suspend_wait_finish"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xb890b002
+  type_id: 0x9ba6d986
+  full_name: "__traceiter_android_vh_rpm_suspend_wait_finish"
+}
+elf_symbol {
+  id: 0x947d9461
+  name: "__traceiter_android_vh_rpm_suspend_wait_start"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xecd6f76d
+  type_id: 0x9ba6d986
+  full_name: "__traceiter_android_vh_rpm_suspend_wait_start"
+}
+elf_symbol {
   id: 0xcef5d79f
   name: "__traceiter_android_vh_rproc_recovery"
   is_defined: true
@@ -373574,6 +373625,15 @@ elf_symbol {
   full_name: "__traceiter_android_vh_workingset_active"
 }
 elf_symbol {
+  id: 0xa495300c
+  name: "__traceiter_android_vh_workingset_memcg_refault_skip_account"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0x7897ed60
+  type_id: 0x9b247817
+  full_name: "__traceiter_android_vh_workingset_memcg_refault_skip_account"
+}
+elf_symbol {
   id: 0xae5e5469
   name: "__traceiter_android_vh_wq_lockup_pool"
   is_defined: true
@@ -374184,6 +374244,15 @@ elf_symbol {
   crc: 0x95e789eb
   type_id: 0x9bab985c
   full_name: "__traceiter_rpm_return_int"
+}
+elf_symbol {
+  id: 0x83b9bb19
+  name: "__traceiter_rpm_status"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0x166d3d7c
+  type_id: 0x9bb48ec4
+  full_name: "__traceiter_rpm_status"
 }
 elf_symbol {
   id: 0x88744d70
@@ -380495,6 +380564,42 @@ elf_symbol {
   full_name: "__tracepoint_android_vh_rmqueue_smallest_bypass"
 }
 elf_symbol {
+  id: 0x975506db
+  name: "__tracepoint_android_vh_rpm_resume_wait_finish"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0x8e4bc6db
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_android_vh_rpm_resume_wait_finish"
+}
+elf_symbol {
+  id: 0x6da2f331
+  name: "__tracepoint_android_vh_rpm_resume_wait_start"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0xaf7d894a
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_android_vh_rpm_resume_wait_start"
+}
+elf_symbol {
+  id: 0x46a4a965
+  name: "__tracepoint_android_vh_rpm_suspend_wait_finish"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0x77177e5f
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_android_vh_rpm_suspend_wait_finish"
+}
+elf_symbol {
+  id: 0xfb2cb29b
+  name: "__tracepoint_android_vh_rpm_suspend_wait_start"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0x4a1a62d6
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_android_vh_rpm_suspend_wait_start"
+}
+elf_symbol {
   id: 0xd94bc301
   name: "__tracepoint_android_vh_rproc_recovery"
   is_defined: true
@@ -382025,6 +382130,15 @@ elf_symbol {
   full_name: "__tracepoint_android_vh_workingset_active"
 }
 elf_symbol {
+  id: 0x6a96fb06
+  name: "__tracepoint_android_vh_workingset_memcg_refault_skip_account"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0x06f80792
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_android_vh_workingset_memcg_refault_skip_account"
+}
+elf_symbol {
   id: 0xa13f65ff
   name: "__tracepoint_android_vh_wq_lockup_pool"
   is_defined: true
@@ -382635,6 +382749,15 @@ elf_symbol {
   crc: 0x19595f6d
   type_id: 0x18ccbd2c
   full_name: "__tracepoint_rpm_return_int"
+}
+elf_symbol {
+  id: 0xf0a39f1f
+  name: "__tracepoint_rpm_status"
+  is_defined: true
+  symbol_type: OBJECT
+  crc: 0xb58f2681
+  type_id: 0x18ccbd2c
+  full_name: "__tracepoint_rpm_status"
 }
 elf_symbol {
   id: 0x636e234e
@@ -449624,6 +449747,10 @@ interface {
   symbol_id: 0xa8cef421
   symbol_id: 0xd6100bd9
   symbol_id: 0x8d62858f
+  symbol_id: 0x4c418fbd
+  symbol_id: 0x4cd0c3f3
+  symbol_id: 0xffd6dc5f
+  symbol_id: 0x947d9461
   symbol_id: 0xcef5d79f
   symbol_id: 0x91384eff
   symbol_id: 0xd56fbf76
@@ -449794,6 +449921,7 @@ interface {
   symbol_id: 0xb0bf7fd6
   symbol_id: 0x807c8f9a
   symbol_id: 0x49fda23e
+  symbol_id: 0xa495300c
   symbol_id: 0xae5e5469
   symbol_id: 0xc71fde47
   symbol_id: 0x62fba41c
@@ -449862,6 +449990,7 @@ interface {
   symbol_id: 0x147cc848
   symbol_id: 0x189202e9
   symbol_id: 0x04c5b642
+  symbol_id: 0x83b9bb19
   symbol_id: 0x88744d70
   symbol_id: 0x1e6a859e
   symbol_id: 0x2c11fea4
@@ -450563,6 +450692,10 @@ interface {
   symbol_id: 0xcad24ea3
   symbol_id: 0xfebada43
   symbol_id: 0x04365139
+  symbol_id: 0x975506db
+  symbol_id: 0x6da2f331
+  symbol_id: 0x46a4a965
+  symbol_id: 0xfb2cb29b
   symbol_id: 0xd94bc301
   symbol_id: 0x3fc5ffc9
   symbol_id: 0xed43b088
@@ -450733,6 +450866,7 @@ interface {
   symbol_id: 0x42dbeb24
   symbol_id: 0x0164dfc8
   symbol_id: 0x7a5785dc
+  symbol_id: 0x6a96fb06
   symbol_id: 0xa13f65ff
   symbol_id: 0xcd2463fd
   symbol_id: 0xf6c6715e
@@ -450801,6 +450935,7 @@ interface {
   symbol_id: 0x36579996
   symbol_id: 0xfbd9814b
   symbol_id: 0x7c591834
+  symbol_id: 0xf0a39f1f
   symbol_id: 0x636e234e
   symbol_id: 0x3949a6b4
   symbol_id: 0x009c40ce
