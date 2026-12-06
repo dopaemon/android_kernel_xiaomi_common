@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+ OR BSD-3-Clause
 /*
- * Copyright (c) Facebook, Inc.
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
  * All rights reserved.
  *
  * This source code is licensed under both the BSD-style license (found in the
@@ -11,9 +11,46 @@
 
 #include <linux/module.h>
 
+#define ZSTD_DEPS_NEED_MALLOC
+#include "common/zstd_deps.h"
 #include "common/huf.h"
 #include "common/fse.h"
 #include "common/zstd_internal.h"
+
+/* KMI-compat out-of-line exports for custom allocators inlined in zstd 1.5.5+ */
+void *ZSTD_customMalloc(size_t size, ZSTD_customMem customMem);
+void *ZSTD_customCalloc(size_t size, ZSTD_customMem customMem);
+void ZSTD_customFree(void *ptr, ZSTD_customMem customMem);
+
+void *ZSTD_customMalloc(size_t size, ZSTD_customMem customMem)
+{
+	if (customMem.customAlloc)
+		return customMem.customAlloc(customMem.opaque, size);
+	return ZSTD_malloc(size);
+}
+
+void *ZSTD_customCalloc(size_t size, ZSTD_customMem customMem)
+{
+	if (customMem.customAlloc) {
+		void *const ptr = customMem.customAlloc(customMem.opaque, size);
+
+		if (ptr == NULL)
+			return NULL;
+		ZSTD_memset(ptr, 0, size);
+		return ptr;
+	}
+	return ZSTD_calloc(1, size);
+}
+
+void ZSTD_customFree(void *ptr, ZSTD_customMem customMem)
+{
+	if (ptr != NULL) {
+		if (customMem.customFree)
+			customMem.customFree(customMem.opaque, ptr);
+		else
+			ZSTD_free(ptr);
+	}
+}
 
 // Export symbols shared by compress and decompress into a common module
 
