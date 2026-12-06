@@ -130,6 +130,7 @@ struct thermal_cooling_device {
  * @trips:	an array of struct thermal_trip
  * @num_trips:	number of trip points the thermal zone supports
  * @trips_disabled;	bitmap for disabled trips
+ * @trip_thresholds:	trip crossing notification thresholds
  * @passive_delay_jiffies: number of jiffies to wait between polls when
  *			performing passive cooling.
  * @polling_delay_jiffies: number of jiffies to wait between polls when
@@ -193,7 +194,7 @@ struct thermal_zone_device {
 	enum thermal_notify_event notify_event;
 	bool suspended;
 
-	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_USE(1, int *trip_thresholds);
 };
 
 /**
@@ -204,6 +205,7 @@ struct thermal_zone_device {
  *		otherwise it fails.
  * @unbind_from_tz:	callback called when a governor is unbound from a
  *			thermal zone.
+ * @manage:	callback called on thermal zone temperature updates
  * @throttle:	callback called for every trip point even if temperature is
  *		below the trip point temperature
  * @governor_list:	node in thermal_governor_list (in thermal_core.c)
@@ -215,7 +217,7 @@ struct thermal_governor {
 	int (*throttle)(struct thermal_zone_device *tz, int trip);
 	struct list_head	governor_list;
 
-	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_USE(1, void (*manage)(struct thermal_zone_device *tz));
 };
 
 /* Structure to define Thermal Zone parameters */
