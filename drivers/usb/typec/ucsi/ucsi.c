@@ -53,22 +53,6 @@ static int ucsi_acknowledge(struct ucsi *ucsi, bool conn_ack)
 	return ucsi->ops->sync_write(ucsi, UCSI_CONTROL, &ctrl, sizeof(ctrl));
 }
 
-static int ucsi_acknowledge_connector_change(struct ucsi *ucsi)
-{
-	u64 ctrl;
-	int ret;
-
-	ctrl = UCSI_ACK_CC_CI;
-	ctrl |= UCSI_ACK_CONNECTOR_CHANGE;
-
-	mutex_lock(&ucsi->ppm_lock);
-	clear_bit(EVENT_PENDING, &ucsi->flags);
-	ret = ucsi->ops->sync_write(ucsi, UCSI_CONTROL, &ctrl, sizeof(ctrl));
-	mutex_unlock(&ucsi->ppm_lock);
-
-	return ret;
-}
-
 static int ucsi_exec_command(struct ucsi *ucsi, u64 command);
 
 static int ucsi_read_error(struct ucsi *ucsi)
@@ -890,80 +874,23 @@ static void ucsi_handle_connector_change(struct work_struct *work)
 	struct ucsi_connector *con = container_of(work, struct ucsi_connector,
 						  work);
 	struct ucsi *ucsi = con->ucsi;
-	struct ucsi_connector_status pre_ack_status;
-	struct ucsi_connector_status post_ack_status;
 	enum typec_role role, prev_role;
-	u16 unprocessed_changes = 0;
-	u16 inferred_changes;
-	u16 changed_flags;
 	u64 command;
-	int tries;
 	int ret;
 
 	mutex_lock(&con->lock);
 
+	command = UCSI_GET_CONNECTOR_STATUS | UCSI_CONNECTOR_NUMBER(con->num);
+
 	prev_role = !!(con->status.flags & UCSI_CONSTAT_PWR_DIR);
 
-	/*
-	 * Qualcomm SM8450/SM8475 ADSP PPM clears status.change bits upon ACK
-	 * and expects a standalone ACK_CONNECTOR_CHANGE after GET_CAM_SUPPORTED.
-	 * Re-fetch connector status after ACK and infer any transitional flag
-	 * changes so UFP/host OTG attach events are never lost.
-	 */
-	for (tries = 0; tries < 5; tries++) {
-		command = UCSI_GET_CONNECTOR_STATUS | UCSI_CONNECTOR_NUMBER(con->num);
-		ret = ucsi_send_command(ucsi, command, &pre_ack_status,
-					sizeof(pre_ack_status));
-		if (ret < 0) {
-			dev_err(ucsi->dev, "%s: GET_CONNECTOR_STATUS failed (%d)\n",
-				__func__, ret);
-			clear_bit(EVENT_PENDING, &con->ucsi->flags);
-			goto out_unlock;
-		}
-		unprocessed_changes |= pre_ack_status.change;
-
-		/* Query CAM supported to prevent Qualcomm ADSP PPM stalls */
-		command = UCSI_GET_CAM_SUPPORTED | UCSI_CONNECTOR_NUMBER(con->num);
-		ucsi_send_command(ucsi, command, NULL, 0);
-
-		ret = ucsi_acknowledge_connector_change(ucsi);
-		if (ret) {
-			dev_err(ucsi->dev, "%s: ACK failed (%d)\n", __func__, ret);
-			goto out_unlock;
-		}
-
-		command = UCSI_GET_CONNECTOR_STATUS | UCSI_CONNECTOR_NUMBER(con->num);
-		ret = ucsi_send_command(ucsi, command, &post_ack_status,
-					sizeof(post_ack_status));
-		if (ret < 0) {
-			dev_err(ucsi->dev, "%s: post-ACK GET_CONNECTOR_STATUS failed (%d)\n",
-				__func__, ret);
-			goto out_unlock;
-		}
-
-		changed_flags = pre_ack_status.flags ^ post_ack_status.flags;
-		inferred_changes = 0;
-		if (UCSI_CONSTAT_PWR_OPMODE(changed_flags) != 0)
-			inferred_changes |= UCSI_CONSTAT_POWER_OPMODE_CHANGE;
-		if (changed_flags & UCSI_CONSTAT_CONNECTED)
-			inferred_changes |= UCSI_CONSTAT_CONNECT_CHANGE;
-		if (changed_flags & UCSI_CONSTAT_PWR_DIR)
-			inferred_changes |= UCSI_CONSTAT_POWER_DIR_CHANGE;
-		if (UCSI_CONSTAT_PARTNER_FLAGS(changed_flags) != 0 ||
-		    UCSI_CONSTAT_PARTNER_TYPE(changed_flags) != 0)
-			inferred_changes |= UCSI_CONSTAT_PARTNER_CHANGE;
-
-		inferred_changes &= ~post_ack_status.change;
-		if (inferred_changes)
-			dev_dbg(ucsi->dev, "%s: inferred lost changes: 0x%04x\n",
-				__func__, inferred_changes);
-
-		unprocessed_changes |= inferred_changes;
-		if (!post_ack_status.change || tries == 4) {
-			con->status = post_ack_status;
-			con->status.change = unprocessed_changes | post_ack_status.change;
-			break;
-		}
+	ret = ucsi_send_command_common(ucsi, command, &con->status,
+				       sizeof(con->status), true);
+	if (ret < 0) {
+		dev_err(ucsi->dev, "%s: GET_CONNECTOR_STATUS failed (%d)\n",
+			__func__, ret);
+		clear_bit(EVENT_PENDING, &con->ucsi->flags);
+		goto out_unlock;
 	}
 
 	trace_ucsi_connector_change(con->num, &con->status);
