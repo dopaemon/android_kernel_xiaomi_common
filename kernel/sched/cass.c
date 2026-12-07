@@ -357,13 +357,13 @@ static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
 
 /*
  * Vendor modules (e.g. QTI WALT) take over runqueue selection through the
- * android_rvh_select_task_rq_fair restricted vendor hook. By default CASS
- * selects the runqueue for CFS tasks anyway and leaves everything else (load
- * tracking, CPU frequency, core_ctl, load balancing, RT task placement) to
- * the vendor scheduler, while still honoring CPUs it halted via
- * cass_cpu_allowed(). Clearing kernel.sched_cass_override_vendor restores
- * the stock behavior of invoking the vendor hook first and only falling back
- * to CASS when it did not pick a CPU.
+ * android_rvh_select_task_rq_fair restricted vendor hook. By default the
+ * vendor hook gets the first say (preserving tri-cluster EAS placement on
+ * asymmetric Little/Gold/Prime SoCs) and CASS is only used as a fallback when
+ * it did not pick a CPU. Setting kernel.sched_cass_override_vendor=1 lets CASS
+ * select the runqueue for CFS tasks anyway while leaving everything else (load
+ * tracking, CPU frequency, core_ctl, load balancing, RT task placement) to the
+ * vendor scheduler and honoring CPUs halted via cass_cpu_allowed().
  */
 static int cass_select_task_rq_fair(struct task_struct *p, int prev_cpu,
 				    int wake_flags)
