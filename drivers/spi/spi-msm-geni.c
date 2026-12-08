@@ -3119,4 +3119,5 @@ module_exit(spi_dev_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:spi_geni");
+MODULE_SOFTDEP("pre: msm_gpi");
 
