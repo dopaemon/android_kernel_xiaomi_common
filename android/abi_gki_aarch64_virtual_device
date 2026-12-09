@@ -1028,6 +1028,7 @@
 # required by snd-aloop.ko
   devm_kfree
   devm_kstrdup
+  kstrdup
   snd_card_ref
   snd_card_rw_proc_new
   snd_ctl_boolean_mono_info
@@ -1049,6 +1050,7 @@
   strpbrk
 
 # required by system_heap.ko
+  dma_buf_put
   dma_heap_add
   dma_heap_get_dev
   dma_heap_get_name
@@ -1149,6 +1151,7 @@
   drm_dev_printk
   drm_dev_unplug
   drm_do_get_edid
+  drm_event_cancel_free
   drm_event_reserve_init
   drm_framebuffer_init
   drm_gem_dmabuf_mmap
@@ -1236,6 +1239,8 @@
   device_register
   memparse
   register_virtio_device
+  __root_device_register
+  root_device_unregister
   synchronize_irq
   __traceiter_rwmmio_post_read
   __traceiter_rwmmio_post_write

@@ -221,9 +221,6 @@ DECLARE_HOOK(android_vh_mem_cgroup_css_online,
 DECLARE_HOOK(android_vh_mem_cgroup_css_offline,
 	TP_PROTO(struct cgroup_subsys_state *css, struct mem_cgroup *memcg),
 	TP_ARGS(css, memcg));
-DECLARE_HOOK(android_vh_mem_cgroup_handle_over_high,
-	TP_PROTO(bool *record_psi),
-	TP_ARGS(record_psi));
 DECLARE_HOOK(android_vh_refault_filemap_add_folio,
 	TP_PROTO(struct folio *folio, void *shadow, gfp_t gfp, int *ret),
 	TP_ARGS(folio, shadow, gfp, ret));
@@ -356,9 +353,16 @@ DECLARE_HOOK(android_vh_smaps_swap_shared,
 DECLARE_HOOK(android_vh_show_smap_swap_shared,
 	TP_PROTO(struct seq_file *m, unsigned long swap_shared),
 	TP_ARGS(m, swap_shared));
+struct shrink_control;
+DECLARE_HOOK(android_vh_count_shadow_nodes,
+	TP_PROTO(struct shrink_control *sc, unsigned long *pages),
+	TP_ARGS(sc, pages));
 DECLARE_HOOK(android_vh_count_workingset_refault,
 	TP_PROTO(struct folio *folio),
 	TP_ARGS(folio));
+DECLARE_HOOK(android_vh_workingset_memcg_refault_skip_account,
+	TP_PROTO(struct folio *folio, struct lruvec *lruvec, bool *skip),
+	TP_ARGS(folio, lruvec, skip));
 DECLARE_HOOK(android_vh_alloc_pages_reclaim_bypass,
     TP_PROTO(gfp_t gfp_mask, int order, int alloc_flags,
 	int migratetype, struct page **page),

@@ -18,6 +18,7 @@
 #include <linux/pagemap.h>
 #include <linux/fuse.h>
 #include <linux/fs.h>
+#include <linux/file.h>
 #include <linux/mount.h>
 #include <linux/wait.h>
 #include <linux/list.h>
@@ -347,6 +348,12 @@ struct fuse_page_desc {
 	unsigned int offset;
 };
 
+/** FUSE folio descriptor */
+struct fuse_folio_desc {
+	unsigned int length;
+	unsigned int offset;
+};
+
 struct fuse_args {
 	uint64_t nodeid;
 	uint32_t opcode;
@@ -375,9 +382,19 @@ struct fuse_args {
 
 struct fuse_args_pages {
 	struct fuse_args args;
-	struct page **pages;
-	struct fuse_page_desc *descs;
-	unsigned int num_pages;
+	union {
+		struct {
+			struct page **pages;
+			struct fuse_page_desc *descs;
+			unsigned int num_pages;
+		};
+		struct {
+			struct folio **folios;
+			struct fuse_folio_desc *folio_descs;
+			unsigned int num_folios;
+		};
+	};
+	bool uses_folios;
 };
 
 #define FUSE_ARGS(args) struct fuse_args args = {}
@@ -1738,6 +1755,18 @@ struct fuse_lookup_io {
 	struct fuse_entry_out feo;
 	struct fuse_entry_bpf feb;
 };
+
+static inline void fuse_entry_bpf_put(struct fuse_entry_bpf *feb)
+{
+	if (!IS_ERR_OR_NULL(feb->backing_file)) {
+		fput(feb->backing_file);
+		feb->backing_file = NULL;
+	}
+	if (!IS_ERR_OR_NULL(feb->bpf_file)) {
+		fput(feb->bpf_file);
+		feb->bpf_file = NULL;
+	}
+}
 
 int fuse_handle_backing(struct fuse_entry_bpf *feb, struct inode **backing_inode,
 			struct path *backing_path);
