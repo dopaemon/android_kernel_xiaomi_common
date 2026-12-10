@@ -241,6 +241,7 @@ struct psy_state {
 struct battery_chg_match_data {
 	const struct power_supply_desc	*batt_psy_desc;
 	const struct power_supply_desc	*wls_psy_desc;
+	bool				keep_notify_on_blank;
 };
 
 struct battery_chg_dev {
@@ -1554,6 +1555,7 @@ static const struct battery_chg_match_data battery_chg_match_data_default = {
 static const struct battery_chg_match_data battery_chg_match_data_waipio = {
 	.batt_psy_desc		= &batt_psy_desc_waipio,
 	.wls_psy_desc		= &wls_psy_desc_waipio,
+	.keep_notify_on_blank	= true,
 };
 
 static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
@@ -2543,10 +2545,12 @@ static void panel_event_notifier_callback(enum panel_event_notifier_tag tag,
 	pr_debug("panel event received, type: %d\n", notification->notif_type);
 	switch (notification->notif_type) {
 	case DRM_PANEL_EVENT_BLANK:
-		battery_chg_notify_disable(bcdev);
+		if (!bcdev->match_data->keep_notify_on_blank)
+			battery_chg_notify_disable(bcdev);
 		break;
 	case DRM_PANEL_EVENT_UNBLANK:
-		battery_chg_notify_enable(bcdev);
+		if (!bcdev->match_data->keep_notify_on_blank)
+			battery_chg_notify_enable(bcdev);
 		break;
 	default:
 		pr_debug("Ignore panel event: %d\n", notification->notif_type);
