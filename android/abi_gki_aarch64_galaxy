@@ -70,6 +70,7 @@
   stack_trace_save_regs
   swp_swapcount
   __kfree_skb
+  _trace_android_vh_record_pcpu_rwsem_rdheld_starttime
   __traceiter_android_rvh_arm64_serror_panic
   __traceiter_android_rvh_die_kernel_fault
   __traceiter_android_rvh_do_el1_bti

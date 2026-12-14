@@ -20,6 +20,7 @@
 #include <linux/swap.h>
 #include <linux/printk.h>
 #include <linux/vmpressure.h>
+#include <trace/hooks/mm.h>
 
 /*
  * The window size (vmpressure_win) is the number of scanned pages before
@@ -290,6 +291,7 @@ void vmpressure(gfp_t gfp, struct mem_cgroup *memcg, bool tree,
 		schedule_work(&vmpr->work);
 	} else {
 		enum vmpressure_levels level;
+		unsigned int hook_level;
 
 		/* For now, no users for root-level efficiency */
 		if (!memcg || mem_cgroup_is_root(memcg))
@@ -306,6 +308,11 @@ void vmpressure(gfp_t gfp, struct mem_cgroup *memcg, bool tree,
 		spin_unlock(&vmpr->sr_lock);
 
 		level = vmpressure_calc_level(scanned, reclaimed);
+
+		hook_level = (unsigned int)level;
+		trace_android_vh_vmpressure_calc_level(memcg, scanned,
+			reclaimed, &hook_level);
+		level = (enum vmpressure_levels)hook_level;
 
 		if (level > VMPRESSURE_LOW) {
 			/*

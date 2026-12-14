@@ -654,6 +654,10 @@ DECLARE_RESTRICTED_HOOK(android_rvh_swap_readpage_bdev_sync,
 	TP_PROTO(struct block_device *bdev, sector_t sector,
 		struct page *page, bool *read),
 	TP_ARGS(bdev, sector, page, read), 4);
+DECLARE_RESTRICTED_HOOK(android_rvh_swap_writepage_bdev_sync,
+	TP_PROTO(struct block_device *bdev, sector_t sector,
+		struct page *page, bool *written),
+	TP_ARGS(bdev, sector, page, written), 4);
 DECLARE_HOOK(android_vh_alloc_flags_cma_adjust,
 	TP_PROTO(gfp_t gfp_mask, unsigned int *alloc_flags),
 	TP_ARGS(gfp_mask, alloc_flags));
@@ -872,6 +876,10 @@ DECLARE_HOOK(android_vh_migrate_pages_batch_break,
 DECLARE_HOOK(android_vh_migrate_batch_nr_pages,
 	TP_PROTO(struct list_head *head, int *nr_pages),
 	TP_ARGS(head, nr_pages));
+DECLARE_HOOK(android_vh_vmpressure_calc_level,
+	TP_PROTO(struct mem_cgroup *memcg, unsigned long scanned,
+		unsigned long reclaimed, unsigned int *level),
+	TP_ARGS(memcg, scanned, reclaimed, level));
 #endif /* _TRACE_HOOK_MM_H */
 
 /* This part must be outside protection */
