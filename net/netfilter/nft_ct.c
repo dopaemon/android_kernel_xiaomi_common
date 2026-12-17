@@ -1247,7 +1247,7 @@ static int ct_expect_help(struct sk_buff *skb, unsigned int protoff,
 			  &ct->tuplehash[!dir].tuple.src.u3,
 			  &ct->tuplehash[!dir].tuple.dst.u3,
 			  expect_data->obj.l4proto, NULL, &expect_data->obj.dport);
-	exp->timeout += expect_data->obj.timeout;
+	exp->timeout.expires = jiffies + expect_data->obj.timeout;
 
 	if (nf_ct_expect_related(exp, 0) != 0)
 		ret = NF_ACCEPT;

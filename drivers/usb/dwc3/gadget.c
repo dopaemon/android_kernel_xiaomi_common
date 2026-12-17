@@ -928,7 +928,8 @@ static int dwc3_gadget_ep_start_noop_transfer(struct dwc3_ep *dep)
 	dwc3_stop_active_transfer(dep, true, true);
 
 	/*
-	 * All stream eps will reinitiate stream on NoStream rejection.
+	 * All stream eps will reinitiate stream on NoStream rejection until we
+	 * can determine that the host can prime after the first transfer.
 	 *
 	 * However, if the controller is capable of TXF_FLUSH_BYPASS, then IN
 	 * direction endpoints will automatically restart the stream without

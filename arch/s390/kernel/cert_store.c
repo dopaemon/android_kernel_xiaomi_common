@@ -424,7 +424,7 @@ static struct key *create_cs_keyring(void)
 	us_keyring = get_user_session_keyring();
 	if (IS_ERR(us_keyring))
 		return NULL;
-	restriction = kzalloc_obj(*restriction);
+	restriction = kzalloc(sizeof(*restriction), GFP_KERNEL);
 	if (!restriction) {
 		key_put(us_keyring);
 		return NULL;

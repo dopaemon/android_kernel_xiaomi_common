@@ -402,7 +402,8 @@ static void nf_ct_expect_insert(struct nf_conntrack_expect *exp)
 	timer_setup(&exp->timeout, nf_ct_expectation_timed_out, 0);
 	helper = rcu_dereference_protected(master_help->helper,
 					   lockdep_is_held(&nf_conntrack_expect_lock));
-	if (helper) {
+	if (helper && (helper->expect_policy[exp->class].timeout ||
+		       !exp->timeout.expires)) {
 		exp->timeout.expires = jiffies +
 			helper->expect_policy[exp->class].timeout * HZ;
 	}
