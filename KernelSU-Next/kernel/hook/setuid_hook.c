@@ -3,7 +3,6 @@
 #include <linux/slab.h>
 #include <linux/task_work.h>
 #include <linux/thread_info.h>
-#include <linux/cred.h>
 #include <linux/seccomp.h>
 #include <linux/printk.h>
 #include <linux/sched.h>
@@ -12,11 +11,8 @@
 #include <linux/types.h>
 #include <linux/uaccess.h>
 #include <linux/uidgid.h>
-
-#ifdef CONFIG_KSU_SUSFS
 #include <linux/susfs_def.h>
 #include "selinux/selinux.h"
-#endif
 
 #include "policy/allowlist.h"
 #include "hook/setuid_hook.h"
@@ -24,15 +20,11 @@
 #include "manager/manager_identity.h"
 #include "infra/seccomp_cache.h"
 #include "supercall/supercall.h"
-#include "hook/tp_marker.h"
 #include "feature/kernel_umount.h"
 
-extern void disable_seccomp(void);
-extern struct cred *ksu_cred;
-
-#ifdef CONFIG_KSU_SUSFS
 extern u32 susfs_zygote_sid;
 extern u32 susfs_zygote_next_sid;
+extern void disable_seccomp(void);
 extern struct work_struct susfs_extra_works;
 
 static inline void ksu_handle_extra_susfs_work(void)
@@ -62,30 +54,21 @@ static int handle_zygote_setresuid(uid_t ruid) {
         return 0;
     }
 
-    // Check if webview zygote should be umounted
-    if (unlikely(ruid == WEBVIEW_ZYGOTE_UID)) {
-        if (ksu_uid_should_umount(ruid)) {
-            susfs_set_current_proc_no_su();
-            susfs_set_current_proc_umounted();
-            goto do_umount;
-        }
-        susfs_set_current_proc_no_su();
-        return 0;
-    }
-
-    // Check if spawned process is normal user app and needs to be umounted
+    // - Check if spawned process is normal user app and needs to be umounted
+    // - Now app_profile for webview_zygote is available in KernelSU manager
     if (likely(is_appuid(ruid) && ksu_uid_should_umount(ruid))) {
         susfs_set_current_proc_no_su();
         susfs_set_current_proc_umounted();
         goto do_umount;
     }
 
-    // - Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
+    // Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
     if (ksu_is_allow_uid_for_current(ruid)) {
         disable_seccomp();
         return 0;
     }
 
+    // Process not umounted but also root not allowed
     susfs_set_current_proc_no_su();
     return 0;
 
@@ -121,19 +104,8 @@ static int handle_zygote_next_setresuid(uid_t ruid) {
         return 0;
     }
 
-    // Check if webview zygote should be umounted
-    if (unlikely(ruid == WEBVIEW_ZYGOTE_UID)) {
-        if (ksu_uid_should_umount(ruid)) {
-            susfs_set_current_proc_no_su();
-            susfs_set_current_proc_umounted();
-            susfs_set_current_proc_umounted_for_zygote_next();
-            goto do_susfs_work;
-        }
-        susfs_set_current_proc_no_su();
-        return 0;
-    }
-
-    // Check if spawned process is normal user app and needs to be umounted
+    // - Check if spawned process is normal user app and needs to be umounted
+    // - Now app_profile for webview_zygote is available in KernelSU manager
     if (likely(is_appuid(ruid) && ksu_uid_should_umount(ruid))) {
         susfs_set_current_proc_no_su();
         susfs_set_current_proc_umounted();
@@ -141,12 +113,13 @@ static int handle_zygote_next_setresuid(uid_t ruid) {
         goto do_susfs_work;
     }
 
-    // - Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
+    // Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
     if (ksu_is_allow_uid_for_current(ruid)) {
         disable_seccomp();
         return 0;
     }
 
+    // Process not umounted but also root not allowed
     susfs_set_current_proc_no_su();
     return 0;
 
@@ -177,32 +150,6 @@ int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 
     return 0;
 }
-#else
-int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
-{
-    // we rely on the fact that zygote always call setresuid(3) with same uids
-
-    if (unlikely(is_uid_manager(new_uid))) {
-        disable_seccomp();
-        ksu_set_task_tracepoint_flag(current);
-
-        ksu_install_fd();
-        return 0;
-    }
-
-    if (ksu_is_allow_uid_for_current(new_uid)) {
-        disable_seccomp();
-        ksu_set_task_tracepoint_flag(current);
-    } else {
-        ksu_clear_task_tracepoint_flag_if_needed(current);
-    }
-
-    // Handle kernel umount
-    ksu_handle_umount(old_uid, new_uid);
-
-    return 0;
-}
-#endif
 
 void __init ksu_setuid_hook_init(void)
 {

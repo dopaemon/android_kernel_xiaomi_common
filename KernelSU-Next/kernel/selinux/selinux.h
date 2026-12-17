@@ -68,7 +68,6 @@ static inline int ksu_selinux_superblock_init(void)
 
 extern u32 ksu_file_sid;
 
-#ifdef CONFIG_KSU_SUSFS
 bool susfs_is_sid_equal(const struct cred *cred, u32 sid2);
 u32 susfs_get_sid_from_name(const char *secctx_name);
 u32 susfs_get_current_sid(void);
@@ -77,6 +76,4 @@ bool susfs_is_current_zygote_domain(void);
 bool susfs_is_current_zygote_next_domain(void);
 bool susfs_is_current_ksu_domain(void);
 bool susfs_is_current_init_domain(void);
-#endif
-
 #endif
