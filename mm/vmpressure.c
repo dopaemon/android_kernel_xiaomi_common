@@ -23,6 +23,7 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/vmpressure.h>
+#include <trace/hooks/mm.h>
 
 /*
  * These thresholds are used when we account memory pressure through
@@ -327,7 +328,7 @@ static void vmpressure_memcg(gfp_t gfp, struct mem_cgroup *memcg, bool critical,
 			return;
 		schedule_work(&vmpr->work);
 	} else {
-		enum vmpressure_levels level;
+		unsigned int level;
 		unsigned long pressure;
 
 		/* For now, no users for root-level efficiency */
@@ -346,6 +347,8 @@ static void vmpressure_memcg(gfp_t gfp, struct mem_cgroup *memcg, bool critical,
 
 		pressure = vmpressure_calc_pressure(scanned, reclaimed);
 		level = vmpressure_level(pressure);
+		trace_android_vh_vmpressure_calc_level(memcg, scanned,
+						       reclaimed, &level);
 
 		if (level > VMPRESSURE_LOW) {
 			/*

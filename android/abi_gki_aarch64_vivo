@@ -239,6 +239,7 @@
   __traceiter_android_vh_udp_enqueue_schedule_skb
   __traceiter_android_vh_unreserve_highatomic_bypass
   __traceiter_android_vh_uprobes_replace_page
+  __traceiter_android_vh_vmpressure_calc_level
   __traceiter_android_vh_workingset_active
   __traceiter_block_rq_complete
   __traceiter_block_rq_insert
@@ -408,6 +409,7 @@
   __tracepoint_android_vh_udp_enqueue_schedule_skb
   __tracepoint_android_vh_unreserve_highatomic_bypass
   __tracepoint_android_vh_uprobes_replace_page
+  __tracepoint_android_vh_vmpressure_calc_level
   __tracepoint_android_vh_workingset_active
   __tracepoint_block_rq_complete
   __tracepoint_block_rq_insert

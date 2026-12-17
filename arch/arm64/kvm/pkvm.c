@@ -566,6 +566,9 @@ void pkvm_host_reclaim_page(struct kvm *host_kvm, phys_addr_t ipa)
 	struct kvm_pinned_page *ppage;
 	u16 pins;
 
+	if (!kvm_vm_is_protected(host_kvm))
+		return;
+
 	write_lock(&host_kvm->mmu_lock);
 	ppage = kvm_pinned_pages_iter_first(&host_kvm->arch.pkvm.pinned_pages,
 					    ipa, ipa + PAGE_SIZE - 1);
