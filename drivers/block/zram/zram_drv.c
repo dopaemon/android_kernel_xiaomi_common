@@ -3255,86 +3255,47 @@ static int monitor_func(void *data)
     return 0;
 }
 
-static enum lru_status zram_shrink_cb(struct list_head *item, struct list_lru_one *l,
-                                      spinlock_t *lock, void *arg)
+static enum lru_status zram_shrink_cb(struct list_head *item,
+				      struct list_lru_one *l, spinlock_t *lock,
+				      void *arg)
 {
-    struct zram_table_entry *entry = container_of(item, struct zram_table_entry, lru);
-    struct zram_shrink_ctx *ctx = (struct zram_shrink_ctx *)arg;
-    struct zram *zram = ctx->zram;
-    struct zram_pp_ctl *ctl = ctx->ctl;
-    enum lru_status ret = LRU_REMOVED_RETRY;
-    u32 index;
+	struct zram_table_entry *entry = container_of(item, struct zram_table_entry, lru);
+	struct zram_shrink_ctx *ctx = arg;
+	struct zram *zram = ctx->zram;
+	u32 index = entry - zram->table;
 
-    /* 第二次机会算法:如果entry被引用过,给它第二次机会 */
-    if (entry->referenced) {
-        entry->referenced = false;
-        return LRU_ROTATE;
-    }
+	if (entry->referenced) {
+		entry->referenced = false;
+		return LRU_ROTATE;
+	}
 
-    /* 如果entry被锁定,跳过 */
-    if (entry->flags & BIT(ZRAM_LOCK)) {
-        return LRU_SKIP;
-    }
+	if (READ_ONCE(entry->flags) & BIT(ZRAM_LOCK))
+		return LRU_SKIP;
 
-    /* 将item移到列表尾部,防止并发释放时出现问题 */
-    list_move_tail(item, &l->list);
+	/* Keep slot -> LRU ordering. Reclaim must not spin on a busy slot. */
+	list_move_tail(item, &l->list);
+	spin_unlock(lock);
+	if (!zram_slot_trylock(zram, index))
+		goto relock;
 
-    /* 释放LRU锁 */
-    spin_unlock(lock);
+	/* The slot may have been accessed while the LRU lock was dropped. */
+	if (!zram_test_flag(zram, index, ZRAM_IDLE) ||
+	    !zram_allocated(zram, index) ||
+	    zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
+	    zram_test_flag(zram, index, ZRAM_WB))
+		goto unlock;
 
-    /* 获取entry的索引 */
-    index = entry - zram->table;
-    
-    /* 获取zram slot锁进行状态检查和标记 */
-    zram_slot_lock(zram, index);
-    
-    /* The slot may have been accessed while the LRU lock was dropped. */
-    if (!zram_test_flag(zram, index, ZRAM_IDLE) ||
-        !zram_allocated(zram, index)) {
-        zram_slot_unlock(zram, index);
-        ret = LRU_RETRY;
-        goto relock;
-    }
-    
-    /* 如果页面已经被标记为PP_SLOT或者已经被写回了,跳过 */
-    if (zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
-        zram_test_flag(zram, index, ZRAM_WB)) {
-        zram_slot_unlock(zram, index);
-        ret = LRU_RETRY;
-        goto relock;
-    }
+	/* Source page flags cannot authorize a block discard. */
+	if (zram_test_flag(zram, index, ZRAM_PAGE_FILE))
+		zram_clear_idle(zram, index);
+	else
+		place_pp_slot(zram, ctx->ctl, index);
 
-    /*
-     * The source page's dirty state cannot authorize a block discard.
-     * Keep file slots out of automatic writeback, as for dirty pages.
-     */
-    if (zram_test_flag(zram, index, ZRAM_PAGE_FILE)) {
-        zram_clear_idle(zram, index);
-        zram_slot_unlock(zram, index);
-        ret = LRU_RETRY;
-        goto relock;
-    }
-
-    /* 设置PP_SLOT标志(持锁状态下) */
-    zram_set_flag(zram, index, ZRAM_PP_SLOT);
-    
-    /* 添加到pp slot进行批量处理 */
-    if (!place_pp_slot(zram, ctl, index)) {
-        zram_clear_flag(zram, index, ZRAM_PP_SLOT);
-        zram_slot_unlock(zram, index);
-        ret = LRU_RETRY;
-        goto relock;
-    }
-    
-    /* 释放zram slot锁 */
-    zram_slot_unlock(zram, index);
-    
-    ret = LRU_RETRY;
-
+unlock:
+	zram_slot_unlock(zram, index);
 relock:
-    /* 重新获取LRU锁 */
-    spin_lock(lock);
-    return ret;
+	spin_lock(lock);
+	return LRU_RETRY;
 }
 
 static unsigned long zram_shrinker_count(struct shrinker *shrinker, struct shrink_control *sc)
