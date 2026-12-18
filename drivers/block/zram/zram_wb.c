@@ -165,7 +165,7 @@ static int wb_thread_func(void *data)
 	set_freezable();
 
 	while (!kthread_should_stop()) {
-		wait_event_freezable(wb_wq, wb_ready_to_run());
+		wait_event_freezable(wb_wq, kthread_should_stop() || wb_ready_to_run());
 
 		while (1) {
 			struct zram_wb_request *req;
@@ -246,6 +246,8 @@ void free_wb_request(struct zram_wb_request *req)
 
 int setup_zram_writeback(void)
 {
+	int ret;
+
 	/*
 	 * 初始化 bioset:
 	 * - pool_size: 64,预分配的 bio 数量,用于减少分配开销
@@ -257,9 +259,10 @@ int setup_zram_writeback(void)
 	 * 2. 提高缓存局部性(request 和 bio 内存连续)
 	 * 3. 简化内存管理(一起分配一起释放)
 	 */
-	if (bioset_init(&zram_wb_bs, 64, ZRAM_WB_FRONT_PAD, BIOSET_NEED_BVECS)) {
+	ret = bioset_init(&zram_wb_bs, 64, ZRAM_WB_FRONT_PAD, BIOSET_NEED_BVECS);
+	if (ret) {
 		pr_err("Unable to init zram_wb_bs\n");
-		return -1;
+		return ret;
 	}
 
 	spin_lock_init(&wb_req_list.lock);
@@ -270,7 +273,7 @@ int setup_zram_writeback(void)
 	if (IS_ERR(wb_thread)) {
 		pr_err("Unable to create zram_wb_thread\n");
 		bioset_exit(&zram_wb_bs); 
-		return -1;
+		return PTR_ERR(wb_thread);
 	}
 	return 0;
 }

@@ -3493,9 +3493,16 @@ static int __init zram_init(void)
 	if (ret < 0)
 		return ret;
 
+	ret = setup_zram_writeback();
+	if (ret) {
+		cpuhp_remove_multi_state(CPUHP_ZCOMP_PREPARE);
+		return ret;
+	}
+
 	ret = class_register(&zram_control_class);
 	if (ret) {
 		pr_err("Unable to register zram-control class\n");
+		destroy_zram_writeback();
 		cpuhp_remove_multi_state(CPUHP_ZCOMP_PREPARE);
 		return ret;
 	}
@@ -3505,6 +3512,8 @@ static int __init zram_init(void)
 	if (zram_major <= 0) {
 		pr_err("Unable to get major number\n");
 		class_unregister(&zram_control_class);
+		zram_debugfs_destroy();
+		destroy_zram_writeback();
 		cpuhp_remove_multi_state(CPUHP_ZCOMP_PREPARE);
 		return -EBUSY;
 	}
@@ -3518,11 +3527,12 @@ static int __init zram_init(void)
 		num_devices--;
 	}
 
-	if (setup_zram_writeback())
-		goto out_error;
-
 #ifdef CONFIG_ZRAM_WRITEBACK
 	monitor_thread = kthread_run(monitor_func, NULL, "zram_monitor");
+	if (IS_ERR(monitor_thread)) {
+		ret = PTR_ERR(monitor_thread);
+		goto out_error;
+	}
 #endif
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
@@ -3538,6 +3548,7 @@ static int __init zram_init(void)
 
 out_error:
 	destroy_devices();
+	destroy_zram_writeback();
 	return ret;
 }
 
@@ -3554,8 +3565,9 @@ static void __exit zram_exit(void)
 	unregister_sysctl_table(zram_sysctl_table_header);
 #endif //CONFIG_ZRAM_MULTI_COMP
 
-	destroy_zram_writeback();
+	/* Device teardown drains batches that need the completion worker. */
 	destroy_devices();
+	destroy_zram_writeback();
 }
 
 module_init(zram_init);
