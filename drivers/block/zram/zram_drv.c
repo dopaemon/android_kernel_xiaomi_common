@@ -88,7 +88,15 @@ struct zram_shrinker_wrapper {
 	struct zram *zram;
 };
 
-static void zram_init_shrinker(struct zram *zram);
+static int zram_init_shrinker(struct zram *zram);
+
+static void zram_destroy_shrinker(struct zram *zram)
+{
+	unregister_shrinker(zram->zram_shrinker);
+	kfree(container_of(zram->zram_shrinker, struct zram_shrinker_wrapper,
+			   shrinker));
+	list_lru_destroy(&zram->zram_list_lru);
+}
 #endif
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
@@ -1525,10 +1533,6 @@ static void zram_meta_free(struct zram *zram, u64 disksize)
 		zram_free_page(zram, index);
 
 	zs_destroy_pool(zram->mem_pool);
-	
-	/* Destroy the per-device idle LRU */
-	list_lru_destroy(&zram->zram_list_lru);
-	
 	vfree(zram->table);
 	zram->table = NULL;
 }
@@ -1536,16 +1540,16 @@ static void zram_meta_free(struct zram *zram, u64 disksize)
 static bool zram_meta_alloc(struct zram *zram, u64 disksize)
 {
 	size_t num_pages;
-	u32 index;
 
 	num_pages = disksize >> PAGE_SHIFT;
 	zram->table = vzalloc(array_size(num_pages, sizeof(*zram->table)));
 	if (!zram->table)
 		return false;
 
-	/* Initialize the LRU list heads for each table entry */
-	for (index = 0; index < num_pages; index++)
+#ifdef CONFIG_ZRAM_WRITEBACK
+	for (size_t index = 0; index < num_pages; index++)
 		INIT_LIST_HEAD(&zram->table[index].lru);
+#endif
 
 	zram->mem_pool = zs_create_pool(zram->disk->disk_name);
 	if (!zram->mem_pool) {
@@ -1556,11 +1560,7 @@ static bool zram_meta_alloc(struct zram *zram, u64 disksize)
 
 	if (!huge_class_size)
 		huge_class_size = zs_huge_class_size(zram->mem_pool);
-	
-	/* Initialize the per-device idle LRU */
-	if (list_lru_init(&zram->zram_list_lru))
-		return false;
-	
+
 	return true;
 }
 
@@ -2945,14 +2945,13 @@ static int zram_add(void)
 
 	zram->disksize = default_disksize;
 	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
-	#ifdef CONFIG_ZRAM_WRITEBACK
-	zram_init_shrinker(zram);
-	if (!zram->zram_shrinker)
-		goto out_cleanup_disk;
-	if (list_lru_init(&zram->zram_list_lru))
-		goto lru_fail;
-	#endif /* CONFIG_ZRAM_WRITEBACK */
 	up_write(&zram->init_lock);
+
+#ifdef CONFIG_ZRAM_WRITEBACK
+	ret = zram_init_shrinker(zram);
+	if (ret)
+		goto out_reset;
+#endif
 
 	/* zram devices sort of resembles non-rotational disks */
 	blk_queue_flag_set(QUEUE_FLAG_NONROT, zram->disk->queue);
@@ -2984,14 +2983,18 @@ static int zram_add(void)
 	blk_queue_flag_set(QUEUE_FLAG_STABLE_WRITES, zram->disk->queue);
 	ret = device_add_disk(NULL, zram->disk, zram_disk_groups);
 	if (ret)
-		goto out_cleanup_disk;
+		goto out_shrinker;
 
 	zram_debugfs_register(zram);
 	pr_info("Added device: %s with default size %llu bytes\n", zram->disk->disk_name, default_disksize);
 	return device_id;
-lru_fail:
-	unregister_shrinker(zram->zram_shrinker);
-	kfree(container_of(zram->zram_shrinker, struct zram_shrinker_wrapper, shrinker));
+
+out_shrinker:
+#ifdef CONFIG_ZRAM_WRITEBACK
+	zram_destroy_shrinker(zram);
+out_reset:
+#endif
+	zram_reset_device(zram);
 out_cleanup_disk:
 	put_disk(zram->disk);
 out_free_idr:
@@ -3044,13 +3047,9 @@ static int zram_remove(struct zram *zram)
 	 */
 	zram_reset_device(zram);
 
-	#ifdef CONFIG_ZRAM_WRITEBACK
-	if (zram->zram_shrinker) {
-		unregister_shrinker(zram->zram_shrinker);
-		kfree(container_of(zram->zram_shrinker, struct zram_shrinker_wrapper, shrinker));
-	}
-	list_lru_destroy(&zram->zram_list_lru);
-	#endif
+#ifdef CONFIG_ZRAM_WRITEBACK
+	zram_destroy_shrinker(zram);
+#endif
 
 	put_disk(zram->disk);
 	kfree(zram);
@@ -3457,13 +3456,18 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 	return pages_written ? pages_written : SHRINK_STOP;
 }
 
-static void zram_init_shrinker(struct zram *zram)
+static int zram_init_shrinker(struct zram *zram)
 {
 	struct zram_shrinker_wrapper *w;
+	int ret;
 
 	w = kzalloc(sizeof(*w), GFP_KERNEL);
 	if (!w)
-		return;
+		return -ENOMEM;
+
+	ret = list_lru_init(&zram->zram_list_lru);
+	if (ret)
+		goto free_wrapper;
 
 	w->zram = zram;
 	w->shrinker.count_objects = zram_shrinker_count;
@@ -3471,12 +3475,18 @@ static void zram_init_shrinker(struct zram *zram)
 	w->shrinker.batch = 768;
 	w->shrinker.seeks = DEFAULT_SEEKS;
 
-	if (register_shrinker(&w->shrinker, "mm-zram")) {
-		kfree(w);
-		return;
+	ret = register_shrinker(&w->shrinker, "mm-zram");
+	if (ret) {
+		list_lru_destroy(&zram->zram_list_lru);
+		goto free_wrapper;
 	}
 
 	zram->zram_shrinker = &w->shrinker;
+	return 0;
+
+free_wrapper:
+	kfree(w);
+	return ret;
 }
 #endif
 
