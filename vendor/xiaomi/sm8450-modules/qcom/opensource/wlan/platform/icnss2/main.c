@@ -55,6 +55,7 @@
 #endif
 #include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/component.h>
 
 #include <linux/qcom-iommu-util.h>
 #include <soc/qcom/of_common.h>
@@ -1849,7 +1850,7 @@ static int icnss_do_host_ramdump(struct icnss_priv *priv,
 			  size_t num_entries_loaded)
 {
 	struct qcom_dump_segment *seg;
-	struct cnss_host_dump_meta_info meta_info = {0};
+	struct cnss_host_dump_meta_info *meta_info;
 	struct list_head head;
 	int dev_ret = -1;
 	struct device *new_device;
@@ -1862,9 +1863,15 @@ static int icnss_do_host_ramdump(struct icnss_priv *priv,
 		return ret;
 	}
 
+	/* Allocate meta_info on heap to avoid large on-stack allocation */
+	meta_info = kzalloc(sizeof(*meta_info), GFP_KERNEL);
+	if (!meta_info)
+		return -ENOMEM;
+
 	new_device = kcalloc(1, sizeof(*new_device), GFP_KERNEL);
 	if (!new_device) {
 		icnss_pr_err("Failed to alloc device mem\n");
+		kfree(meta_info);
 		return -ENOMEM;
 	}
 
@@ -1888,7 +1895,7 @@ static int icnss_do_host_ramdump(struct icnss_priv *priv,
 		 * So initialize type with -1(Invalid) to avoid such issues.
 		 */
 
-		meta_info.entry[i].type = -1;
+		meta_info->entry[i].type = -1;
 		seg = kcalloc(1, sizeof(*seg), GFP_KERNEL);
 		if (!seg) {
 			icnss_pr_err("Failed to alloc seg entry %d\n", i);
@@ -1902,10 +1909,10 @@ static int icnss_do_host_ramdump(struct icnss_priv *priv,
 		for (dump_type_id = 0; dump_type_id < CNSS_HOST_DUMP_TYPE_MAX;
 			 dump_type_id++) {
 			if (strcmp(ssr_entry[i].region_name, icnss_get_wlan_str(dump_type_id)) == 0)
-				meta_info.entry[i].type = dump_type_id;
+				meta_info->entry[i].type = dump_type_id;
 		}
-		meta_info.entry[i].entry_start = i + 1;
-		meta_info.entry[i].entry_num++;
+		meta_info->entry[i].entry_start = i + 1;
+		meta_info->entry[i].entry_num++;
 
 		list_add_tail(&seg->node, &head);
 	}
@@ -1918,14 +1925,14 @@ static int icnss_do_host_ramdump(struct icnss_priv *priv,
 		goto skip_host_dump;
 	}
 
-	meta_info.magic = ICNSS_RAMDUMP_MAGIC;
-	meta_info.version = ICNSS_RAMDUMP_VERSION;
-	meta_info.chipset = priv->device_id;
-	meta_info.total_entries = num_entries_loaded;
+	meta_info->magic = ICNSS_RAMDUMP_MAGIC;
+	meta_info->version = ICNSS_RAMDUMP_VERSION;
+	meta_info->chipset = priv->device_id;
+	meta_info->total_entries = num_entries_loaded;
 
-	seg->va = &meta_info;
-	seg->da = (dma_addr_t)&meta_info;
-	seg->size = sizeof(meta_info);
+	seg->va = meta_info;
+	seg->da = (dma_addr_t)meta_info;
+	seg->size = sizeof(*meta_info);
 
 	list_add(&seg->node, &head);
 
@@ -1941,6 +1948,7 @@ skip_host_dump:
 put_device:
 	put_device(new_device);
 	icnss_pr_dbg("host ramdump result %d\n", ret);
+	kfree(meta_info);
 	return ret;
 }
 
@@ -5383,6 +5391,82 @@ int icnss_exit_power_save(struct device *dev)
 }
 EXPORT_SYMBOL(icnss_exit_power_save);
 
+int icnss_set_bmps(struct device *dev, bool disable)
+{
+	struct icnss_priv *priv = dev_get_drvdata(dev);
+	struct wlfw_bmps_ctrl_req_msg_v01 *req;
+	struct wlfw_bmps_ctrl_resp_msg_v01 *resp;
+	struct qmi_txn txn;
+	int ret;
+
+	if (!priv)
+		return -ENODEV;
+
+	if (test_bit(ICNSS_FW_DOWN, &priv->state))
+		return -EINVAL;
+
+	if (test_bit(ICNSS_PD_RESTART, &priv->state) ||
+	    !test_bit(ICNSS_MODE_ON, &priv->state))
+		return 0;
+
+	icnss_pr_dbg("Sending BMPS ctrl: disable=%d, state: 0x%lx\n",
+		     disable, priv->state);
+
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req)
+		return -ENOMEM;
+
+	resp = kzalloc(sizeof(*resp), GFP_KERNEL);
+	if (!resp) {
+		kfree(req);
+		return -ENOMEM;
+	}
+
+	req->bmps_state = disable ? QMI_WLFW_BMPS_DISABLE_V01 :
+				    QMI_WLFW_BMPS_ENABLE_V01;
+
+	priv->stats.set_bmps_req++;
+
+	ret = qmi_txn_init(&priv->qmi, &txn,
+			   wlfw_bmps_ctrl_resp_msg_v01_ei, resp);
+	if (ret < 0) {
+		icnss_pr_err("Fail to init txn for BMPS ctrl: %d\n", ret);
+		goto out;
+	}
+
+	ret = qmi_send_request(&priv->qmi, NULL, &txn,
+			       QMI_WLFW_BMPS_CTRL_REQ_V01,
+			       WLFW_BMPS_CTRL_REQ_MSG_V01_MAX_MSG_LEN,
+			       wlfw_bmps_ctrl_req_msg_v01_ei, req);
+	if (ret < 0) {
+		qmi_txn_cancel(&txn);
+		icnss_pr_err("Fail to send BMPS ctrl req: %d\n", ret);
+		goto out;
+	}
+
+	ret = qmi_txn_wait(&txn, priv->ctrl_params.qmi_timeout);
+	if (ret < 0) {
+		icnss_pr_err("BMPS ctrl resp wait failed: %d\n", ret);
+		goto out;
+	}
+
+	if (resp->resp.result != QMI_RESULT_SUCCESS_V01) {
+		icnss_pr_err("BMPS ctrl req rejected: %d\n", resp->resp.error);
+		ret = -resp->resp.error;
+		goto out;
+	}
+
+	priv->stats.set_bmps_resp++;
+
+out:
+	if (ret)
+		priv->stats.set_bmps_err++;
+	kfree(resp);
+	kfree(req);
+	return ret;
+}
+EXPORT_SYMBOL(icnss_set_bmps);
+
 int icnss_prevent_l1(struct device *dev)
 {
 	struct icnss_priv *priv = dev_get_drvdata(dev);
@@ -6011,7 +6095,8 @@ static int icnss_smmu_fault_handler(struct iommu_domain *domain,
 }
 
 #if defined(CONFIG_CNSS2_SMMU_DB_SUPPORT) && \
-    (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0))
+    ((LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) || \
+     (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)))
 #define PCIE_LOCAL_REG_APPS_TO_Q6	0x3224
 #define PCIE_LOCAL_REG_WCSS_IE_IRQ	0x3228
 
@@ -6073,7 +6158,8 @@ static void icnss_pci_smmu_fault_handler_irq(struct iommu_domain *domain,
 	icnss_record_smmu_fault_timestamp(priv, SMMU_CB_EXIT);
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)) && \
+     (LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0))
 static void icnss_register_iommu_fault_handler_irq(struct icnss_priv *priv)
 {
 	struct platform_device *pdev = priv->pdev;
@@ -6154,6 +6240,19 @@ static inline int icnss_dt_parse_iommu_address(struct device *dev, u32 *addr_win
 }
 #endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
+static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
+{
+	qcom_iommu_set_fault_handler(priv->iommu_domain,
+				     icnss_smmu_fault_handler, priv);
+}
+#else
+static void icnss_set_smmu_fault_handler(struct icnss_priv *priv)
+{
+	iommu_set_fault_handler(priv->iommu_domain,
+				icnss_smmu_fault_handler, priv);
+}
+#endif
 
 static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 {
@@ -6164,6 +6263,7 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 	struct resource *res;
 	u32 addr_win[2];
 	struct device_node *of_node = dev->of_node;
+	struct device_node *iommu_group_node = NULL;
 
 	ret = of_property_read_u32_array(of_node,
 					 "qcom,iommu-dma-addr-pool",
@@ -6171,13 +6271,15 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 					 ARRAY_SIZE(addr_win));
 
 	if (ret) {
-		of_node = of_parse_phandle(dev->of_node,
-					   "qcom,iommu-group", 0);
-		if (of_node)
+		iommu_group_node = of_parse_phandle(dev->of_node,
+						    "qcom,iommu-group", 0);
+		if (iommu_group_node) {
+			of_node = iommu_group_node;
 			ret = of_property_read_u32_array(of_node,
 							 "qcom,iommu-dma-addr-pool",
 							 addr_win,
 							 ARRAY_SIZE(addr_win));
+		}
 	}
 
 	if (ret)
@@ -6195,8 +6297,10 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 		priv->iommu_domain =
 			iommu_get_domain_for_dev(&pdev->dev);
 
-		if (!priv->iommu_domain)
+		if (!priv->iommu_domain) {
+			of_node_put(iommu_group_node);
 			return -EPROBE_DEFER;
+		}
 
 		ret = of_property_read_string(of_node, "qcom,iommu-dma",
 					      &iommu_dma_type);
@@ -6205,9 +6309,7 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 			priv->smmu_s1_enable = true;
 			if (priv->device_id == WCN6750_DEVICE_ID ||
 			    priv->device_id == WCN6450_DEVICE_ID)
-				iommu_set_fault_handler(priv->iommu_domain,
-						icnss_smmu_fault_handler,
-						priv);
+				icnss_set_smmu_fault_handler(priv);
 			else if (priv->device_id == WCN7750_DEVICE_ID ||
 				 priv->device_id == WCN8750_DEVICE_ID)
 				icnss_register_iommu_fault_handler_irq(priv);
@@ -6228,8 +6330,7 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 		}
 	}
 
-	if (of_node != dev->of_node)
-		of_node_put(of_node);
+	of_node_put(iommu_group_node);
 
 	return 0;
 }
@@ -6341,6 +6442,21 @@ static const struct of_device_id icnss_direct_link_dt_match[] = {
 };
 
 MODULE_DEVICE_TABLE(of, icnss_direct_link_dt_match);
+
+static const struct platform_device_id icnss_wonder_platform_id_table[] = {
+	{ .name = "vendor-wlan-wonder",
+	  .driver_data = WONDER_VENDOR_DEVICE_ID, },
+	{ },
+};
+
+static const struct of_device_id icnss_wonder_dt_match[] = {
+	{
+		.compatible = "qcom,icnss-vendor-wlan-wonder",
+		.data = (void *)&icnss_wonder_platform_id_table[0]},
+	{ },
+};
+
+MODULE_DEVICE_TABLE(of, icnss_wonder_dt_match);
 
 static void icnss_init_control_params(struct icnss_priv *priv)
 {
@@ -6511,7 +6627,7 @@ icnss_get_cpumask_for_wlan_txrx_intr(struct icnss_priv *priv)
 					 "wlan-txrx-intr-cpumask",
 					 cpumask, CPUMASK_ARRAY_SIZE);
 	if (ret) {
-		icnss_pr_err("Failed to get cpumask for wlan txrx interrupts");
+		icnss_pr_dbg("irq affinity not defined in DT, applying default affinity");
 		return;
 	}
 
@@ -6558,9 +6674,116 @@ static void icnss_direct_link_remove(struct platform_device *pdev)
 #endif
 }
 
+/**
+ * icnss_vendor_wonder_comp_bind - vendor wonder device component bind
+ *  callback
+ * @comp: vendor wonder device
+ * @master: master device
+ * @master_data: master data
+ *
+ * Return: 0 on success else errno
+ */
+static
+int icnss_vendor_wonder_comp_bind(struct device *comp, struct device *master,
+				  void *master_data)
+{
+	icnss_pr_info("vendor wonder bound to master device %s\n",
+		      dev_name(master));
+	return 0;
+}
+
+/**
+ * icnss_vendor_wonder_comp_unbind - vendor wonder device component unbind
+ *  callback
+ * @comp: vendor wonder device
+ * @master: master device
+ * @master_data: master data
+ *
+ * Return: None
+ */
+static
+void icnss_vendor_wonder_comp_unbind(struct device *comp,
+				     struct device *master, void *master_data)
+{
+	icnss_pr_info("vendor wonder unbound to master device\n");
+}
+
+static struct platform_device *wonder_plat_dev;
+static const void *wonder_priv_data;
+
+static const struct component_ops wonder_comp_ops = {
+	.bind = icnss_vendor_wonder_comp_bind,
+	.unbind = icnss_vendor_wonder_comp_unbind,
+};
+
+static inline int icnss_add_vendor_wonder_component(void)
+{
+	platform_set_drvdata(wonder_plat_dev, (void *)wonder_priv_data);
+
+	return component_add(&wonder_plat_dev->dev, &wonder_comp_ops);
+}
+
+static inline void icnss_del_vendor_wonder_component(void)
+{
+	component_del(&wonder_plat_dev->dev, &wonder_comp_ops);
+	platform_set_drvdata(wonder_plat_dev, NULL);
+}
+
+int icnss_set_vendor_wonder_priv_data(const void *priv_data)
+{
+	wonder_priv_data = priv_data;
+
+	if (!wonder_plat_dev) {
+		icnss_pr_info("vendor wonder plat device not available\n");
+		return 0;
+	}
+
+	if (wonder_priv_data)
+		return icnss_add_vendor_wonder_component();
+
+	icnss_del_vendor_wonder_component();
+
+	return 0;
+}
+EXPORT_SYMBOL(icnss_set_vendor_wonder_priv_data);
+
+static int icnss_wonder_probe(struct platform_device *pdev)
+{
+	if (!wonder_plat_dev) {
+		icnss_pr_info("wlan vendor wonder device probed!\n");
+		wonder_plat_dev = pdev;
+
+		if (wonder_priv_data)
+			return icnss_add_vendor_wonder_component();
+
+		return 0;
+	}
+
+	icnss_pr_info("wlan vendor wonder device already exists!\n");
+	return -EEXIST;
+}
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0))
+static int icnss_wonder_remove(struct platform_device *pdev)
+#else
+static void icnss_wonder_remove(struct platform_device *pdev)
+#endif
+{
+	if (wonder_plat_dev && wonder_priv_data)
+		icnss_del_vendor_wonder_component();
+
+	icnss_pr_info("wlan vendor wonder device removed!\n");
+	wonder_plat_dev = NULL;
+	wonder_priv_data = NULL;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0))
+	return 0;
+#endif
+}
+
 static int icnss_probe(struct platform_device *pdev)
 {
 	int ret = 0;
+	int bt_en_gpio, bt_en_gpio_val;
 	const char *device_name;
 	struct device *dev = &pdev->dev;
 	struct icnss_priv *priv;
@@ -6613,6 +6836,19 @@ static int icnss_probe(struct platform_device *pdev)
 	ret = icnss_resource_parse(priv);
 	if (ret)
 		goto out_reset_drvdata;
+
+	if (priv->device_id == WCN7750_DEVICE_ID &&
+	    gpio_is_valid(priv->pinctrl_info.bt_en_gpio)) {
+		bt_en_gpio = priv->pinctrl_info.bt_en_gpio;
+		bt_en_gpio_val = gpio_get_value(bt_en_gpio);
+		ret = gpio_direction_output(bt_en_gpio, 0);
+		icnss_pr_info("BT_EN GPIO(%d) before: %d after: %d\n",
+			     bt_en_gpio, bt_en_gpio_val, gpio_get_value(bt_en_gpio));
+		if (ret)
+			icnss_pr_err("Failed to reset BT_EN GPIO(%d), err = %d\n",
+				     bt_en_gpio, ret);
+		ret = 0;
+	}
 
 	ret = icnss_msa_dt_parse(priv);
 	if (ret)
@@ -7156,6 +7392,15 @@ static struct platform_driver icnss_direct_link_driver = {
 	},
 };
 
+static struct platform_driver icnss_wonder_driver = {
+	.probe  = icnss_wonder_probe,
+	.remove = icnss_wonder_remove,
+	.driver = {
+		.name = "icnss2_vendor_wlan_wonder",
+		.of_match_table = icnss_wonder_dt_match,
+	},
+};
+
 /**
  * icnss_has_valid_dt_node() - Check if valid device tree node present
  *
@@ -7190,6 +7435,19 @@ static bool icnss_direct_link_has_valid_dt_node(void)
 	return false;
 }
 
+static bool icnss_wonder_has_valid_dt_node(void)
+{
+	struct device_node *dn = NULL;
+
+	for_each_matching_node(dn, icnss_wonder_dt_match) {
+		if (of_device_is_available(dn))
+			return true;
+	}
+
+	icnss_pr_dbg("No valid icnss2 vendor wonder dtsi entry\n");
+	return false;
+}
+
 static int __init icnss_initialize(void)
 {
 	int ret;
@@ -7206,6 +7464,17 @@ static int __init icnss_initialize(void)
 		if (ret) {
 			platform_driver_unregister(&icnss_driver);
 			icnss_debug_deinit();
+			return ret;
+		}
+	}
+
+	if (!ret && icnss_wonder_has_valid_dt_node()) {
+		ret = platform_driver_register(&icnss_wonder_driver);
+		icnss_pr_info("Vendor wonder driver register status:%d", ret);
+		if (ret) {
+			platform_driver_unregister(&icnss_direct_link_driver);
+			platform_driver_unregister(&icnss_driver);
+			icnss_debug_deinit();
 		}
 	}
 
@@ -7216,6 +7485,7 @@ static void __exit icnss_exit(void)
 {
 	platform_driver_unregister(&icnss_driver);
 	platform_driver_unregister(&icnss_direct_link_driver);
+	platform_driver_unregister(&icnss_wonder_driver);
 	icnss_debug_deinit();
 }
 

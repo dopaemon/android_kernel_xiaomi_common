@@ -283,9 +283,15 @@
  * 3.153 Add passthru_pkt flag in rx_peer_metadata structs.
  * 3.154 Add T2H PEER_DEL_ALL_GLOBAL_VDEV_ID_UNMAP msg def.
  * 3.155 Add rxmon hdrlen specs in rx_ring_selection_cfg_t.
+ * 3.156 Add qdata_consent_pkt flag in rx_peer_metadata_v1a and v2.
+ * 3.157 Add TCL_METADATA_V3 defs.
+ * 3.158 Add more fields in htt_tx_monitor_cfg_t.
+ * 3.159 Add enable_sa_search and enable_da_search flags in htt_ast_info_t.
+ * 3.160 Add is_txop_intent_valid and qmid fields in MPDUQ_OR_MSDUQ_INFO.
+ * 3.161 Add rxdma1_status_ring fields in rx_ring_selection_cfg.
  */
 #define HTT_CURRENT_VERSION_MAJOR 3
-#define HTT_CURRENT_VERSION_MINOR 155
+#define HTT_CURRENT_VERSION_MINOR 161
 
 #define HTT_NUM_TX_FRAG_DESC  1024
 
@@ -582,6 +588,7 @@ PREPACK struct htt_option_tlv_support_tx_msdu_desc_ext_t {
  * should be used:
  *     V1 -> use htt_tx_tcl_metadata struct
  *     V2 -> use htt_tx_tcl_metadata_v2 struct
+ *     V3 -> use htt_tx_tcl_metadata_v3 struct
  * Old FW will only support V1.
  * New FW will support V2. New FW will still support V1, at least during
  * a transition period.
@@ -607,11 +614,17 @@ PREPACK struct htt_option_tlv_support_tx_msdu_desc_ext_t {
  * and the FW will crash in wal_tx_de_fast.c. For version 2.1 and
  * above we will use htt_tx_tcl_svc_class_id_metadata.ast_index
  * in TCLV2 command and do the dynamic AST allocations.
+ *
+ * Apr 2026: Added HTT_OPTION_TLV_TCL_METADATA_V3.
+ * This version supports the updated tcl_data_cmd introduced in Boron.
+ * All fields are identical to V2; however, the field ordering has been
+ * modified to accommodate MAC requirements.
  */
 enum HTT_OPTION_TLV_TCL_METADATA_VER_VALUES {
     HTT_OPTION_TLV_TCL_METADATA_V1 = 1,
     HTT_OPTION_TLV_TCL_METADATA_V2 = 2,
-    /* values 3-20 reserved */
+    HTT_OPTION_TLV_TCL_METADATA_V3 = 3,
+    /* values 4-20 reserved */
     HTT_OPTION_TLV_TCL_METADATA_V21 = 21,
 };
 
@@ -864,13 +877,16 @@ typedef enum {
     HTT_STATS_PDEV_RTT_DELAY_TAG                    = 205, /* htt_stats_pdev_rtt_delay_tlv */
     HTT_STATS_PDEV_AOA_TAG                          = 206, /* htt_stats_pdev_aoa_tlv */
     HTT_STATS_PDEV_FTM_TPCCAL_TAG                   = 207, /* htt_stats_pdev_ftm_tpccal_tlv */
-    HTT_STATS_PDEV_UL_MUMIMO_GRP_STATS_TAG          = 208, /* htt_stats_pdev_ulmumimo_grp_stats_tlv */
-    HTT_STATS_PDEV_UL_MUMIMO_DENYLIST_STATS_TAG     = 209, /* htt_stats_pdev_ulmumimo_denylist_stats_tlv */
-    HTT_STATS_PDEV_UL_MUMIMO_SEQ_TERM_STATS_TAG     = 210, /* htt_stats_pdev_ulmumimo_seq_term_stats_tlv */
-    HTT_STATS_PDEV_UL_MUMIMO_HIST_INELIGIBILITY_TAG = 211, /* htt_stats_pdev_ulmumimo_hist_ineligibility_tlv */
+    HTT_STATS_PDEV_UL_MUMIMO_GRP_STATS_TAG          = 208, /* htt_stats_pdev_ul_mumimo_grp_stats_tlv */
+    HTT_STATS_PDEV_UL_MUMIMO_DENYLIST_STATS_TAG     = 209, /* htt_stats_pdev_ul_mumimo_denylist_stats_tlv */
+    HTT_STATS_PDEV_UL_MUMIMO_SEQ_TERM_STATS_TAG     = 210, /* htt_stats_pdev_ul__mumimo_seq_term_stats_tlv */
+    HTT_STATS_PDEV_UL_MUMIMO_HIST_INELIGIBILITY_TAG = 211, /* htt_stats_pdev_ul_mumimo_hist_ineligibility_tlv */
     HTT_STATS_PHY_PAPRD_PB_TAG                      = 212, /* htt_stats_phy_paprd_pb_tlv */
     HTT_STATS_HDS_PROF_STATS_TAG                    = 213, /* htt_stat_hds_prof_stats_tlv */
-    HTT_STATS_TX_PDEV_MDSB_NUM_USERS_HISTOGRAM_TLV_TAG = 214, /* htt_stats_tx_pdev_mdsb_num_users_histogram_tlv */
+    HTT_STATS_TX_PDEV_MDSB_NUM_USERS_HISTOGRAM_TAG = 214, /* htt_stats_tx_pdev_mdsb_num_users_histogram_tlv */
+        /* preserve old name as an alias for the corrected name */
+        HTT_STATS_TX_PDEV_MDSB_NUM_USERS_HISTOGRAM_TLV_TAG =
+            HTT_STATS_TX_PDEV_MDSB_NUM_USERS_HISTOGRAM_TAG,
     HTT_STATS_TX_PDEV_PENDING_SEQ_CNT_ON_SCHED_POST_HIST_TAG = 215, /* htt_stats_tx_pdev_pending_seq_cnt_on_sched_post_hist_tlv */
     HTT_STATS_TX_PDEV_PENDING_SEQ_CNT_IN_HWQ_HIST_TAG        = 216, /* htt_stats_tx_pdev_pending_seq_cnt_in_hwq_hist_tlv */
     HTT_STATS_TX_PDEV_PENDING_SEQ_CNT_IN_TXQ_HIST_TAG        = 217, /* htt_stats_tx_pdev_pending_seq_cnt_in_txq_hist_tlv */
@@ -879,8 +895,8 @@ typedef enum {
     HTT_STATS_TX_SELFGEN_BN_ERR_TAG                 = 220, /* htt_stats_tx_selfgen_bn_err_tlv, TOPIC=advanced */
     HTT_STATS_TX_SELFGEN_BN_TAG                     = 221, /* htt_stats_tx_selfgen_bn_tlv, TOPIC=advanced */
     HTT_STATS_TX_SELFGEN_BN_SCHED_STATUS_TAG        = 222, /* htt_stats_tx_selfgen_bn_sched_status_tlv, TOPIC=advanced */
-    HTT_STATS_TX_PDEV_BN_DL_MU_OFDMA_STATS_TAG      = 223, /* htt_stats_tx_pdev_bn_dl_mu_ofdma_tlv, TOPIC=advanced */
-    HTT_STATS_TX_PDEV_BN_UL_MU_OFDMA_STATS_TAG      = 224, /* htt_stats_tx_pdev_bn_ul_mu_ofdma_tlv, TOPIC=advanced */
+    HTT_STATS_TX_PDEV_BN_DL_MU_OFDMA_STATS_TAG      = 223, /* htt_stats_tx_pdev_bn_dl_mu_ofdma_stats_tlv, TOPIC=advanced */
+    HTT_STATS_TX_PDEV_BN_UL_MU_OFDMA_STATS_TAG      = 224, /* htt_stats_tx_pdev_bn_ul_mu_ofdma_stats_tlv, TOPIC=advanced */
     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TAG          = 225, /* htt_stats_rx_peer_tid_reo_queue_ba_tlv */
     HTT_STATS_TXBF_OFDMA_BN_NDPA_TAG                = 226, /* htt_stats_txbf_ofdma_bn_ndpa_tlv */
     HTT_STATS_TXBF_OFDMA_BN_NDP_TAG                 = 227, /* htt_stats_txbf_ofdma_bn_ndp_tlv */
@@ -914,16 +930,25 @@ typedef enum {
     HTT_STATS_REGDB_CTRY_TAG                        = 247, /* htt_stats_regdb_ctry_tlv */
     HTT_STATS_REGDB_REGDOMAIN_TAG                   = 248, /* htt_stats_regdb_regdomain_tlv */
     HTT_STATS_REG_6G_TAG                            = 249, /* htt_stats_reg_6g_tlv*/
-    HTT_STATS_REG_6G_CH_PWR_INFO_TAG                = 250, /* htt_stats_reg_6g_ch_power_info_tlv*/
+    HTT_STATS_REG_6G_CH_PWR_INFO_TAG                = 250, /* htt_stats_reg_6g_ch_power_info_tlv */
     HTT_STATS_REG_6G_OOBE_TAG                       = 251, /* htt_stats_reg_6g_oobe_tlv*/
     HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_TAG       = 252, /* htt_stats_tx_selfgen_resp_frame_stats_tlv */
     HTT_STATS_DPD_HALPHY_TAG                        = 253, /* htt_stats_dpd_halphy_tlv */
     HTT_STATS_DPD_HW_CAL_PARAMS_TAG                 = 254, /* htt_stats_dpd_hw_cal_params_tlv */
     HTT_STATS_DPD_HW_CAL_RESULTS_TAG                = 255, /* htt_stats_dpd_hw_cal_results_tlv */
     HTT_STATS_TX_PDEV_TXOP_DUR_TAG                  = 256, /* htt_stats_tx_pdev_txop_dur_tlv */
-    HTT_STATS_TXQ_COMBINED_SEQ_STATE_TAG            = 257, /* htt_stats_sched_txq_combined_seq_state_tlv */
+    HTT_STATS_TXQ_COMBINED_SEQ_STATE_TAG            = 257, /* htt_stats_txq_combined_seq_state_tlv */
     HTT_STATS_CTL_TAG                               = 258, /* htt_stats_ctl_tlv */
     HTT_STATS_ENHANCED_CTL_TAG                      = 259, /* htt_stats_enhanced_ctl_tlv */
+    HTT_STATS_NPCA_TAG                              = 260, /* htt_stats_npca_tlv */
+    HTT_STATS_SCHED_TXQ_TX_MODE_SIMPLIFIED_TAG      = 261, /* htt_stats_sched_txq_tx_mode_simplified_tlv */
+    HTT_STATS_SCHED_TXQ_TX_MODE_WINNER_TAG          = 262, /* htt_stats_sched_txq_tx_mode_winner_tlv */
+    HTT_STATS_DFS_RADAR_HISTORY_TAG                 = 263, /* htt_stats_dfs_radar_history_tlv */
+    HTT_STATS_DFS_INI_TAG                           = 264, /* htt_stats_dfs_ini_tlv */
+    HTT_STATS_DFS_IPC_RING_TAG                      = 265, /* htt_stats_dfs_ipc_ring_tlv */
+    HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_TAG            = 266, /* htt_stats_phy_dpd_debug_chain_v1_tlv */
+    HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TAG            = 267, /* htt_stats_phy_tpc_debug_chain_v1_tlv */
+    HTT_STATS_PHY_NF_SUBBAND_TAG                    = 268, /* htt_stats_phy_nf_subband_tlv */
 
     HTT_STATS_MAX_TAG,
 } htt_stats_tlv_tag_t;
@@ -2945,6 +2970,231 @@ PREPACK struct htt_tx_tcl_metadata_v2 {
 /*------------------------------------------------------------------
  *                 End V2 Version of TCL Data Command
  *-----------------------------------------------------------------*/
+
+
+/*------------------------------------------------------------------
+ *                 V3 Version of TCL Data Command
+ * V3 Version to support peer_id, vdev_id, svc_class_id and
+ * MLO global_seq all flavours of TCL Data Cmd. same fields as V2,
+ * but the ordering of the fields changes.
+ *-----------------------------------------------------------------*/
+
+typedef struct {
+    A_UINT32
+        valid_htt_ext: 1, /* If set, tcl_exit_base->host_meta_info is valid */
+        vdev_id:       8,
+        pdev_id:       2,
+        host_inspected:1,
+        rsvd:          2,
+        /* type: vdev_id based or peer_id or svc_id or global seq based */
+        type:          2,
+        /* padding: these 16 bits cannot be used by FW for the tcl command */
+        padding:      16;
+} htt_tx_tcl_vdev_metadata_v3;
+
+typedef struct {
+    A_UINT32
+        valid_htt_ext: 1, /* If set, tcl_exit_base->host_meta_info is valid */
+        peer_id:       13,
+        /* type: vdev_id based or peer_id or svc_id or global seq based */
+        type:          2,
+        /* padding: these 16 bits cannot be used by FW for the tcl command */
+        padding:       16;
+} htt_tx_tcl_peer_metadata_v3;
+
+typedef struct {
+    A_UINT32
+        valid_htt_ext: 1, /* If set, tcl_exit_base->host_meta_info is valid */
+        svc_class_id:  8,
+        /* ast_index:
+         * Indicates to firmware the AST index to be used for AST Override
+         */
+        ast_index:     3,
+        rsvd:          2,
+        /* type: vdev_id based or peer_id or svc_id or global seq based */
+        type:          2,
+        /* padding: these 16 bits cannot be used by FW for the tcl command */
+        padding:      16;
+} htt_tx_tcl_svc_class_id_metadata_v3;
+
+typedef struct {
+    A_UINT32
+        global_seq_no: 12,
+        host_inspected: 1,
+        htt_ext_present:1,
+        /* type: vdev_id based or peer_id or svc_id or global seq based */
+        type:           2,
+        /* padding: these 16 bits cannot be used by FW for the tcl command */
+        padding:       16;
+} htt_tx_tcl_global_seq_metadata_v3;
+
+PREPACK struct htt_tx_tcl_metadata_v3 {
+    union {
+        htt_tx_tcl_vdev_metadata_v3 vdev_meta_v3;
+        htt_tx_tcl_peer_metadata_v3 peer_meta_v3;
+        htt_tx_tcl_svc_class_id_metadata_v3 svc_class_id_meta_v3;
+        htt_tx_tcl_global_seq_metadata_v3 global_seq_meta_v3;
+    };
+} POSTPACK;
+
+/* =====================================================================
+ * Common fields
+ * ===================================================================== */
+
+/* type field */
+#define HTT_TX_TCL_METADATA_TYPE_V3_M                  0x0000C000
+#define HTT_TX_TCL_METADATA_TYPE_V3_S                  14
+
+/* valid htt ext (used by VDEV / PEER / SVC metadata) */
+#define HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID_M      0x00000001
+#define HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID_S      0
+
+
+/* =====================================================================
+ * VDEV V3 metadata
+ * ===================================================================== */
+
+#define HTT_TX_TCL_METADATA_V3_VDEV_ID_M               0x000001FE
+#define HTT_TX_TCL_METADATA_V3_VDEV_ID_S               1
+
+#define HTT_TX_TCL_METADATA_V3_PDEV_ID_M               0x00000600
+#define HTT_TX_TCL_METADATA_V3_PDEV_ID_S               9
+
+#define HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_M        0x00000800
+#define HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_S        11
+
+
+/* =====================================================================
+ * PEER V3 metadata
+ * ===================================================================== */
+
+#define HTT_TX_TCL_METADATA_V3_PEER_ID_M               0x00003FFE
+#define HTT_TX_TCL_METADATA_V3_PEER_ID_S               1
+
+
+/* =====================================================================
+ * SVC CLASS ID metadata
+ * ===================================================================== */
+
+#define HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_M             0x000001FE
+#define HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_S             1
+
+#define HTT_TX_TCL_METADATA_AST_INDEX_M                   0x00000E00
+#define HTT_TX_TCL_METADATA_AST_INDEX_S                   9
+
+
+/* =====================================================================
+ * Global Sequence Number metadata
+ * ===================================================================== */
+
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_M              0x00000FFF
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_S              0
+
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_M  0x00001000
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_S  12
+
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_M 0x00002000
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_S 13
+
+/*----- Get and Set V3 type field in Vdev, Peer, Svc_Class_Id, Global_seq_no */
+#define HTT_TX_TCL_METADATA_TYPE_V3_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_TYPE_V3_M) >> \
+    HTT_TX_TCL_METADATA_TYPE_V3_S)
+#define HTT_TX_TCL_METADATA_TYPE_V3_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_TYPE_V3, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_TYPE_V3_S)); \
+     } while (0)
+
+#define HTT_TX_TCL_METADATA_V3_VALID_HTT_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID_M) >> \
+    HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID_S)
+#define HTT_TX_TCL_METADATA_V3_VALID_HTT_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_VALID_HTT_EXT_ID_S)); \
+     } while (0)
+
+/*----- Get and Set V3 type field in Vdev meta fields ----*/
+#define HTT_TX_TCL_METADATA_V3_VDEV_ID_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_VDEV_ID_M) >> \
+    HTT_TX_TCL_METADATA_V3_VDEV_ID_S)
+#define HTT_TX_TCL_METADATA_V3_VDEV_ID_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_VDEV_ID, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_VDEV_ID_S)); \
+     } while (0)
+
+#define HTT_TX_TCL_METADATA_V3_PDEV_ID_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_PDEV_ID_M) >> \
+    HTT_TX_TCL_METADATA_V3_PDEV_ID_S)
+#define HTT_TX_TCL_METADATA_V3_PDEV_ID_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_PDEV_ID, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_PDEV_ID_S)); \
+     } while (0)
+
+#define HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_M) >> \
+    HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_S)
+#define HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_HOST_INSPECTED, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_HOST_INSPECTED_S)); \
+     } while (0)
+
+/*----- Get and Set V3 type field in Peer meta fields ----*/
+#define HTT_TX_TCL_METADATA_V3_PEER_ID_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_PEER_ID_M) >> \
+    HTT_TX_TCL_METADATA_V3_PEER_ID_S)
+#define HTT_TX_TCL_METADATA_V3_PEER_ID_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_PEER_ID, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_PEER_ID_S)); \
+     } while (0)
+
+/*----- Get and Set V3 type field in Service Class fields ----*/
+#define HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_M) >> \
+    HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_S)
+#define HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_SVC_CLASS_ID_S)); \
+     } while (0)
+
+/*----- Get and Set V3 type field in Global sequence fields ----*/
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_M) >> \
+    HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_S)
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HOST_INSPECTED_S)); \
+     } while (0)
+
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_M) >> \
+    HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_S)
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_GLBL_SEQ_NO_S)); \
+     } while (0)
+
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_GET(_var) \
+    (((_var) & HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_M) >> \
+    HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_S)
+#define HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_SET(_var, _val) \
+     do { \
+         HTT_CHECK_SET_VAL(HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT, _val); \
+         ((_var) |= ((_val) << HTT_TX_TCL_METADATA_V3_GLBL_SEQ_HTT_EXT_PRESENT_S)); \
+     } while (0)
+
+/*------------------------------------------------------------------
+ *                 End V3 Version of TCL Data Command
+ *-----------------------------------------------------------------*/
+
 
 typedef enum {
    HTT_TX_FW2WBM_TX_STATUS_OK,
@@ -5997,7 +6247,11 @@ enum htt_srng_ring_id {
  *                    newer packet_type_enable_data_flags_* are valid or not
  *                    If not set, will use pkt_type_enable_flags for both status
  *                    and full pkt buffer configuration.
- *          b'30:31 - rsvd1:  reserved for future use
+ *          b'30    - is_monitor_mode: specify whether monitor mode is enabled.
+ *                    Helpful to configure monitor-mode related filters.
+ *                    These filters cause throughput dip if enabled in
+ *                    non-monitor mode.
+ *          b'31    - rsvd1:  reserved for future use
  * dword1 - b'0:15  - ring_buffer_size: size of bufferes referenced by rx ring,
  *                    in byte units.
  *                    Valid only for HW_TO_SW_RING and SW_TO_HW_RING
@@ -6214,7 +6468,8 @@ PREPACK struct htt_rx_ring_selection_cfg_t {
              drop_thresh_valid: 1,
              rx_mon_global_en:  1,
              packet_type_enable_data: 1,
-             rsvd1:             2;
+             is_monitor_mode:   1,
+             rsvd1:             1;
     A_UINT32 ring_buffer_size: 16,
              config_length_mgmt:3,
              config_length_ctrl:3,
@@ -6300,7 +6555,15 @@ PREPACK struct htt_rx_ring_selection_cfg_t {
              rxmon_md_ctrl_hdrlen      : 2,
              rxmon_md_mgmt_hdrlen      : 2,
              rxmon_enable_hdr_per_ppdu : 1,
-             rxmon_rsvd                : 7;
+             rxmon_fp_fpmo_data_mpdu_filter_in_enable: 1,
+             rxmon_rsvd                : 6;
+
+    A_UINT32 rxdma1_status_ring_fp_data_mpdu_tlv_filter_in_control_ix0;
+    A_UINT32 rxdma1_status_ring_fpmo_data_mpdu_tlv_filter_in_control_ix0;
+    A_UINT32
+        rxdma1_status_ring_fp_data_mpdu_tlv_filter_in_control_ix1   : 6,
+        rxdma1_status_ring_fpmo_data_mpdu_tlv_filter_in_control_ix1 : 6,
+        data_mpdu_tlv_filter_in_control_reserved : 20;
 } POSTPACK;
 
 /**
@@ -6416,6 +6679,18 @@ enum htt_reg_write_selection {
                 HTT_CHECK_SET_VAL(HTT_RX_RING_SELECTION_CFG_PACKET_TYPE_ENABLE_DATA, _val); \
                 ((_var) |= ((_val) << HTT_RX_RING_SELECTION_CFG_PACKET_TYPE_ENABLE_DATA_S)); \
             } while (0)
+
+#define HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_M    0x40000000
+#define HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_S           30
+#define HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_GET(_var) \
+            (((_var) & HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_M) >> \
+                    HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_S)
+#define HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE, _val); \
+                ((_var) |= ((_val) << HTT_RX_RING_SELECTION_CFG_IS_MONITOR_MODE_S)); \
+            } while (0)
+
 
 #define HTT_RX_RING_SELECTION_CFG_RING_BUFFER_SIZE_M           0x0000ffff
 #define HTT_RX_RING_SELECTION_CFG_RING_BUFFER_SIZE_S           0
@@ -7127,6 +7402,66 @@ enum htt_reg_write_selection {
                 ((_var) |= ((_val) << HTT_RX_RING_SELECTION_CFG_RXMDN_ENABLE_HEADER_PER_PPDU_S)); \
             } while (0)
 
+#define HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_M  0x02000000
+#define HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_S  25
+
+#define HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_GET(_var) \
+    (((_var) & HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_M) >> \
+     HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_S)
+
+#define HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE, _val); \
+        ((_var) |= (((_val) & 0x1) << HTT_RX_RING_SELECTION_CFG_RXMON_FP_FPMO_DATA_MPDU_FILTER_IN_ENABLE_S)); \
+    } while (0)
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_M  0xFFFFFFFF
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_S  0
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_GET(_var) \
+    ((_var) & RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_M)
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_SET(_var, _val) \
+    do { \
+        (_var) = (_val); \
+    } while (0)
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_M  0xFFFFFFFF
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_S  0
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_GET(_var) \
+    ((_var) & RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_M)
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX0_SET(_var, _val) \
+    do { \
+        (_var) = (_val); \
+    } while (0)
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M  0x0000003F
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S  0
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_GET(_var) \
+    (((_var) & RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M) >> \
+     RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S)
+
+#define RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_SET(_var, _val) \
+    do { \
+        (_var) &= ~RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M; \
+        (_var) |= (((_val) & 0x3F) << RXDMA1_STATUS_RING_FP_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S); \
+    } while (0)
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M  0x00000FC0
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S  6
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_GET(_var) \
+    (((_var) & RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M) >> \
+     RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S)
+
+#define RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_SET(_var, _val) \
+    do { \
+        (_var) &= ~RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_M; \
+        (_var) |= (((_val) & 0x3F) << RXDMA1_STATUS_RING_FPMO_DATA_MPDU_TLV_FILTER_IN_CONTROL_IX1_S); \
+    } while (0)
 
 /*
  * Subtype based MGMT frames enable bits.
@@ -7853,7 +8188,10 @@ PREPACK struct htt_tx_monitor_cfg_t {
              pkt_swap:                               1,
              tx_mon_global_en:                       1,
              mac_addr_filter_en:                     1,
-             rsvd1:                                  4;
+             addr_filter_peer_bitmap_ppdu_drop:      1,
+             type_based_mpdu_stat_filter_en:         1,
+             special_pkt_filtering_en:               1,
+             pkt_buf_cnt_en:                         1;
     A_UINT32 ring_buffer_size:                      16,
              config_length_mgmt:                     3,
              config_length_ctrl:                     3,
@@ -7897,6 +8235,23 @@ PREPACK struct htt_tx_monitor_cfg_t {
              response_end_status_word_mask:         16;
     A_UINT32 fes_status_prot_word_mask:             11,
              rsvd6:                                 21;
+    A_UINT32 phy_tx_pkt_end:                         8,
+             mac_tx_user_desc_common:                8,
+             mac_tx_mu_uplink_user_setup:            8,
+             pdg_response:                           8;
+    A_UINT32 received_response_info:                 8,
+             rx_response_required_info:              8,
+             ranging_user_details:                   8,
+             mactx_pre_phy_desc:                     8;
+    A_UINT32 ofdma_trigger_details:                  16,
+             tqm_update_tx_mpdu_count_status:        16;
+    A_UINT32 phytx_location:                         16,
+             rsvd7:                                  16;
+    A_UINT32 received_response_info_part2;
+    A_UINT32 type_en_mgmt;
+    A_UINT32 type_en_ctrl;
+    A_UINT32 type_en_data;
+    A_UINT32 tlv_filter_mask_in4;
 } POSTPACK;
 
 #define HTT_TX_MONITOR_CFG_SZ    (sizeof(struct htt_tx_monitor_cfg_t))
@@ -7966,6 +8321,51 @@ PREPACK struct htt_tx_monitor_cfg_t {
                 HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_MAC_ADDR_FILTER_EN, _val); \
                 ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_MAC_ADDR_FILTER_EN_S)); \
             } while (0)
+
+#define HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_M 0x10000000
+#define HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_S 28
+#define HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_GET(_var) \
+    (((_var) & HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_M) >> \
+        HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_S)
+#define HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP, _val); \
+        ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_ADDR_FILTER_PEER_BITMAP_PPDU_DROP_S)); \
+    } while (0)
+
+#define HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_M 0x20000000
+#define HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_S 29
+#define HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_GET(_var) \
+    (((_var) & HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_M) >> \
+        HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_S)
+#define HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN, _val); \
+        ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_TYPE_BASED_MPDU_STAT_FILTER_EN_S)); \
+    } while (0)
+
+#define HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_M 0x40000000
+#define HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_S 30
+#define HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_GET(_var) \
+    (((_var) & HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_M) >> \
+        HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_S)
+#define HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN, _val); \
+        ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_SPECIAL_PKT_FILTERING_EN_S)); \
+    } while (0)
+
+#define HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_M 0x80000000
+#define HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_S 31
+#define HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_GET(_var) \
+    (((_var) & HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_M) >> \
+        HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_S)
+#define HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN, _val); \
+        ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_PKT_BUF_CNT_EN_S)); \
+    } while (0)
+
 
 #define HTT_TX_MONITOR_CFG_RING_BUFFER_SIZE_M           0x0000ffff
 #define HTT_TX_MONITOR_CFG_RING_BUFFER_SIZE_S           0
@@ -8352,6 +8752,132 @@ PREPACK struct htt_tx_monitor_cfg_t {
                 HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_FES_STATUS_PROT_WORD_MASK, _val); \
                 ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_FES_STATUS_PROT_WORD_MASK_S)); \
             } while (0)
+
+
+#define HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_M 0x000000ff
+#define HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_S 0
+#define HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_M) >> \
+                    HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_S)
+#define HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_PHY_TX_PKT_END, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_PHY_TX_PKT_END_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_M 0x0000ff00
+#define HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_S 8
+#define HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_M) >> \
+                    HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_S)
+#define HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_MAC_TX_USER_DESC_COMMON_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_M 0x00ff0000
+#define HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_S 16
+#define HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_M) >> \
+                    HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_S)
+#define HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_MAC_TX_MU_UPLINK_USER_SETUP_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_PDG_RESPONSE_M 0xff000000
+#define HTT_TX_MONITOR_CFG_PDG_RESPONSE_S 24
+#define HTT_TX_MONITOR_CFG_PDG_RESPONSE_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_PDG_RESPONSE_M) >> \
+                    HTT_TX_MONITOR_CFG_PDG_RESPONSE_S)
+#define HTT_TX_MONITOR_CFG_PDG_RESPONSE_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_PDG_RESPONSE, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_PDG_RESPONSE_S)); \
+            } while (0)
+
+
+#define HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_M 0x000000ff
+#define HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_S 0
+#define HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_M) >> \
+                    HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_S)
+#define HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_RECEIVED_RESPONSE_INFO_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_M 0x0000ff00
+#define HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_S 8
+#define HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_M) >> \
+                    HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_S)
+#define HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_RX_RESPONSE_REQUIRED_INFO_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_M 0x00ff0000
+#define HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_S 16
+#define HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_M) >> \
+                    HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_S)
+#define HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_RANGING_USER_DETAILS_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_M 0xff000000
+#define HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_S 24
+#define HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_M) >> \
+                    HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_S)
+#define HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_MACTX_PRE_PHY_DESC_S)); \
+            } while (0)
+
+
+#define HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_M 0x0000ffff
+#define HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_S 0
+#define HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_M) >> \
+                    HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_S)
+#define HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_OFDMA_TRIGGER_DETAILS_S)); \
+            } while (0)
+
+#define HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_M 0xffff0000
+#define HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_S 16
+#define HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_M) >> \
+                    HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_S)
+#define HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_TQM_UPDATE_TX_MPDU_COUNT_STATUS_S)); \
+            } while (0)
+
+
+#define HTT_TX_MONITOR_CFG_PHYTX_LOCATION_M 0x0000ffff
+#define HTT_TX_MONITOR_CFG_PHYTX_LOCATION_S 0
+#define HTT_TX_MONITOR_CFG_PHYTX_LOCATION_GET(_var) \
+            (((_var) & HTT_TX_MONITOR_CFG_PHYTX_LOCATION_M) >> \
+                    HTT_TX_MONITOR_CFG_PHYTX_LOCATION_S)
+#define HTT_TX_MONITOR_CFG_PHYTX_LOCATION_SET(_var, _val) \
+            do { \
+                HTT_CHECK_SET_VAL(HTT_TX_MONITOR_CFG_PHYTX_LOCATION, _val); \
+                ((_var) |= ((_val) << HTT_TX_MONITOR_CFG_PHYTX_LOCATION_S)); \
+            } while (0)
+
 
 /*
  * pkt_type_enable_flags
@@ -12064,7 +12590,12 @@ PREPACK struct htt_h2t_mpduq_and_msduq_info_hdr {
  *          b'20:20 - sam_msduq_sched_eligible: Indicates that this SAM MSDUQ
  *                    is eligible for autonomous SAM scheduling. The value in
  *                    this field is ignored if sam_msduq_allocated is 0.
- *          b'31:21 – reserved
+ *          b'21:21 - is_txop_intent_valid: Indicates whether qmid is valid and
+ *                    to indicate to FW to start using the msduq for end-to-end
+ *                    forwarding.
+ *          b'29:22 - qmid: The queue manager ID (QMID) assigned for this
+ *                    MSDUQ. Only valid if is_txop_intent_valid is 1.
+ *          b'31:30 – reserved
  * Additional reserved dwords for future use cases
  */
 
@@ -12160,7 +12691,9 @@ PREPACK struct htt_h2t_mpduq_or_msduq_info {
                      sam_msduq_id:            13, /* bits 17:5  */
                      sam_msduq_priority:       2, /* bits 19:18 */
                      sam_msduq_sched_eligible: 1, /* bit     20 */
-                     reserved2a:              11; /* bits 31:21 */
+                     is_txop_intent_valid:     1, /* bit     21 */
+                     qmid:                     8, /* bits 29:22 */
+                     reserved2a:               2; /* bits 31:30 */
             A_UINT32 reserved2b;                  /* bits 31:0  */
             A_UINT32 reserved2c;                  /* bits 31:0  */
             A_UINT32 reserved2d;                  /* bits 31:0  */
@@ -12425,6 +12958,28 @@ PREPACK struct htt_h2t_mpduq_or_msduq_info {
         ((_var) |= ((_val) << HTT_H2T_MSG_TYPE_MSDUQ_INFO_SAM_MSDUQ_SCHED_ELIGIBLE_S)); \
     } while (0)
 
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_M    0x00200000
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_S            21
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_GET(_var) \
+        (((_var) & HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_M) >> \
+                HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_S)
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID, _val);  \
+        ((_var) |= ((_val) << HTT_H2T_MSG_TYPE_MSDUQ_INFO_IS_TXOP_INTENT_VALID_S)); \
+    } while (0)
+
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_M    0x3FC00000
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_S            22
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_GET(_var) \
+        (((_var) & HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_M) >> \
+                 HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_S)
+#define HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID, _val);  \
+        ((_var) |= ((_val) << HTT_H2T_MSG_TYPE_MSDUQ_INFO_QMID_S)); \
+    } while (0)
+
 
 /*
  * @brief  host -> target HTT_AST_INFO message
@@ -12443,9 +12998,9 @@ PREPACK struct htt_h2t_mpduq_or_msduq_info {
  *    |                           ase_hash_key2                                |
  *    |------------------------------------------------------------------------|
  *    |                           ase_hash_key3                                |
- *    |--------------------+--+--+--+--+--+----------------+-------------------|
- *    |    reserved        |L |K |J |I |H |     tmo        |ast_base_addr_39_32|
- *    |--------------------+--+--+--+--+--+----------------+-------------------|
+ *    |--------------+--+--+--+--+--+--+--+----------------+-------------------|
+ *    |    reserved  |N |M |L |K |J |I |H |     tmo        |ast_base_addr_39_32|
+ *    |--------------+--+--+--+--+--+--+--+----------------+-------------------|
  *
  * The message is interpreted as follows:
  * dword0    b'7:0   - msg_type
@@ -12471,6 +13026,8 @@ PREPACK struct htt_h2t_mpduq_or_msduq_info {
  *                     If enabled, a new cache entry will always be created
  *                     for requests for which matching data was found
  *                     neither in cache nor in memory.
+ *           b'21    - M - enable_sa_search
+ *           b'22    - N - enable_da_search
  */
 PREPACK struct htt_ast_info_t {
         A_UINT32 msg_type:        8,
@@ -12487,7 +13044,9 @@ PREPACK struct htt_ast_info_t {
                  ast_cache_cmd_read_bypass_dis:     1, /* 18 */
                  ast_cache_write_back_fix_dis:      1, /* 19 */
                  ast_cache_only_entry_cmd_fix_dis:  1, /* 20 */
-                 reserved:                         11;
+                 enable_sa_search:                  1, /* 21 */
+                 enable_da_search:                  1, /* 22 */
+                 reserved:                          9;
 } POSTPACK;
 
 
@@ -12594,6 +13153,28 @@ PREPACK struct htt_ast_info_t {
         do { \
             HTT_CHECK_SET_VAL(HTT_AST_INFO_AST_CACHE_ONLY_ENTRY_CMD_FIX_DIS, _val); \
             ((_var) |= ((_val) << HTT_AST_INFO_AST_CACHE_ONLY_ENTRY_CMD_FIX_DIS_S)); \
+        } while (0)
+
+#define HTT_AST_INFO_ENABLE_SA_SEARCH_M                         0x00200000
+#define HTT_AST_INFO_ENABLE_SA_SEARCH_S                         21
+#define HTT_AST_INFO_ENABLE_SA_SEARCH_GET(_var) \
+        (((_var) & HTT_AST_INFO_ENABLE_SA_SEARCH_M) >> \
+            HTT_AST_INFO_ENABLE_SA_SEARCH_S)
+#define HTT_AST_INFO_ENABLE_SA_SEARCH_SET(_var, _val) \
+        do { \
+            HTT_CHECK_SET_VAL(HTT_AST_INFO_ENABLE_SA_SEARCH, _val); \
+            ((_var) |= ((_val) << HTT_AST_INFO_ENABLE_SA_SEARCH_S)); \
+        } while (0)
+
+#define HTT_AST_INFO_ENABLE_DA_SEARCH_M                         0x00400000
+#define HTT_AST_INFO_ENABLE_DA_SEARCH_S                         22
+#define HTT_AST_INFO_ENABLE_DA_SEARCH_GET(_var) \
+        (((_var) & HTT_AST_INFO_ENABLE_DA_SEARCH_M) >> \
+            HTT_AST_INFO_ENABLE_DA_SEARCH_S)
+#define HTT_AST_INFO_ENABLE_DA_SEARCH_SET(_var, _val) \
+        do { \
+            HTT_CHECK_SET_VAL(HTT_AST_INFO_ENABLE_DA_SEARCH, _val); \
+            ((_var) |= ((_val) << HTT_AST_INFO_ENABLE_DA_SEARCH_S)); \
         } while (0)
 
 
@@ -22007,14 +22588,14 @@ PREPACK struct htt_rx_peer_metadata_v1 {
  */
 PREPACK struct htt_rx_peer_metadata_v1a {
     A_UINT32
-        peer_id:         13,
-        ml_peer_valid:   1,
-        vdev_id:         8,
-        logical_link_id: 4,
-        chip_id:         3,
-        qdata_refill:    1,
-        passthru_pkt:    1,
-        reserved2:       1;
+        peer_id:           13,
+        ml_peer_valid:     1,
+        vdev_id:           8,
+        logical_link_id:   4,
+        chip_id:           3,
+        qdata_refill:      1,
+        passthru_pkt:      1,
+        qdata_consent_pkt: 1;
 } POSTPACK;
 
 #define HTT_RX_PEER_META_DATA_V1A_PEER_ID_S    0
@@ -22092,6 +22673,17 @@ PREPACK struct htt_rx_peer_metadata_v1a {
     do {                                             \
         HTT_CHECK_SET_VAL(HTT_RX_PEER_META_DATA_V1A_PASSTHRU_PKT, _val);  \
         ((_var) |= ((_val) << HTT_RX_PEER_META_DATA_V1A_PASSTHRU_PKT_S)); \
+    } while (0)
+
+#define HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_S    31
+#define HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_M    0x80000000
+#define HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_GET(_var) \
+    (((_var) & HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_M) >> HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_S)
+
+#define HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT, _val);  \
+        ((_var) |= ((_val) << HTT_RX_PEER_META_DATA_V1A_QDATA_CONSENT_PKT_S)); \
     } while (0)
 
 
@@ -22201,14 +22793,15 @@ PREPACK struct htt_rx_peer_metadata_v1b {
  */
 PREPACK struct htt_rx_peer_metadata_v2 {
     A_UINT32
-        peer_id:          5,
-        ml_peer_valid:    1,
-        vdev_id:          3,
-        logical_link_id:  3,
-        qdata_refill:     1,
-        peer_session_id:  8,
-        passthru_pkt:     1,
-        reserved:        10;
+        peer_id:           5,
+        ml_peer_valid:     1,
+        vdev_id:           3,
+        logical_link_id:   3,
+        qdata_refill:      1,
+        peer_session_id:   8,
+        passthru_pkt:      1,
+        qdata_consent_pkt: 1,
+        reserved:          9;
 } POSTPACK;
 
 #define HTT_RX_PEER_META_DATA_V2_PEER_ID_S 0
@@ -22294,6 +22887,17 @@ PREPACK struct htt_rx_peer_metadata_v2 {
         ((_var) |= ((_val) << HTT_RX_PEER_META_DATA_V2_PASSTHRU_PKT_S)); \
     } while (0)
 
+#define HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_S 22
+#define HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_M 0x00400000
+#define HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_GET(_var) \
+    (((_var) & HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_M) >> HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_S)
+
+#define HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT, _val);  \
+        ((_var) |= ((_val) << HTT_RX_PEER_META_DATA_V2_QDATA_CONSENT_PKT_S)); \
+    } while (0)
+
 
 /* generic variables for masks and shifts for various fields */
 extern A_UINT32 HTT_RX_PEER_META_DATA_PEER_ID_S;
@@ -22332,6 +22936,9 @@ extern void (*HTT_RX_PEER_META_DATA_PEER_SESSION_ID_SET) (A_UINT32 *var, A_UINT3
 
 extern A_UINT32 (*HTT_RX_PEER_META_DATA_DECAP_TYPE_GET) (A_UINT32 var);
 extern void (*HTT_RX_PEER_META_DATA_DECAP_TYPE_SET) (A_UINT32 *var, A_UINT32 val);
+
+extern A_UINT32 (*HTT_RX_PEER_META_DATA_PASSTHRU_PKT_GET) (A_UINT32 var);
+extern void (*HTT_RX_PEER_META_DATA_PASSTHRU_PKT_SET) (A_UINT32 *var, A_UINT32 val);
 
 
 /*

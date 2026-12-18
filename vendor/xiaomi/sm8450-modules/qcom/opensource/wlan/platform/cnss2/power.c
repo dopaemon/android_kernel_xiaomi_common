@@ -7,6 +7,7 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #if IS_ENABLED(CONFIG_PINCTRL_MSM) && !IS_ENABLED(CONFIG_PINCTRL_MSM_NO_EXT)
@@ -71,7 +72,9 @@ static struct cnss_clk_cfg cnss_clk_list[] = {
 #define BT_EN_GPIO			"qcom,bt-en-gpio"
 #define XO_CLK_GPIO			"qcom,xo-clk-gpio"
 #define SW_CTRL_GPIO			"qcom,sw-ctrl-gpio"
+#define SW_CTRL_GPIO_CON_ID		"qcom,sw-ctrl"
 #define WLAN_SW_CTRL_GPIO		"qcom,wlan-sw-ctrl-gpio"
+#define WLAN_SW_CTRL_GPIO_CON_ID	"qcom,wlan-sw-ctrl"
 #define SW_CTRL_DATA_0_GPIO		"qcom,sw-ctrl-data-0-gpio"
 #define SW_CTRL_DATA_1_GPIO		"qcom,sw-ctrl-data-1-gpio"
 #define WLAN_EN_ACTIVE			"wlan_en_active"
@@ -83,6 +86,7 @@ static struct cnss_clk_cfg cnss_clk_list[] = {
 #define WLAN_ENABLE_DELAY		1000
 /* unit ms */
 #define WLAN_ENABLE_DELAY_ROME		10
+#define WLAN_ENABLE_DELAY_M2_SUPPLY	50
 
 #define TCS_CMD_DATA_ADDR_OFFSET	0x4
 #define TCS_OFFSET			0xC8
@@ -100,6 +104,7 @@ static struct cnss_clk_cfg cnss_clk_list[] = {
 #define CNSS_IR_DROP_SLEEP_DEFAULT 10
 #define CNSS_IR_DROP_SLEEP (plat_priv->sleep_voltage_drop_adjustment)
 #define VREG_NOTFOUND 1
+#define AON_REG_SLEEP_VOLTAGE 780
 
 /**
  * enum cnss_aop_vreg_param: Voltage regulator TCS param
@@ -955,6 +960,17 @@ int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 		cnss_pr_dbg("Switch control GPIO: %d\n",
 			    pinctrl_info->sw_ctrl_gpio);
 
+		/* SW_CTRL is shared by WLAN and BT. Keep a managed reference for
+		 * safe GPIO reads without claiming exclusive ownership.
+		 */
+		if (IS_ERR_OR_NULL(devm_gpiod_get_optional(dev,
+							   SW_CTRL_GPIO_CON_ID,
+							   GPIOD_IN |
+							   GPIOD_FLAGS_BIT_NONEXCLUSIVE))) {
+			cnss_pr_dbg("Failed to get sw_ctrl GPIO reference\n");
+			pinctrl_info->sw_ctrl_gpio = -EINVAL;
+		}
+
 		pinctrl_info->sw_ctrl =
 			pinctrl_lookup_state(pinctrl_info->pinctrl,
 					     "sw_ctrl");
@@ -979,6 +995,17 @@ int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 								    0);
 		cnss_pr_dbg("WLAN Switch control GPIO: %d\n",
 			    pinctrl_info->wlan_sw_ctrl_gpio);
+
+		/* WLAN_SW_CTRL is shared by WLAN consumers. Keep a managed
+		 * reference for safe GPIO reads without claiming exclusive ownership.
+		 */
+		if (IS_ERR_OR_NULL(devm_gpiod_get_optional(dev,
+							   WLAN_SW_CTRL_GPIO_CON_ID,
+							   GPIOD_IN |
+							   GPIOD_FLAGS_BIT_NONEXCLUSIVE))) {
+			cnss_pr_dbg("Failed to get wlan_sw_ctrl GPIO reference\n");
+			pinctrl_info->wlan_sw_ctrl_gpio = -EINVAL;
+		}
 
 		pinctrl_info->sw_ctrl_wl_cx =
 			pinctrl_lookup_state(pinctrl_info->pinctrl,
@@ -1134,6 +1161,12 @@ static int cnss_select_pinctrl_state(struct cnss_plat_data *plat_priv,
 			if (plat_priv->device_id == QCA6174_DEVICE_ID ||
 			    plat_priv->device_id == 0)
 				mdelay(WLAN_ENABLE_DELAY_ROME);
+			/* Apply delay between WLAN device power on
+			 * and PERST De-assertion as per
+			 * PCI_Express_M.2_Spec Test Compliance Requirement.
+			 */
+			else if (plat_priv->m2_supply_detected)
+				msleep(WLAN_ENABLE_DELAY_M2_SUPPLY);
 			else
 				udelay(WLAN_ENABLE_DELAY);
 
@@ -1175,7 +1208,7 @@ out:
  * cnss_select_pinctrl_enable - select WLAN_GPIO for Active pinctrl status
  * @plat_priv: Platform private data structure pointer
  *
- * For QCA6490, PMU requires minimum 100ms delay between BT_EN_GPIO off and
+ * For QCN7605/QCA6490, PMU requires minimum 100ms delay between BT_EN_GPIO off and
  * WLAN_EN_GPIO on. This is done to avoid power up issues.
  *
  * Return: Status of pinctrl select operation. 0 - Success.
@@ -1185,8 +1218,15 @@ static int cnss_select_pinctrl_enable(struct cnss_plat_data *plat_priv)
 	int ret = 0, bt_en_gpio = plat_priv->pinctrl_info.bt_en_gpio;
 	u8 wlan_en_state = 0;
 
-	if (bt_en_gpio < 0 || plat_priv->device_id != QCA6490_DEVICE_ID)
+	if (bt_en_gpio < 0)
 		goto set_wlan_en;
+	switch (plat_priv->device_id) {
+	case QCN7605_DEVICE_ID:
+	case QCA6490_DEVICE_ID:
+		break;
+	default:
+		goto set_wlan_en;
+	}
 
 	if (gpio_get_value(bt_en_gpio)) {
 		cnss_pr_dbg("BT_EN_GPIO State: On\n");
@@ -1440,12 +1480,6 @@ cnss_power_on_device_host(struct cnss_plat_data *plat_priv, bool reset)
 			goto out;
 		}
 
-		ret = cnss_cx_voltage_corners_init(plat_priv);
-		if (ret < 0) {
-			cnss_pr_err("Failed to set CX voltage corners\n");
-			goto out;
-		}
-
 		cnss_pr_info("setting CX to OFF by default\n");
 		ret = cnss_set_cxpc_power_on_off(plat_priv, CX_OFF);
 		if (ret < 0) {
@@ -1611,9 +1645,9 @@ out:
 	return ret;
 }
 
-static int cnss_power_off_device_host(struct cnss_plat_data *plat_priv)
+static void cnss_power_off_device_host(struct cnss_plat_data *plat_priv)
 {
-	int ret = 0;
+	int ret;
 
 	if (plat_priv->device_id == FIG_DEVICE_ID ||
 	    plat_priv->device_id == PEACH_DEVICE_ID ||
@@ -1639,24 +1673,11 @@ static int cnss_power_off_device_host(struct cnss_plat_data *plat_priv)
 	cnss_select_pinctrl_state(plat_priv, false);
 	cnss_clk_off(plat_priv, &plat_priv->clk_list);
 	cnss_vreg_off_type(plat_priv, CNSS_VREG_PRIM);
-
-	if (plat_priv->cx_mode == CX_DATA_PIN_PDC) {
-		ret = cnss_set_bidirectional_ack_pdc(plat_priv,
-						     ACK_GEN_DISABLED);
-		if (ret < 0) {
-			cnss_pr_err("Failed to set bi-d ack mode\n");
-			return ret;
-		}
-	}
-
-	return ret;
 }
 
 
 void cnss_power_off_device(struct cnss_plat_data *plat_priv)
 {
-	int ret = 0;
-
 	if (!plat_priv->powered_on) {
 		cnss_pr_dbg("Already powered down");
 		return;
@@ -1670,9 +1691,7 @@ void cnss_power_off_device(struct cnss_plat_data *plat_priv)
 		cnss_fw_managed_power_gpio(plat_priv, false);
 		cnss_fw_managed_power_regulator(plat_priv, false);
 	} else if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_HOST) {
-		ret = cnss_power_off_device_host(plat_priv);
-		if (ret)
-			return;
+		cnss_power_off_device_host(plat_priv);
 	}
 
 	plat_priv->powered_on = false;
@@ -2084,7 +2103,7 @@ int cnss_aop_pdc_reconfig(struct cnss_plat_data *plat_priv)
 	cnss_pr_dbg("PDC init table length: %d\n",
 		    plat_priv->pdc_init_table_len);
 
-	cnss_aop_pdc_disable_cx(plat_priv);
+	ret = cnss_aop_pdc_disable_cx(plat_priv);
 	if (ret < 0) {
 		cnss_pr_err("Failed to disable PDC control of CX, err = %d\n",
 			    ret);
@@ -2302,7 +2321,12 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 		u32 lsvs;
 		u32 svsL1_v;
 	} plat_vreg_param[QMI_WLFW_PMU_PARAMS_MAX_V01] = {0};
-	int cx_pin_idx = 0;
+	int cx_pin_idx = -1;
+	int mx_pin_idx = -1;
+	static bool config_done;
+
+	if (config_done)
+		return 0;
 
 	if (plat_priv->pmu_vreg_map_len <= 0 ||
 	    !plat_priv->pmu_vreg_map ||
@@ -2331,11 +2355,15 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 			    fw_pmu_param_ext[i].svsL1_valid,
 			    fw_pmu_param_ext[i].svsL1_v);
 
-		if (!fw_pmu_param_ext[i].wake_volt_valid &&
-		    !fw_pmu_param_ext[i].sleep_volt_valid &&
-		    !fw_pmu_param_ext[i].svs_v_valid &&
-		    !fw_pmu_param_ext[i].lsvs_valid &&
-		    !fw_pmu_param_ext[i].svsL1_valid)
+		/* Always process wake_volt and sleep_volt for aggregation,
+		 * regardless of valid bits. Only skip if other voltage types
+		 * are also invalid.
+		 */
+		if (fw_pmu_param_ext[i].wake_volt <= 0 &&
+		    fw_pmu_param_ext[i].sleep_volt <= 0 &&
+		    fw_pmu_param_ext[i].svs_v <= 0 &&
+		    fw_pmu_param_ext[i].lsvs <= 0 &&
+		    fw_pmu_param_ext[i].svsL1_v <= 0)
 			continue;
 
 		vreg = NULL;
@@ -2343,6 +2371,8 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 			pmu_pin = plat_priv->pmu_vreg_map[j];
 			if (strcmp(pmu_pin, "VDDD_WLCX_0P9") == 0)
 				cx_pin_idx = j;
+			if (strcmp(pmu_pin, "VDDD_WLMX_0P9") == 0)
+				mx_pin_idx = j;
 			if (strnstr(pmu_pin, fw_pmu_param_ext[i].pin_name,
 				    strlen(pmu_pin))) {
 				vreg = plat_priv->pmu_vreg_map[j + 1];
@@ -2368,53 +2398,41 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 					  strlen(plat_vreg_param[j].vreg)))
 				continue;
 
-			if (fw_pmu_param_ext[i].wake_volt_valid) {
+			if (fw_pmu_param_ext[i].wake_volt > 0) {
 				wake_volt = roundup(fw_pmu_param_ext[i].wake_volt,
-						    CNSS_PMIC_VOLTAGE_STEP) -
-						    CNSS_PMIC_AUTO_HEADROOM;
+						    CNSS_PMIC_VOLTAGE_STEP);
 				if (strcmp(fw_pmu_param_ext[i].pin_name, "VDDD_WLCX_0P9") != 0) {
+					wake_volt -= CNSS_PMIC_AUTO_HEADROOM;
 					wake_volt += CNSS_IR_DROP_WAKE_DEFAULT;
 				} else {
 					wake_volt += CNSS_IR_DROP_WAKE;
 				}
 			}
-			if (fw_pmu_param_ext[i].sleep_volt_valid) {
+			if (fw_pmu_param_ext[i].sleep_volt > 0) {
 				sleep_volt = roundup(fw_pmu_param_ext[i].sleep_volt,
-						     CNSS_PMIC_VOLTAGE_STEP) -
-						     CNSS_PMIC_AUTO_HEADROOM;
+						     CNSS_PMIC_VOLTAGE_STEP);
 				if (strcmp(fw_pmu_param_ext[i].pin_name, "VDDD_WLCX_0P9") != 0) {
+					sleep_volt -= CNSS_PMIC_AUTO_HEADROOM;
 					sleep_volt += CNSS_IR_DROP_SLEEP_DEFAULT;
 				} else {
 					sleep_volt += CNSS_IR_DROP_SLEEP;
 				}
 			}
-			if (fw_pmu_param_ext[i].svs_v_valid) {
+			if (fw_pmu_param_ext[i].svs_v > 0) {
 				svs_v = roundup(fw_pmu_param_ext[i].svs_v,
-						CNSS_PMIC_VOLTAGE_STEP) -
-						CNSS_PMIC_AUTO_HEADROOM;
+						CNSS_PMIC_VOLTAGE_STEP);
 				if (strcmp(fw_pmu_param_ext[i].pin_name, "VDDD_WLCX_0P9") != 0) {
+					svs_v -= CNSS_PMIC_AUTO_HEADROOM;
 					svs_v += CNSS_IR_DROP_WAKE_DEFAULT;
 				} else {
 					svs_v += CNSS_IR_DROP_WAKE;
 				}
 			}
-			if (fw_pmu_param_ext[i].lsvs_valid) {
-				if (strcmp(fw_pmu_param_ext[i].pin_name,
-					   "VDDD_AON_0P9") == 0)
-					sleep_volt = roundup(fw_pmu_param_ext[i].lsvs,
-							     CNSS_PMIC_VOLTAGE_STEP) -
-							     CNSS_PMIC_AUTO_HEADROOM;
-				if (strcmp(fw_pmu_param_ext[i].pin_name, "VDDD_WLCX_0P9") != 0) {
-					sleep_volt += CNSS_IR_DROP_SLEEP_DEFAULT;
-				} else {
-					sleep_volt += CNSS_IR_DROP_SLEEP;
-				}
-			}
-			if (fw_pmu_param_ext[i].svsL1_valid) {
+			if (fw_pmu_param_ext[i].svsL1_v > 0) {
 				svsL1_v = roundup(fw_pmu_param_ext[i].svsL1_v,
-						  CNSS_PMIC_VOLTAGE_STEP) -
-						  CNSS_PMIC_AUTO_HEADROOM;
+						  CNSS_PMIC_VOLTAGE_STEP);
 				if (strcmp(fw_pmu_param_ext[i].pin_name, "VDDD_WLCX_0P9") != 0) {
+					svsL1_v -= CNSS_PMIC_AUTO_HEADROOM;
 					svsL1_v += CNSS_IR_DROP_WAKE_DEFAULT;
 				} else {
 					svsL1_v += CNSS_IR_DROP_WAKE;
@@ -2452,7 +2470,8 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 
 	for (i = 0; i <= plat_vreg_param_len; i++) {
 		if (plat_vreg_param[i].wake_volt > 0) {
-			if (strcmp(plat_vreg_param[i].vreg,
+			if (cx_pin_idx >= 0 &&
+			    strcmp(plat_vreg_param[i].vreg,
 				   plat_priv->pmu_vreg_map[cx_pin_idx + 1]) == 0) {
 				ret = cnss_set_cx_voltage_corner(plat_priv,
 								 CX_NOM,
@@ -2467,22 +2486,36 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 			}
 		}
 		if (plat_vreg_param[i].sleep_volt > 0) {
-			if (strcmp(plat_vreg_param[i].vreg,
+			if (cx_pin_idx >= 0 &&
+			    strcmp(plat_vreg_param[i].vreg,
 				   plat_priv->pmu_vreg_map[cx_pin_idx + 1]) == 0) {
 				ret = cnss_set_cx_voltage_corner(plat_priv,
 								 CX_RET_V,
 								 plat_vreg_param[i].sleep_volt);
 			} else {
+				u32 dwnval = plat_vreg_param[i].sleep_volt;
+
+				/* For regulator mapped to WLMX rail, set
+				 * sleep_volt equal to wake_volt to 750mV to
+				 * maintain sufficient retention voltage for
+				 * chip state during DRV sleep.
+				 */
+				if (mx_pin_idx >= 0 &&
+				    strcmp(plat_vreg_param[i].vreg,
+					   plat_priv->pmu_vreg_map[mx_pin_idx + 1]) == 0)
+					dwnval = AON_REG_SLEEP_VOLTAGE;
+
 				ret =
 				cnss_aop_set_vreg_param(plat_priv,
 							plat_vreg_param[i].vreg,
 							CNSS_VREG_VOLTAGE,
 							CNSS_TCS_DOWN_SEQ,
-							plat_vreg_param[i].sleep_volt);
+							dwnval);
 			}
 		}
 		if (plat_vreg_param[i].svs_v > 0) {
-			if (strcmp(plat_vreg_param[i].vreg,
+			if (cx_pin_idx >= 0 &&
+			    strcmp(plat_vreg_param[i].vreg,
 				   plat_priv->pmu_vreg_map[cx_pin_idx + 1]) == 0) {
 				ret = cnss_set_cx_voltage_corner(plat_priv,
 								 CX_SVS,
@@ -2490,7 +2523,8 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 			}
 		}
 		if (plat_vreg_param[i].svsL1_v > 0) {
-			if (strcmp(plat_vreg_param[i].vreg,
+			if (cx_pin_idx >= 0 &&
+			    strcmp(plat_vreg_param[i].vreg,
 				   plat_priv->pmu_vreg_map[cx_pin_idx + 1]) == 0) {
 				ret = cnss_set_cx_voltage_corner(plat_priv,
 								 CX_SVSL1,
@@ -2501,6 +2535,7 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 			break;
 	}
 end:
+	config_done = true;
 	return ret;
 }
 #else
@@ -2510,6 +2545,40 @@ int cnss_ol_cpr_cfg_ext_setup(struct cnss_plat_data *plat_priv,
 	return 0;
 }
 #endif
+
+/**
+ * cnss_detect_m2_supply - Detect M.2 supply from dt prop
+ * @plat_priv: Platform private data structure pointer
+ */
+static void cnss_detect_m2_supply(struct cnss_plat_data *plat_priv)
+{
+	struct device *dev = &plat_priv->plat_dev->dev;
+
+	if (of_find_property(dev->of_node, "vdd-wlan-m2-supply", NULL)) {
+		plat_priv->m2_supply_detected = true;
+		cnss_pr_info("M.2 supply detected\n");
+	} else {
+		plat_priv->m2_supply_detected = false;
+		cnss_pr_dbg("M.2 supply not present\n");
+	}
+}
+
+/**
+ * cnss_detect_msix_support - Detect MSI-X support from dt prop
+ * @plat_priv: Platform private data structure pointer
+ */
+static void cnss_detect_msix_support(struct cnss_plat_data *plat_priv)
+{
+	struct device *dev = &plat_priv->plat_dev->dev;
+
+	if (of_find_property(dev->of_node, "msix-match-addr", NULL)) {
+		plat_priv->msix_supported = true;
+		cnss_pr_info("MSI-X supported\n");
+	} else {
+		plat_priv->msix_supported = false;
+		cnss_pr_dbg("MSI-X not supported\n");
+	}
+}
 
 void cnss_power_misc_params_init(struct cnss_plat_data *plat_priv)
 {
@@ -2661,6 +2730,9 @@ void cnss_power_misc_params_init(struct cnss_plat_data *plat_priv)
 	} else {
 		cnss_pr_dbg("On chip PMIC device ids not configured\n");
 	}
+
+	cnss_detect_m2_supply(plat_priv);
+	cnss_detect_msix_support(plat_priv);
 }
 
 int cnss_update_cpr_info(struct cnss_plat_data *plat_priv)
