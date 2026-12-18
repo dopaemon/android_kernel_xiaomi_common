@@ -229,12 +229,19 @@ static void zram_lru_add(struct zram *zram, struct zram_table_entry *entry)
 	entry->referenced = true;
 	list_lru_add(&zram->zram_list_lru, &entry->lru, 0, NULL);
 }
-
-static void zram_lru_del(struct zram *zram, struct zram_table_entry *entry)
-{
-	list_lru_del(&zram->zram_list_lru, &entry->lru, 0, NULL);
-}
 #endif
+
+/* Slot lock serializes idle transitions, including membership of the LRU. */
+static void zram_clear_idle(struct zram *zram, u32 index)
+{
+	if (!zram_test_flag(zram, index, ZRAM_IDLE))
+		return;
+
+#ifdef CONFIG_ZRAM_WRITEBACK
+	list_lru_del(&zram->zram_list_lru, &zram->table[index].lru, 0, NULL);
+#endif
+	zram_clear_flag(zram, index, ZRAM_IDLE);
+}
 
 static inline void zram_set_priority(struct zram *zram, u32 index, u32 prio)
 {
@@ -257,9 +264,7 @@ static inline u32 zram_get_priority(struct zram *zram, u32 index)
 
 static void zram_accessed(struct zram *zram, u32 index)
 {
-	/* Remove from LRU list if present */
-	zram_lru_del(zram, &zram->table[index]);
-	zram_clear_flag(zram, index, ZRAM_IDLE);
+	zram_clear_idle(zram, index);
 	zram_clear_flag(zram, index, ZRAM_PP_SLOT);
 #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
 	zram->table[index].ac_time = ktime_get_boottime();
@@ -487,10 +492,7 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
 			}
 		} else {
 			/* Page was accessed recently, make sure it's not marked as IDLE */
-			if (zram_test_flag(zram, index, ZRAM_IDLE)) {
-				zram_clear_flag(zram, index, ZRAM_IDLE);
-				zram_lru_del(zram, &zram->table[index]);
-			}
+			zram_clear_idle(zram, index);
 		}
 #else
 		/* When access time tracking is disabled, we only mark pages as IDLE
@@ -1567,11 +1569,7 @@ void zram_free_page(struct zram *zram, size_t index)
 #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
 	zram->table[index].ac_time = 0;
 #endif
-	/* Remove from LRU list if present */
-	if (zram_test_flag(zram, index, ZRAM_IDLE))
-		zram_lru_del(zram, &zram->table[index]);
-
-	zram_clear_flag(zram, index, ZRAM_IDLE);
+	zram_clear_idle(zram, index);
 	zram_clear_flag(zram, index, ZRAM_INCOMPRESSIBLE);
 	zram_clear_flag(zram, index, ZRAM_PP_SLOT);
 	zram_clear_flag(zram, index, ZRAM_PAGE_ANON);
@@ -2033,7 +2031,7 @@ static int recompress_slot(struct zram *zram, u32 index, struct page *page,
 	 * we don't preserve IDLE flag and don't incorrectly pick this entry
 	 * for different post-processing type (e.g. writeback).
 	 */
-	zram_clear_flag(zram, index, ZRAM_IDLE);
+	zram_clear_idle(zram, index);
 
 	class_index_old = zs_lookup_class_index(zram->mem_pool, comp_len_old);
 
@@ -3305,8 +3303,9 @@ static enum lru_status zram_shrink_cb(struct list_head *item, struct list_lru_on
     /* 获取zram slot锁进行状态检查和标记 */
     zram_slot_lock(zram, index);
     
-    /* 检查页面是否仍然有效 */
-    if (!zram_allocated(zram, index)) {
+    /* The slot may have been accessed while the LRU lock was dropped. */
+    if (!zram_test_flag(zram, index, ZRAM_IDLE) ||
+        !zram_allocated(zram, index)) {
         zram_slot_unlock(zram, index);
         ret = LRU_RETRY;
         goto relock;
@@ -3330,9 +3329,7 @@ static enum lru_status zram_shrink_cb(struct list_head *item, struct list_lru_on
             goto relock;
         } else {
             /* 2. 脏文件页：踢出 LRU 并且清除 idle，不触发回写 */
-            if (zram_test_flag(zram, index, ZRAM_IDLE))
-                zram_lru_del(zram, entry); /* 本身携带安全锁操作 */
-            zram_clear_flag(zram, index, ZRAM_IDLE);
+            zram_clear_idle(zram, index);
             zram_slot_unlock(zram, index);
             ret = LRU_RETRY;
             goto relock;
