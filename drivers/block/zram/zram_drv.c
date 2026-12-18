@@ -1686,7 +1686,7 @@ static int zram_read_from_zspool(struct zram *zram, struct page *page,
 }
 
 static int zram_read_page(struct zram *zram, struct page *page, u32 index,
-			  struct bio *parent)
+			  struct bio *parent, bool partial_write)
 {
 	int ret;
 
@@ -1694,16 +1694,27 @@ static int zram_read_page(struct zram *zram, struct page *page, u32 index,
 	if (!zram_test_flag(zram, index, ZRAM_WB)) {
 		/* Slot should be locked through out the function call */
 		ret = zram_read_from_zspool(zram, page, index);
+		if (!ret && !partial_write)
+			zram_accessed(zram, index);
 		zram_slot_unlock(zram, index);
 	} else {
 		unsigned long blk_idx = zram_get_handle(zram, index);
 
-		/*
-		 * The slot should be unlocked before reading from the backing
-		 * device.
-		 */
+		/* Full reads chain the backing bio and always return at submit. */
+		if (parent)
+			zram_record_access_time(zram, index);
+
+		/* Never hold the slot lock across backing device I/O. */
 		zram_slot_unlock(zram, index);
 		ret = read_from_bdev(zram, page, blk_idx, parent);
+		if (IS_ENABLED(CONFIG_ZRAM_TRACK_ENTRY_ACTIME) &&
+		    !parent && !partial_write && !ret) {
+			zram_slot_lock(zram, index);
+			if (zram_test_flag(zram, index, ZRAM_WB) &&
+			    zram_get_handle(zram, index) == blk_idx)
+				zram_record_access_time(zram, index);
+			zram_slot_unlock(zram, index);
+		}
 	}
 
 	/* Should NEVER happen. Return bio error if it does. */
@@ -1725,7 +1736,7 @@ static int zram_bvec_read_partial(struct zram *zram, struct bio_vec *bvec,
 
 	if (!page)
 		return -ENOMEM;
-	ret = zram_read_page(zram, page, index, NULL);
+	ret = zram_read_page(zram, page, index, NULL, false);
 	if (likely(!ret))
 		memcpy_to_bvec(bvec, page_address(page) + offset);
 	__free_page(page);
@@ -1737,7 +1748,7 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 {
 	if (is_partial_io(bvec))
 		return zram_bvec_read_partial(zram, bvec, index, offset);
-	return zram_read_page(zram, bvec->bv_page, index, bio);
+	return zram_read_page(zram, bvec->bv_page, index, bio, false);
 }
 
 static int write_same_filled_page(struct zram *zram, unsigned long fill,
@@ -1936,7 +1947,7 @@ static int zram_bvec_write_partial(struct zram *zram, struct bio_vec *bvec,
 	if (!page)
 		return -ENOMEM;
 
-	ret = zram_read_page(zram, page, index, NULL);
+	ret = zram_read_page(zram, page, index, NULL, true);
 	if (!ret) {
 		memcpy_from_bvec(page_address(page) + offset, bvec);
 		ret = zram_write_page(zram, page, index);
@@ -2357,10 +2368,6 @@ static void zram_bio_read(struct zram *zram, struct bio *bio)
 			break;
 		}
 		flush_dcache_page(bv.bv_page);
-
-		zram_slot_lock(zram, index);
-		zram_accessed(zram, index);
-		zram_slot_unlock(zram, index);
 
 		bio_advance_iter_single(bio, &iter, bv.bv_len);
 	} while (iter.bi_size);
