@@ -105,76 +105,29 @@ end:
 		complete(&ctl->all_done);
 }
 
-static void enqueue_wb_request(struct zram_wb_request_list *req_list,
-			       struct zram_wb_request *req)
-{
-	/*
-	 * The enqueue path comes from softirq context:
-	 * blk_done_softirq -> bio_endio -> zram_writeback_end_io
-	 * Use spin_lock_bh for locking.
-	 */
-	spin_lock_bh(&req_list->lock);
-	list_add_tail(&req->node, &req_list->head);
-	req_list->count++;
-	spin_unlock_bh(&req_list->lock);
-}
-
-static struct zram_wb_request *dequeue_wb_request(
-	struct zram_wb_request_list *req_list)
-{
-	struct zram_wb_request *req = NULL;
-
-	spin_lock_bh(&req_list->lock);
-	if (!list_empty(&req_list->head)) {
-		req = list_first_entry(&req_list->head,
-				       struct zram_wb_request,
-				       node);
-		list_del(&req->node);
-		req_list->count--;
-	}
-	spin_unlock_bh(&req_list->lock);
-
-	return req;
-}
-
-static void destroy_wb_request_list(struct zram_wb_request_list *req_list)
-{
-	struct zram_wb_request *req;
-
-	while (!list_empty(&req_list->head)) {
-		req = dequeue_wb_request(req_list);
-		free_block_bdev(req->zram, req->blk_idx);
-		free_pp_slot(req->zram, req->pps);
-		free_wb_request(req);
-	}
-}
-
-static bool wb_ready_to_run(void)
-{
-	int count;
-
-	spin_lock_bh(&wb_req_list.lock);
-	count = wb_req_list.count;
-	spin_unlock_bh(&wb_req_list.lock);
-
-	return count > 0;
-}
-
 static int wb_thread_func(void *data)
 {
+	LIST_HEAD(done);
+
 	set_freezable();
 
-	while (!kthread_should_stop()) {
-		wait_event_freezable(wb_wq, kthread_should_stop() || wb_ready_to_run());
+	for (;;) {
+		struct zram_wb_request *req, *next;
 
-		while (1) {
-			struct zram_wb_request *req;
+		wait_event_freezable(wb_wq, kthread_should_stop() ||
+				     !list_empty(&wb_req_list.head));
 
-			req = dequeue_wb_request(&wb_req_list);
-			if (!req)
-				break;
+		/* Only the worker drains this FIFO. Complete outside the lock. */
+		spin_lock_bh(&wb_req_list.lock);
+		list_splice_init(&wb_req_list.head, &done);
+		spin_unlock_bh(&wb_req_list.lock);
+
+		list_for_each_entry_safe(req, next, &done, node) {
+			list_del(&req->node);
 			complete_wb_request(req);
 		}
+		if (kthread_should_stop())
+			break;
 	}
 	return 0;
 }
@@ -182,9 +135,15 @@ static int wb_thread_func(void *data)
 static void zram_writeback_end_io(struct bio *bio)
 {
 	struct zram_wb_request *req = bio_to_zram_wb_request(bio);
+	bool wake;
 
-	enqueue_wb_request(&wb_req_list, req);
-	wake_up(&wb_wq);
+	/* A nonempty queue already has a pending wakeup or a running worker. */
+	spin_lock_bh(&wb_req_list.lock);
+	wake = list_empty(&wb_req_list.head);
+	list_add_tail(&req->node, &wb_req_list.head);
+	spin_unlock_bh(&wb_req_list.lock);
+	if (wake)
+		wake_up(&wb_wq);
 }
 
 struct zram_wb_request *alloc_wb_request(struct zram *zram,
@@ -267,7 +226,6 @@ int setup_zram_writeback(void)
 
 	spin_lock_init(&wb_req_list.lock);
 	INIT_LIST_HEAD(&wb_req_list.head);
-	wb_req_list.count = 0;
 
 	wb_thread = kthread_run(wb_thread_func, NULL, "zram_wb_thread");
 	if (IS_ERR(wb_thread)) {
@@ -281,6 +239,5 @@ int setup_zram_writeback(void)
 void destroy_zram_writeback(void)
 {
 	kthread_stop(wb_thread);
-	destroy_wb_request_list(&wb_req_list);
 	bioset_exit(&zram_wb_bs);
 }
