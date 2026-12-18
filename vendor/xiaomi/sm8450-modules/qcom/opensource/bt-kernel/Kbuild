@@ -32,9 +32,14 @@ ifeq ($(CONFIG_FMD_ENABLE), y)
 KBUILD_CPPFLAGS += -DCONFIG_FMD_ENABLE
 endif
 
+ifeq ($(CONFIG_BTFM_I2S),m)
+KBUILD_CPPFLAGS += -DCONFIG_BTFM_I2S
+endif
+
 obj-$(CONFIG_MSM_BT_POWER) += pwr/
 obj-$(CONFIG_BTFM_SLIM) += slimbus/
 obj-$(CONFIG_I2C_RTC6226_QCA) += rtc6226/
 obj-$(CONFIG_BTFM_CODEC) += btfmcodec/
 obj-$(CONFIG_SLIM_BTFM_CODEC) += slimbus/
 obj-$(CONFIG_BTFM_SWR) += soundwire/
+obj-$(CONFIG_BTFM_I2S) += i2s/
