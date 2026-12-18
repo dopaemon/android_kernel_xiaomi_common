@@ -912,7 +912,7 @@ static int adreno_of_get_power(struct adreno_device *adreno_dev,
 }
 
 /* Read the fuse through the new and fancy nvmem method */
-static int adreno_read_speed_bin(struct platform_device *pdev)
+static int adreno_read_fuse(struct platform_device *pdev)
 {
 	struct nvmem_cell *cell = nvmem_cell_get(&pdev->dev, "speed_bin");
 	int ret = PTR_ERR_OR_ZERO(cell);
@@ -1319,6 +1319,46 @@ static int adreno_pm_notifier(struct notifier_block *nb, unsigned long event, vo
 	return NOTIFY_DONE;
 }
 
+static int adreno_read_speed_bin(struct platform_device *pdev, struct adreno_device *adreno_dev)
+{
+	const struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
+	int status = -EOPNOTSUPP;
+
+	if (gpudev->get_speed_bin)
+		status = gpudev->get_speed_bin(adreno_dev);
+
+	if (status < 0)
+		status = adreno_read_fuse(pdev);
+
+	return status;
+}
+
+static int adreno_regmap_init(struct platform_device *pdev, struct adreno_device *adreno_dev)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	int status;
+
+	status = kgsl_regmap_init(pdev, &device->regmap, "kgsl_3d0_reg_memory",
+		&adreno_regmap_ops, device);
+	if (status)
+		return status;
+
+	/* Add CX_DBGC block to the regmap */
+	kgsl_regmap_add_region(&device->regmap, pdev, "cx_dbgc", NULL, NULL);
+
+	/* Probe for the optional CX_MISC block */
+	kgsl_regmap_add_region(&device->regmap, pdev, "cx_misc", NULL, NULL);
+
+	kgsl_regmap_add_region(&device->regmap, pdev, "isense_cntl", NULL, NULL);
+
+	/* Try to map the GMU wrapper region if applicable */
+	status = kgsl_regmap_add_region(&device->regmap, pdev, "gmu_wrapper", NULL, NULL);
+	if (status && status != -ENODEV)
+		dev_err(&pdev->dev, "Couldn't map the GMU wrapper registers\n");
+
+	return 0;
+}
+
 int adreno_device_probe(struct platform_device *pdev,
 		struct adreno_device *adreno_dev)
 {
@@ -1339,7 +1379,11 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	adreno_update_soc_hw_revision_quirks(adreno_dev, pdev);
 
-	status = adreno_read_speed_bin(pdev);
+	status = adreno_regmap_init(pdev, adreno_dev);
+	if (status < 0)
+		goto err;
+
+	status = adreno_read_speed_bin(pdev, adreno_dev);
 	if (status < 0)
 		goto err;
 
@@ -1354,11 +1398,6 @@ int adreno_device_probe(struct platform_device *pdev,
 	status = kgsl_bus_init(device, pdev);
 	if (status)
 		goto err;
-
-	status = kgsl_regmap_init(pdev, &device->regmap, "kgsl_3d0_reg_memory",
-		&adreno_regmap_ops, device);
-	if (status)
-		goto err_bus_close;
 
 	/*
 	 * The SMMU APIs use unsigned long for virtual addresses which means
@@ -1437,14 +1476,6 @@ int adreno_device_probe(struct platform_device *pdev,
 		goto err_unbind;
 
 	adreno_fence_trace_array_init(device);
-
-	/* Add CX_DBGC block to the regmap*/
-	kgsl_regmap_add_region(&device->regmap, pdev, "cx_dbgc", NULL, NULL);
-
-	/* Probe for the optional CX_MISC block */
-	kgsl_regmap_add_region(&device->regmap, pdev, "cx_misc", NULL, NULL);
-
-	kgsl_regmap_add_region(&device->regmap, pdev, "isense_cntl", NULL, NULL);
 
 	/* Allocate the memstore for storing timestamps and other useful info */
 

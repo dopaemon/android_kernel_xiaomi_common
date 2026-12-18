@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2011-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #if !defined(_KGSL_TRACE_H) || defined(TRACE_HEADER_MULTI_READ)
@@ -1453,34 +1453,44 @@ TRACE_EVENT(kgsl_thermal_constraint,
 );
 
 TRACE_EVENT(kgsl_pool_add_page,
-	TP_PROTO(int order, u32 count),
-	TP_ARGS(order, count),
+	TP_PROTO(int order, u32 clean_count, u32 dirty_count, bool dirty),
+	TP_ARGS(order, clean_count, dirty_count, dirty),
 	TP_STRUCT__entry(
 		__field(int, order)
-		__field(u32, count)
+		__field(u32, clean_count)
+		__field(u32, dirty_count)
+		__field(bool, dirty)
 	),
 	TP_fast_assign(
 		__entry->order = order;
-		__entry->count = count;
+		__entry->clean_count = clean_count;
+		__entry->dirty_count = dirty_count;
+		__entry->dirty = dirty;
 	),
-	TP_printk("order=%d count=%u",
-		__entry->order, __entry->count
+	TP_printk("order=%d clean_count=%u dirty_count=%u dirty=%s",
+		__entry->order, __entry->clean_count, __entry->dirty_count,
+		__entry->dirty ? "dirty" : "clean"
 	)
 );
 
 TRACE_EVENT(kgsl_pool_get_page,
-	TP_PROTO(int order, u32 count),
-	TP_ARGS(order, count),
+	TP_PROTO(int order, u32 clean_count, u32 dirty_count, bool dirty),
+	TP_ARGS(order, clean_count, dirty_count, dirty),
 	TP_STRUCT__entry(
 		__field(int, order)
-		__field(u32, count)
+		__field(u32, clean_count)
+		__field(u32, dirty_count)
+		__field(bool, dirty)
 	),
 	TP_fast_assign(
 		__entry->order = order;
-		__entry->count = count;
+		__entry->clean_count = clean_count;
+		__entry->dirty_count = dirty_count;
+		__entry->dirty = dirty;
 	),
-	TP_printk("order=%d count=%u",
-		__entry->order, __entry->count
+	TP_printk("order=%d clean_count=%u dirty_count=%u dirty=%s",
+		__entry->order, __entry->clean_count, __entry->dirty_count,
+		__entry->dirty ? "dirty" : "clean"
 	)
 );
 

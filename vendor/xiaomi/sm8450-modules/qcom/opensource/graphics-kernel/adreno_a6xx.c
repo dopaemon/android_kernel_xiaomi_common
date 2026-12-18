@@ -218,7 +218,6 @@ int a6xx_init(struct adreno_device *adreno_dev)
 
 static int a6xx_nogmu_init(struct adreno_device *adreno_dev)
 {
-	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret;
 
 	ret = a6xx_ringbuffer_init(adreno_dev);
@@ -228,12 +227,6 @@ static int a6xx_nogmu_init(struct adreno_device *adreno_dev)
 	ret = a6xx_microcode_read(adreno_dev);
 	if (ret)
 		return ret;
-
-	/* Try to map the GMU wrapper region if applicable */
-	ret = kgsl_regmap_add_region(&device->regmap, device->pdev,
-		"gmu_wrapper", NULL, NULL);
-	if (ret && ret != -ENODEV)
-		dev_err(device->dev, "Couldn't map the GMU wrapper registers\n");
 
 	adreno_create_profile_buffer(adreno_dev);
 
@@ -1983,6 +1976,25 @@ int a6xx_probe_common(struct platform_device *pdev,
 	return 0;
 }
 
+static int a6xx_get_speed_bin(struct adreno_device *adreno_dev)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	int status;
+	u32 val;
+
+	if (ADRENO_GPUREV(adreno_dev) != ADRENO_REV_GEN6_3_26_0)
+		return -EOPNOTSUPP;
+
+	kgsl_regread(device, A6XX_GPU_CC_SW_FUSE_FREQ_LIMIT, &val);
+	status = FIELD_GET(GENMASK(7, 0), val);
+
+	/* Check if val is valid as a speed_bin */
+	if (status == 0)
+		return -EOPNOTSUPP;
+
+	return status;
+}
+
 static int a6xx_probe(struct platform_device *pdev,
 		u32 chipid, const struct adreno_gpu_core *gpucore)
 {
@@ -2045,6 +2057,8 @@ int a6xx_perfcounter_update(struct adreno_device *adreno_dev,
 	void *ptr = adreno_dev->pwrup_reglist->hostptr;
 	struct cpu_gpu_lock *lock = ptr;
 	u32 *data = ptr + sizeof(*lock);
+	u64 reglist_size_dwords = adreno_dev->pwrup_reglist->size / sizeof(u32);
+	u64 lock_size_dwords = sizeof(*lock) / sizeof(u32);
 	int i, offset = 0;
 	bool select_reg_present = false;
 	u32 pending_pairs = 2; /* No of pairs to add: <select,value> and <cntl,1> */
@@ -2062,8 +2076,8 @@ int a6xx_perfcounter_update(struct adreno_device *adreno_dev,
 	}
 
 	/* Ensure there is enough space in the reglist buffer for new pairs */
-	if ((!select_reg_present) && (offset + (pending_pairs * 2)) >=
-		(adreno_dev->pwrup_reglist->size / sizeof(u32)))
+	if ((!select_reg_present) && ((offset + (pending_pairs * 2) + lock_size_dwords) >=
+		reglist_size_dwords))
 		return -ENOSPC;
 
 	if (kgsl_hwlock(lock)) {
@@ -2325,6 +2339,7 @@ const struct adreno_gpudev adreno_a6xx_gpudev = {
 	.power_stats = a6xx_power_stats,
 	.add_to_va_minidump = a6xx_dev_add_to_minidump,
 	.gx_is_on = a6xx_gx_is_on,
+	.get_speed_bin = a6xx_get_speed_bin,
 };
 
 const struct a6xx_gpudev adreno_a6xx_hwsched_gpudev = {
