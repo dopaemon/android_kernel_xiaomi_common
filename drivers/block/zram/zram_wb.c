@@ -88,17 +88,21 @@ static void complete_wb_request(struct zram_wb_request *req)
 	zram_set_flag(zram, index, ZRAM_WB);
 	zram_set_handle(zram, index, blk_idx);
 	atomic64_inc(&zram->stats.pages_stored);
+	zram_slot_unlock(zram, index);
+
 	spin_lock(&zram->wb_limit_lock);
 	if (zram->wb_limit_enable && zram->bd_wb_limit > 0)
 		zram->bd_wb_limit -=  1UL << (PAGE_SHIFT - 12);
 	spin_unlock(&zram->wb_limit_lock);
-	zram_slot_unlock(zram, index);
+
+	/* zram_free_page() already cleared PP_SLOT under the slot lock. */
+	kfree(pps);
 	goto end;
 
 out_err:
 	free_block_bdev(zram, blk_idx);
-end:
 	free_pp_slot(zram, pps);
+end:
 	free_wb_request(req);
 
 	if (atomic_dec_and_test(&ctl->num_pp_slots))
