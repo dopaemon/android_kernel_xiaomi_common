@@ -836,8 +836,12 @@ static int zram_writeback_slots(struct zram *zram, struct zram_pp_ctl *ctl)
         if (!zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
             zram_test_flag(zram, index, ZRAM_WB))
             goto next;
-        if (zram_read_from_zspool(zram, page, index))
-            goto next;
+        ret = zram_read_from_zspool(zram, page, index);
+        if (unlikely(ret)) {
+            zram_slot_unlock(zram, index);
+            free_wb_request(req);
+            break;
+        }
         zram_slot_unlock(zram, index);
 
         nr_pps--;
@@ -1718,9 +1722,8 @@ static int zram_read_page(struct zram *zram, struct page *page, u32 index,
 		}
 	}
 
-	/* Should NEVER happen. Return bio error if it does. */
-	if (WARN_ON(ret < 0))
-		panic("Decompression failed! err=%d, page=%u\n", ret, index);
+	if (unlikely(ret < 0))
+		pr_err_ratelimited("Read failed: err=%d, page=%u\n", ret, index);
 
 	return ret;
 }
