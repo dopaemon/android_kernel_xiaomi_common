@@ -469,6 +469,13 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
 	int index;
 
 	for (index = 0; index < nr_pages; index++) {
+		if ((index & 0x3ff) == 0)
+			cond_resched();
+
+		/* Zero excludes both allocated slots and an update holding ZRAM_LOCK. */
+		if (!READ_ONCE(zram->table[index].flags))
+			continue;
+
 		/*
 		 * Do not mark ZRAM_SAME slots as ZRAM_IDLE, because no
 		 * post-processing (recompress, writeback) happens to the
@@ -507,8 +514,6 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
 		}
 #endif
 		zram_slot_unlock(zram, index);
-		if ((index & 0x3ff) == 0)
-			cond_resched();
 	}
 }
 
