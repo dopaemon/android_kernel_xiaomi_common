@@ -57,9 +57,10 @@
 #define CHECK_INTERVAL (30 * HZ) // 每30秒检查一次
 #define MEM_THRESHOLD 80
 
+#ifdef CONFIG_ZRAM_WRITEBACK
 static u64 batch_size = 768;
-
 static struct task_struct *monitor_thread;
+#endif
 
 static DEFINE_IDR(zram_index_idr);
 /* idr index must be protected */
@@ -80,7 +81,6 @@ static const struct block_device_operations zram_devops;
 
 static int zram_read_from_zspool(struct zram *zram, struct page *page,
 				 u32 index);
-static void zram_writeback(struct zram *zram);
 
 #ifdef CONFIG_ZRAM_WRITEBACK
 struct zram_shrinker_wrapper {
@@ -225,19 +225,19 @@ static inline bool is_partial_io(struct bio_vec *bvec)
 }
 #endif
 
-#ifdef	CONFIG_ZRAM_WRITEBACK
-/*
- * The table is vmalloc'd, so list_lru cannot derive the node from the
- * entry. Use node 0 on !NUMA and keep the LRU non-memcg-aware.
- */
-static void zram_lru_add(struct zram *zram, struct zram_table_entry *entry)
+static void zram_mark_idle(struct zram *zram, u32 index)
 {
-	BUILD_BUG_ON(IS_ENABLED(CONFIG_NUMA));
+	if (zram_test_flag(zram, index, ZRAM_IDLE))
+		return;
 
-	entry->referenced = true;
-	list_lru_add(&zram->zram_list_lru, &entry->lru, 0, NULL);
-}
+	zram_set_flag(zram, index, ZRAM_IDLE);
+#ifdef CONFIG_ZRAM_WRITEBACK
+	/* The vmalloc table cannot supply a node ID for list_lru. */
+	BUILD_BUG_ON(IS_ENABLED(CONFIG_NUMA));
+	zram->table[index].referenced = true;
+	list_lru_add(&zram->zram_list_lru, &zram->table[index].lru, 0, NULL);
 #endif
+}
 
 /* Slot lock serializes idle transitions, including membership of the LRU. */
 static void zram_clear_idle(struct zram *zram, u32 index)
@@ -500,27 +500,12 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
 		}
 
 #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
-		if (!cutoff || ktime_after(cutoff, zram->table[index].ac_time)) {
-			if (!zram_test_flag(zram, index, ZRAM_IDLE)) {
-				zram_set_flag(zram, index, ZRAM_IDLE);
-				/* Add to LRU list for shrinker */
-				zram_lru_add(zram, &zram->table[index]);
-			}
-		} else {
-			/* Page was accessed recently, make sure it's not marked as IDLE */
+		if (cutoff && !ktime_after(cutoff, zram->table[index].ac_time))
 			zram_clear_idle(zram, index);
-		}
-#else
-		/* When access time tracking is disabled, we only mark pages as IDLE
-		 * if they are not already marked. This prevents re-adding pages
-		 * to the LRU list unnecessarily.
-		 */
-		if (!zram_test_flag(zram, index, ZRAM_IDLE)) {
-			zram_set_flag(zram, index, ZRAM_IDLE);
-			/* Add to LRU list for shrinker */
-			zram_lru_add(zram, &zram->table[index]);
-		}
+		else
 #endif
+			zram_mark_idle(zram, index);
+
 		zram_slot_unlock(zram, index);
 	}
 }
