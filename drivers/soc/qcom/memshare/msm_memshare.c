@@ -22,6 +22,7 @@
 
 #include <soc/qcom/secure_buffer.h>
 #include <trace/events/rproc_qcom.h>
+#include <soc/qcom/qcom_ramdump.h>
 
 /* Macros */
 static unsigned long(attrs);
@@ -35,6 +36,7 @@ struct memshare_driver {
 	struct mutex mem_share;
 	struct mutex mem_free;
 	struct work_struct memshare_init_work;
+	void *ssr_handle;
 };
 
 struct memshare_child {
@@ -124,6 +126,7 @@ static void initialize_client(void)
 	int i;
 
 	for (i = 0; i < MAX_CLIENTS; i++) {
+		memblock[i].subdev = NULL;
 		memblock[i].allotted = 0;
 		memblock[i].size = 0;
 		memblock[i].guarantee = 0;
@@ -135,22 +138,82 @@ static void initialize_client(void)
 		memblock[i].memory_type = MEMORY_CMA;
 		memblock[i].free_memory = 0;
 		memblock[i].hyp_mapping = 0;
+		memblock[i].ssr_ramdump = false;
 	}
+}
+
+static int shared_hyp_unmapping(int index)
+{
+	struct mem_blocks *mb = &memblock[index];
+	struct memshare_hyp_mapping *source = &mb->hyp_map_info;
+	struct qcom_scm_vmperm dest_vmids[] = {
+		{ .vmid = QCOM_SCM_VMID_HLOS,
+		  .perm = PERM_READ | PERM_WRITE | PERM_EXEC }
+	};
+	u64 source_vmids = 0;
+	int ret, j;
+
+	for (j = 0; j < source->num_vmids; j++)
+		source_vmids |= BIT_ULL(source->vmids[j]);
+
+	ret = qcom_scm_assign_mem(mb->phy_addr, mb->size, &source_vmids, dest_vmids, 1);
+	if (ret)
+		dev_err(memsh_drv->dev, "Failed to unmap client %u: %d\n", mb->client_id, ret);
+	else
+		mb->hyp_mapping = 0;
+
+	return ret;
+}
+
+static void memshare_register_dump_device(struct mem_blocks *mb)
+{
+	struct device *dev;
+	char name[40];
+
+	if (mb->client_id == 9)
+		strscpy(name, "memshare-md_op1", sizeof(name));
+	else
+		snprintf(name, sizeof(name), "memshare_client_id-%u", mb->client_id);
+
+	dev = root_device_register(name);
+	if (IS_ERR(dev)) {
+		dev_err(memsh_drv->dev, "Failed to register %s: %ld\n", name, PTR_ERR(dev));
+		return;
+	}
+	mb->subdev = dev;
+}
+
+static void memshare_collect_ssr_ramdump(int index)
+{
+	struct mem_blocks *mb = &memblock[index];
+	struct qcom_dump_segment seg;
+	LIST_HEAD(head);
+	int ret;
+
+	if (!mb->hyp_mapping)
+		return;
+
+	if (!mb->subdev)
+		memshare_register_dump_device(mb);
+	if (!mb->subdev || shared_hyp_unmapping(index))
+		return;
+
+	seg.va = mb->virtual_addr;
+	seg.da = mb->phy_addr;
+	seg.size = mb->size;
+	list_add_tail(&seg.node, &head);
+	ret = qcom_elf_dump(&head, mb->subdev, ELF_CLASS);
+	if (ret)
+		dev_err(memsh_drv->dev, "Failed to dump client %u: %d\n", mb->client_id, ret);
 }
 
 static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 					void *_cmd)
 {
-	u64 source_vmids = 0;
-	int i, j, ret, size = 0;
-	struct qcom_scm_vmperm dest_vmids[] = {
-		{ .vmid = QCOM_SCM_VMID_HLOS,
-		  .perm = PERM_READ | PERM_WRITE | PERM_EXEC }
-	};
+	int i, size = 0;
 	struct memshare_child *client_node = NULL;
 
 	mutex_lock(&memsh_drv->mem_share);
-
 	switch (code) {
 
 	case QCOM_SSR_BEFORE_SHUTDOWN:
@@ -168,6 +231,16 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 
 	case QCOM_SSR_BEFORE_POWERUP:
 		trace_rproc_qcom_event("modem", "QCOM_SSR_BEFORE_POWERUP", "modem_notifier-enter");
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			/*
+			 * dump_enabled() ensures that userspace thread is running
+			 * to avoid timeout
+			 */
+			if (memblock[i].peripheral == DHMS_MEM_PROC_MPSS_V01 &&
+			    memblock[i].ssr_ramdump && memblock[i].allotted &&
+			    dump_enabled())
+				memshare_collect_ssr_ramdump(i);
+		}
 		break;
 
 	case QCOM_SSR_AFTER_POWERUP:
@@ -189,38 +262,11 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 				DHMS_MEM_PROC_MPSS_V01 &&
 				!memblock[i].guarantee &&
 				!memblock[i].client_request &&
-				memblock[i].allotted &&
-				!memblock[i].alloc_request) {
-				dev_info(memsh_drv->dev,
-					"memshare: hypervisor unmapping for allocated memory with client id: %d\n",
-					memblock[i].client_id);
-				if (memblock[i].hyp_mapping) {
-					struct memshare_hyp_mapping *source;
+				memblock[i].allotted) {
 
-					source = &memblock[i].hyp_map_info;
-					for (j = 0; j < source->num_vmids; j++)
-						source_vmids |= BIT(source->vmids[j]);
+				if (memblock[i].hyp_mapping && shared_hyp_unmapping(i))
+					continue;
 
-					ret = qcom_scm_assign_mem(
-							memblock[i].phy_addr,
-							memblock[i].size,
-							&source_vmids,
-							dest_vmids, 1);
-					if (ret &&
-						memblock[i].hyp_mapping == 1) {
-						/*
-						 * This is an error case as hyp
-						 * mapping was successful
-						 * earlier but during unmap
-						 * it lead to failure.
-						 */
-						dev_err(memsh_drv->dev,
-							"memshare: failed to hypervisor unmap the memory region for client id: %d\n",
-							memblock[i].client_id);
-					} else {
-						memblock[i].hyp_mapping = 0;
-					}
-				}
 				if (memblock[i].guard_band) {
 				/*
 				 *	Check if the client required guard band
@@ -357,7 +403,6 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 			resp = 1;
 		}
 		if (!resp) {
-			memblock[index].free_memory += 1;
 			memblock[index].allotted = 1;
 			memblock[index].size = alloc_req->num_bytes;
 			memblock[index].peripheral = alloc_req->proc_id;
@@ -721,6 +766,10 @@ static int memshare_child_probe(struct platform_device *pdev)
 							pdev->dev.of_node,
 							"qcom,guard-band");
 
+	memblock[num_clients].ssr_ramdump = of_property_read_bool(
+							pdev->dev.of_node,
+							"qcom,ssr-ramdump");
+
 	/* If the shared property is set, allow access from both HLOS and peripheral */
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
 		memblock[num_clients].hyp_map_info.num_vmids = 2;
@@ -793,6 +842,9 @@ static int memshare_child_probe(struct platform_device *pdev)
 		shared_hyp_mapping(num_clients);
 	}
 
+	if (memblock[num_clients].ssr_ramdump)
+		memshare_register_dump_device(&memblock[num_clients]);
+
 	memsh_child[num_clients] = drv;
 	num_clients++;
 
@@ -837,7 +889,7 @@ static int memshare_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	qcom_register_ssr_notifier("modem", &nb);
+	drv->ssr_handle = qcom_register_ssr_notifier("mpss", &nb);
 	dev_dbg(memsh_drv->dev, "memshare: Memshare inited\n");
 
 	return 0;
@@ -845,14 +897,27 @@ static int memshare_probe(struct platform_device *pdev)
 
 static int memshare_remove(struct platform_device *pdev)
 {
-	if (!memsh_drv)
+	if (!memsh_drv || memsh_drv->dev != &pdev->dev)
 		return 0;
+
+	if (!IS_ERR_OR_NULL(memsh_drv->ssr_handle))
+		qcom_unregister_ssr_notifier(memsh_drv->ssr_handle, &nb);
+	cancel_work_sync(&memsh_drv->memshare_init_work);
 
 	if (mem_share_svc_handle) {
 		qmi_handle_release(mem_share_svc_handle);
 		kfree(mem_share_svc_handle);
 		mem_share_svc_handle = NULL;
 	}
+
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		if (!memblock[i].subdev)
+			continue;
+
+		root_device_unregister(memblock[i].subdev);
+		memblock[i].subdev = NULL;
+	}
+	memsh_drv = NULL;
 	return 0;
 }
 

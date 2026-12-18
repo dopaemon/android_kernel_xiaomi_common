@@ -775,15 +775,18 @@
   genphy_c45_pma_setup_forced
   genphy_c45_pma_suspend
   __genphy_config_aneg
+  genphy_handle_interrupt_no_ack
   genphy_read_abilities
   genphy_read_lpa
   genphy_read_master_slave
+  genphy_read_mmd_unsupported
   genphy_read_status
   genphy_resume
   genphy_setup_forced
   genphy_soft_reset
   genphy_suspend
   genphy_update_link
+  genphy_write_mmd_unsupported
   gen_pool_add_owner
   gen_pool_alloc_algo_owner
   gen_pool_avail
@@ -934,6 +937,7 @@
   icc_set_tag
   icc_sync_state
   ida_alloc_range
+  ida_destroy
   ida_free
   idr_alloc
   idr_alloc_cyclic
@@ -1499,6 +1503,7 @@
   perf_report_aux_output_id
   perf_trace_buf_alloc
   perf_trace_run_bpf_submit
+  phy_basic_t1_features
   phy_calibrate
   phy_check_valid
   phy_device_free
@@ -1517,10 +1522,13 @@
   __phy_modify_mmd
   phy_modify_mmd
   phy_modify_mmd_changed
+  phy_modify_paged
+  phy_modify_paged_changed
   phy_power_off
   phy_power_on
   __phy_read_mmd
   phy_read_mmd
+  phy_read_paged
   phy_resolve_aneg_linkmode
   phy_resolve_aneg_pause
   phy_restart_aneg
@@ -2230,6 +2238,7 @@
   __traceiter_android_vh_scheduler_tick
   __traceiter_android_vh_show_resume_epoch_val
   __traceiter_android_vh_show_suspend_epoch_val
+  __traceiter_android_vh_snd_get_play_cap
   __traceiter_android_vh_thermal_pm_notify_suspend
   __traceiter_android_vh_timer_calc_index
   __traceiter_android_vh_try_fixup_sea
@@ -2242,7 +2251,6 @@
   __traceiter_android_vh_ufs_send_uic_command
   __traceiter_android_vh_ufs_update_sdev
   __traceiter_android_vh_update_topology_flags_workfn
-  __traceiter_android_vh_snd_get_play_cap
   __traceiter_android_vh_zs_shrinker_adjust
   __traceiter_android_vh_zs_shrinker_bypass
   __traceiter_cpu_frequency_limits
@@ -2346,6 +2354,7 @@
   __tracepoint_android_vh_scheduler_tick
   __tracepoint_android_vh_show_resume_epoch_val
   __tracepoint_android_vh_show_suspend_epoch_val
+  __tracepoint_android_vh_snd_get_play_cap
   __tracepoint_android_vh_thermal_pm_notify_suspend
   __tracepoint_android_vh_timer_calc_index
   __tracepoint_android_vh_try_fixup_sea
@@ -2358,7 +2367,6 @@
   __tracepoint_android_vh_ufs_send_uic_command
   __tracepoint_android_vh_ufs_update_sdev
   __tracepoint_android_vh_update_topology_flags_workfn
-  __tracepoint_android_vh_snd_get_play_cap
   __tracepoint_android_vh_zs_shrinker_adjust
   __tracepoint_android_vh_zs_shrinker_bypass
   __tracepoint_cpu_frequency_limits
