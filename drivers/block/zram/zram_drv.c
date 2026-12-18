@@ -943,7 +943,8 @@ static int scan_slots_for_writeback(struct zram *zram, u32 mode,
 			goto next;
 
 		if (zram_test_flag(zram, index, ZRAM_WB) ||
-		    zram_test_flag(zram, index, ZRAM_SAME))
+		    zram_test_flag(zram, index, ZRAM_SAME) ||
+		    zram_test_flag(zram, index, ZRAM_PP_SLOT))
 			goto next;
 
 		if (mode & IDLE_WRITEBACK &&
@@ -1073,7 +1074,7 @@ static ssize_t writeback_store(struct device *dev,
 
 release_init_lock:
 	release_pp_ctl(zram, ctl);
-	atomic_set(&zram->pp_in_progress, 0);
+	atomic_set_release(&zram->pp_in_progress, 0);
 	up_read(&zram->init_lock);
 
 	return ret;
@@ -2291,7 +2292,7 @@ release_init_lock:
 	if (page)
 		__free_page(page);
 	release_pp_ctl(zram, ctl);
-	atomic_set(&zram->pp_in_progress, 0);
+	atomic_set_release(&zram->pp_in_progress, 0);
 	up_read(&zram->init_lock);
 	return ret;
 }
@@ -3355,10 +3356,9 @@ static unsigned long zram_shrinker_count(struct shrinker *shrinker, struct shrin
 	struct zram *zram = w->zram;
 	unsigned long nr_stored, nr_backing, nr_freeable;
 
-	/* Only enable shrinker when writeback is enabled */
-	if (!zram->backing_dev) {
+	/* The scan rechecks under init_lock before touching the table. */
+	if (!READ_ONCE(zram->backing_dev) || atomic_read(&zram->pp_in_progress))
 		return 0;
-	}
 
 	/*
 	 * The shrinker resumes swap writeback, which will enter block
@@ -3401,32 +3401,20 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 		.zram = zram,
 	};
 	
-	/* 检查系统是否在休眠状态 */
-	if (system_entering_hibernation()) {
-		pr_info("shrinker_scan: system is in suspend/sleep state, disabling shrinker\n");
-		sc->nr_scanned = 0;
+	/* Never wait for reset or another batch from direct reclaim. */
+	if (system_entering_hibernation() || !gfp_has_io_fs(sc->gfp_mask) ||
+	    !down_read_trylock(&zram->init_lock))
 		return SHRINK_STOP;
-	}
+
+	if (!init_done(zram) || !zram->backing_dev ||
+	    atomic_cmpxchg_acquire(&zram->pp_in_progress, 0, 1))
+		goto unlock;
+
+	ctl = init_pp_ctl();
+	if (!ctl)
+		goto release;
 
 	sc->nr_to_scan = batch_size;
-
-	pr_debug("shrinker_scan: starting for zram device %s, nr_to_scan=%lu, gfp_mask=0x%x\n",
-		 zram->disk->disk_name, sc->nr_to_scan, sc->gfp_mask);
-
-	/* 只有在writeback启用时才运行shrinker */
-	if (!zram->backing_dev) {
-		sc->nr_scanned = 0;
-		return SHRINK_STOP;
-	}
-
-	/* 初始化pp control结构用于批量处理 */
-	ctl = init_pp_ctl();
-	if (!ctl) {
-		sc->nr_scanned = 0;
-		return SHRINK_STOP;
-	}
-	
-	/* 通过上下文传递pp control结构 */
 	ctx.ctl = ctl;
 
 	/* 第一阶段:扫描LRU并收集需要writeback的页面 */
@@ -3448,9 +3436,10 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 	}
 
 	release_pp_ctl(zram, ctl);
-
-	pr_debug("shrinker_scan: completed, scanned=%lu, written=%lu\n",
-		 sc->nr_scanned, pages_written);
+release:
+	atomic_set_release(&zram->pp_in_progress, 0);
+unlock:
+	up_read(&zram->init_lock);
 
 	/* zram_shrink_cb() never isolates (LRU_RETRY), so report writeback */
 	return pages_written ? pages_written : SHRINK_STOP;
