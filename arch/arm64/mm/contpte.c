@@ -164,6 +164,10 @@ pte_t contpte_ptep_get(pte_t *ptep, pte_t orig_pte)
 	pte_t pte;
 	int i;
 
+	/* With the PTL held, no other PTE can add to these two bits. */
+	if (pte_young(orig_pte) && pte_dirty(orig_pte))
+		return pte_mkdirty(orig_pte);
+
 	ptep = contpte_align_down(ptep);
 
 	for (i = 0; i < CONT_PTES; i++, ptep++) {
@@ -172,14 +176,12 @@ pte_t contpte_ptep_get(pte_t *ptep, pte_t orig_pte)
 		if (pte_dirty(pte)) {
 			orig_pte = pte_mkdirty(orig_pte);
 
-			for (; i < CONT_PTES; i++, ptep++) {
-				pte = __ptep_get(ptep);
-				if (pte_young(pte)) {
-					orig_pte = pte_mkyoung(orig_pte);
-					break;
-				}
+			while (!pte_young(pte)) {
+				if (++i == CONT_PTES)
+					return orig_pte;
+				pte = __ptep_get(++ptep);
 			}
-			break;
+			return pte_mkyoung(orig_pte);
 		}
 
 		if (pte_young(pte)) {
