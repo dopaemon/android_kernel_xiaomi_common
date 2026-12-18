@@ -1579,9 +1579,7 @@ void zram_free_page(struct zram *zram, size_t index)
 	zram_clear_idle(zram, index);
 	zram_clear_flag(zram, index, ZRAM_INCOMPRESSIBLE);
 	zram_clear_flag(zram, index, ZRAM_PP_SLOT);
-	zram_clear_flag(zram, index, ZRAM_PAGE_ANON);
 	zram_clear_flag(zram, index, ZRAM_PAGE_FILE);
-	zram_clear_flag(zram, index, ZRAM_PAGE_DIRTY);
 	zram_set_priority(zram, index, 0);
 
 	if (zram_test_flag(zram, index, ZRAM_HUGE)) {
@@ -1754,21 +1752,12 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 }
 
 static int write_same_filled_page(struct zram *zram, unsigned long fill,
-				  u32 index, struct page *page)
+				  u32 index)
 {
 	zram_slot_lock(zram, index);
 	zram_free_page(zram, index);
 	zram_set_flag(zram, index, ZRAM_SAME);
 	zram_set_handle(zram, index, fill);
-
-	if (page && PageAnon(page)) {
-		zram_set_flag(zram, index, ZRAM_PAGE_ANON);
-	} else if (page) {
-		zram_set_flag(zram, index, ZRAM_PAGE_FILE);
-		/* 块层写入时常设 Writeback，因此两者需一并判断 */
-		if (PageDirty(page) || PageWriteback(page))
-			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
-	}
 
 	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
@@ -1815,13 +1804,8 @@ static int write_incompressible_page(struct zram *zram, struct page *page,
 	zram_set_obj_size(zram, index, PAGE_SIZE);
 	zram_set_priority(zram, index, prio);
 
-	if (page && PageAnon(page)) {
-		zram_set_flag(zram, index, ZRAM_PAGE_ANON);
-	} else if (page) {
+	if (!PageAnon(page))
 		zram_set_flag(zram, index, ZRAM_PAGE_FILE);
-		if (PageDirty(page) || PageWriteback(page))
-			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
-	}
 
 	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
@@ -1852,7 +1836,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	same_filled = page_same_filled(mem, &element);
 	kunmap_atomic(mem);
 	if (same_filled)
-		return write_same_filled_page(zram, element, index, page);
+		return write_same_filled_page(zram, element, index);
 
 	for (prio = ZRAM_PRIMARY_COMP; prio < prio_max; prio++) {
 		if (!zram->comps[prio])
@@ -1916,13 +1900,8 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	zram_set_obj_size(zram, index, comp_len);
 	zram_set_priority(zram, index, prio);
 
-	if (page && PageAnon(page)) {
-		zram_set_flag(zram, index, ZRAM_PAGE_ANON);
-	} else if (page) {
+	if (!PageAnon(page))
 		zram_set_flag(zram, index, ZRAM_PAGE_FILE);
-		if (PageDirty(page) || PageWriteback(page))
-			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
-	}
 
 	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
@@ -2029,6 +2008,7 @@ static int recompress_slot(struct zram *zram, u32 index, struct page *page,
 	unsigned int class_index_old;
 	unsigned int class_index_new;
 	u32 num_recomps = 0;
+	bool file_page;
 	void *src, *dst;
 	int ret;
 
@@ -2158,7 +2138,10 @@ static int recompress_slot(struct zram *zram, u32 index, struct page *page,
 
 	zs_unmap_object(zram->mem_pool, handle_new);
 
+	file_page = zram_test_flag(zram, index, ZRAM_PAGE_FILE);
 	zram_free_page(zram, index);
+	if (file_page)
+		zram_set_flag(zram, index, ZRAM_PAGE_FILE);
 	zram_set_handle(zram, index, handle_new);
 	zram_set_obj_size(zram, index, comp_len_new);
 	zram_set_priority(zram, index, prio);
@@ -3333,23 +3316,16 @@ static enum lru_status zram_shrink_cb(struct list_head *item, struct list_lru_on
         goto relock;
     }
 
-    /* 根据文件页及脏页状态策略处理 */
+    /*
+     * The source page's dirty state cannot authorize a block discard.
+     * Keep file slots out of automatic writeback, as for dirty pages.
+     */
     if (zram_test_flag(zram, index, ZRAM_PAGE_FILE)) {
-        if (!zram_test_flag(zram, index, ZRAM_PAGE_DIRTY)) {
-            /* 1. 干净的文件页：直接释放 */
-            zram_free_page(zram, index);
-            zram_slot_unlock(zram, index);
-            ret = LRU_RETRY; /* 让 walker 继续尝试下个元素 */
-            goto relock;
-        } else {
-            /* 2. 脏文件页：踢出 LRU 并且清除 idle，不触发回写 */
-            zram_clear_idle(zram, index);
-            zram_slot_unlock(zram, index);
-            ret = LRU_RETRY;
-            goto relock;
-        }
+        zram_clear_idle(zram, index);
+        zram_slot_unlock(zram, index);
+        ret = LRU_RETRY;
+        goto relock;
     }
-    /* 3. 匿名页或者未识别的页，将穿透该 if 逻辑走正常的回写通道 */
 
     /* 设置PP_SLOT标志(持锁状态下) */
     zram_set_flag(zram, index, ZRAM_PP_SLOT);
