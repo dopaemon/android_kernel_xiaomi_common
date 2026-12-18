@@ -1641,11 +1641,11 @@ static int write_protect_page(struct vm_area_struct *vma, struct folio *folio,
 	if (WARN_ONCE(!pvmw.pte, "Unexpected PMD mapping?"))
 		goto out_unlock;
 
+	entry = ptep_get(pvmw.pte);
 	if (old_pte)
-		*old_pte = *pvmw.pte;
+		*old_pte = entry;
 
 	anon_exclusive = PageAnonExclusive(&folio->page);
-	entry = ptep_get(pvmw.pte);
 	if (pte_write(entry) || pte_dirty(entry) ||
 	    anon_exclusive || mm_tlb_flush_pending(mm)) {
 		swapped = folio_test_swapcache(folio);
@@ -1937,6 +1937,7 @@ static int restore_uksm_page_pte(struct vm_area_struct *vma, unsigned long addr,
 	pud_t *pud;
 	pmd_t *pmd;
 	pte_t *ptep;
+	pte_t entry;
 	spinlock_t *ptl;
 
 	int err = -EFAULT;
@@ -1955,7 +1956,11 @@ static int restore_uksm_page_pte(struct vm_area_struct *vma, unsigned long addr,
 		goto out;
 
 	ptep = pte_offset_map_lock(mm, pmd, addr, &ptl);
-	if (!pte_same(*ptep, wprt_pte)) {
+	if (!ptep)
+		goto out;
+
+	entry = ptep_get(ptep);
+	if (!pte_same(entry, wprt_pte)) {
 		/* already copied, let it be */
 		pte_unmap_unlock(ptep, ptl);
 		goto out;
@@ -1968,7 +1973,7 @@ static int restore_uksm_page_pte(struct vm_area_struct *vma, unsigned long addr,
 	 * do not reuse in do_wp_page(). So it's safe to restore the original
 	 * pte.
 	 */
-	flush_cache_page(vma, addr, pte_pfn(*ptep));
+	flush_cache_page(vma, addr, pte_pfn(entry));
 	ptep_clear_flush(vma, addr, ptep);
 	set_pte_at(mm, addr, ptep, orig_pte);
 
@@ -2222,8 +2227,8 @@ static int try_merge_rmap_item(struct rmap_item *item,
 	if (!page_vma_mapped_walk(&pvmw))
 		return 0;
 
-	if (pte_write(*pvmw.pte)) {
-		/* has changed, abort! */
+	if (!pvmw.pte || pte_write(ptep_get(pvmw.pte))) {
+		/* Skip PMD mappings and PTEs that became writable. */
 		page_vma_mapped_walk_done(&pvmw);
 		return 0;
 	}
