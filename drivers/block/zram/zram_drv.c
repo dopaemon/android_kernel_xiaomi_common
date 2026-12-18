@@ -355,22 +355,18 @@ static bool place_pp_slot(struct zram *zram, struct zram_pp_ctl *ctl,
 	return true;
 }
 
-static struct zram_pp_slot *select_pp_slot(struct zram_pp_ctl *ctl)
+/* The scan is complete before draining, so empty buckets stay empty. */
+static struct zram_pp_slot *select_pp_slot(struct zram_pp_ctl *ctl, int *bucket)
 {
-	struct zram_pp_slot *pps = NULL;
-	s32 idx = NUM_PP_BUCKETS - 1;
+	struct zram_pp_slot *pps;
 
-	/* The higher the bucket id the more optimal slot post-processing is */
-	while (idx >= 0) {
-		pps = list_first_entry_or_null(&ctl->pp_buckets[idx],
-					       struct zram_pp_slot,
-					       entry);
+	for (; *bucket >= 0; (*bucket)--) {
+		pps = list_first_entry_or_null(&ctl->pp_buckets[*bucket],
+					       struct zram_pp_slot, entry);
 		if (pps)
-			break;
-
-		idx--;
+			return pps;
 	}
-	return pps;
+	return NULL;
 }
 #endif
 
@@ -789,11 +785,12 @@ static int zram_writeback_slots(struct zram *zram, struct zram_pp_ctl *ctl)
     int ret = 0;
     u32 index;
     int nr_pps = atomic_read(&ctl->num_pp_slots);
+    int bucket = NUM_PP_BUCKETS - 1;
 
     if (!nr_pps)
         return 0;
 
-    while ((pps = select_pp_slot(ctl))) {
+    while ((pps = select_pp_slot(ctl, &bucket))) {
         struct zram_wb_request *req;
         struct page *page;
 
@@ -2175,6 +2172,7 @@ static ssize_t recompress_store(struct device *dev,
 	struct zram *zram = dev_to_zram(dev);
 	char *args, *param, *val, *algo = NULL;
 	u64 num_recomp_pages = ULLONG_MAX;
+	int bucket = NUM_PP_BUCKETS - 1;
 	struct zram_pp_ctl *ctl = NULL;
 	struct zram_pp_slot *pps;
 	u32 mode = 0, threshold = 0;
@@ -2276,7 +2274,7 @@ static ssize_t recompress_store(struct device *dev,
 	scan_slots_for_recompress(zram, mode, prio_max, ctl);
 
 	ret = len;
-	while ((pps = select_pp_slot(ctl))) {
+	while ((pps = select_pp_slot(ctl, &bucket))) {
 		int err = 0;
 
 		if (!num_recomp_pages)
