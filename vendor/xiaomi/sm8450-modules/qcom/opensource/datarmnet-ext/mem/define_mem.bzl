@@ -5,6 +5,8 @@ def define_mem(target, variant):
     kernel_build_variant = "{}_{}".format(target, variant)
     include_base = "../../../{}".format(native.package_name())
 
+    target_copts = []
+
     ddk_module(
         name = "{}_rmnet_mem".format(kernel_build_variant),
         out = "rmnet_mem.ko",
@@ -21,7 +23,7 @@ def define_mem(target, variant):
         deps = [
             "//vendor/xiaomi/sm8450-kernel:all_headers",
         ],
-        copts = ["-Wno-misleading-indentation"],
+        copts = ["-Wno-misleading-indentation"] + target_copts,
     )
 
     copy_to_dist_dir(

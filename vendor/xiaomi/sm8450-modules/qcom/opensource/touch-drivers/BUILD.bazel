@@ -31,6 +31,14 @@ ddk_headers(
 )
 
 ddk_headers(
+    name = "goodix_ts2_headers",
+    hdrs = glob([
+            "goodix_berlin_driver2/*.h",
+        ]
+    )
+)
+
+ddk_headers(
     name = "nt36xxx_headers",
     hdrs = glob([
             "nt36xxx/*.h"
@@ -52,6 +60,24 @@ ddk_headers(
             "synaptics_tcm/*.h"
         ]
     )
+)
+
+ddk_headers(
+    name = "synaptics_tcm2_headers",
+    hdrs = glob([
+            "synaptics_tcm2/*.h",
+            "synaptics_tcm2/tcm/*.h"
+        ]
+    )
+)
+
+ddk_headers(
+    name = "uapi_headers",
+    hdrs = glob([
+            "include/uapi/linux/synaptics_tcm2/*.h"
+        ]
+    ),
+    includes = ["include/uapi"]
 )
 
 ddk_headers(
@@ -90,8 +116,35 @@ ddk_headers(
 )
 
 ddk_headers(
+    name = "gt9xx_headers",
+    hdrs = glob([
+            "gt9xx/*.h"
+        ]
+    )
+)
+
+ddk_headers(
+    name = "ilitek_headers",
+    hdrs = glob([
+            "il7807s_touch/*.h",
+            "il7807s_touch/firmware/*.h"
+        ]
+    )
+)
+
+ddk_headers(
+    name = "hyn_driver_headers",
+    hdrs = glob([
+            "hyn_driver_release_qm/*.h",
+            "hyn_driver_release_qm/hyn_chips/*.h",
+        ]
+    ),
+    includes = ["hyn_driver_release_qm"]
+)
+
+ddk_headers(
     name = "touch_drivers_headers",
-    hdrs = [":st_ts_headers", ":qts_headers", ":goodix_ts_headers", ":nt36xxx_headers", ":focaltech_headers", ":synaptics_tcm_headers", ":pt_headers", ":raydium_headers", ":config_headers", ":glink_interface_ts_headers"]
+    hdrs = [":st_ts_headers", ":qts_headers", ":goodix_ts_headers", ":goodix_ts2_headers", ":nt36xxx_headers", ":focaltech_headers", ":synaptics_tcm_headers", ":synaptics_tcm2_headers", ":pt_headers", ":raydium_headers", ":config_headers", ":glink_interface_ts_headers", ":gt9xx_headers", ":uapi_headers", ":ilitek_headers", ":hyn_driver_headers"]
 )
 
 load(":target.bzl", "define_touch_target")

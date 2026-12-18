@@ -5,6 +5,7 @@ targets = [
     "pineapple",
     "sun",
     "vienna",
+    "vienna-le",
     "waipio",
 ]
 
@@ -19,12 +20,15 @@ le_targets = [
     "sdxkova",
     "sdxkova.cpe.wkk",
     "sun-allyes",
+    "vienna-le",
+    "bengal-le"
 ]
 
 le_variants = [
     # keep sorted
     "debug-defconfig",
     "perf-defconfig",
+    "defconfig",
 ]
 
 vm_types = [

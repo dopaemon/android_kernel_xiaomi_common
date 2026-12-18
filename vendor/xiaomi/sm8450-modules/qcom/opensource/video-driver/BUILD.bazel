@@ -38,11 +38,27 @@ ddk_headers(
 )
 
 ddk_headers(
+    name = "vienna-le_headers",
+    hdrs = glob([
+      "driver/platform/vienna/inc/*.h",
+    ]),
+    includes = ["driver/platform/vienna/inc"]
+)
+
+ddk_headers(
     name = "vienna_headers",
     hdrs = glob([
       "driver/platform/vienna/inc/*.h",
     ]),
     includes = ["driver/platform/vienna/inc"]
+)
+
+ddk_headers(
+    name = "bengal-le_headers",
+    hdrs = glob([
+      "driver/platform/khaje/inc/*.h",
+    ]),
+    includes = ["driver/platform/khaje/inc"]
 )
 
 ddk_headers(
@@ -81,7 +97,7 @@ ddk_headers(
 
 ddk_headers(
     name = "video_driver_headers",
-    hdrs = [":uapi_headers", "blair_headers", "monaco_headers", "vienna_headers", "waipio_headers", "ar50lt_headers", "iris2_headers", "vidc_headers"]
+    hdrs = [":uapi_headers", "blair_headers", "monaco_headers", "vienna_headers", "vienna-le_headers", "waipio_headers", "ar50lt_headers", "iris2_headers", "vidc_headers"]
 )
 
 load(":target.bzl", "define_target_modules")

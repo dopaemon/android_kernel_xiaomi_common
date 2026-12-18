@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
  */
 
@@ -321,11 +321,11 @@ struct dsi_ctrl {
 	bool dsi_ctrl_shared;
 	u32 cmd_trigger_line;
 	u32 cmd_trigger_frame;
-	u32 cmd_success_line;
-	u32 cmd_success_frame;
+	atomic_t cmd_success_line;
+	atomic_t cmd_success_frame;
 	u32 cmd_engine_refcount;
 	u32 pending_cmd_flags;
-	ktime_t cmd_success_ts;
+	atomic64_t cmd_success_ts;
 	bool long_hs_timer;
 };
 

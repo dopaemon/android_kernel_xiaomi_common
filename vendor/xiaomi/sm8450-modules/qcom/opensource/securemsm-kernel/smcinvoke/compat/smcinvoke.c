@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "smcinvoke: %s: " fmt, __func__
@@ -324,7 +324,6 @@ struct smcinvoke_server_info {
 	DECLARE_HASHTABLE(responses_table, 4);
 	struct hlist_node hash;
 	struct list_head pending_cbobjs;
-	uint8_t is_server_suspended;
 };
 
 struct smcinvoke_cbobj {
@@ -1479,7 +1478,9 @@ static int32_t smcinvoke_process_map_mem_region_req(void *buf, size_t buf_len)
 	struct smcinvoke_mem_obj *mem_obj = NULL;
 
 	if (msg->hdr.counts != OBJECT_COUNTS_PACK(0, 1, 1, 1) ||
-			(buf_len - msg->args[0].b.offset < msg->args[0].b.size)) {
+		msg->args[0].b.offset > buf_len ||
+		msg->args[0].b.size < sizeof(*ob) ||
+		msg->args[0].b.size > (buf_len - msg->args[0].b.offset)) {
 		pr_err("Invalid counts received for mapping mem obj\n");
 		return OBJECT_ERROR_INVALID;
 	}
@@ -1520,7 +1521,9 @@ static int32_t smcinvoke_sleep(void *buf, size_t buf_len)
     uint32_t sleepTimeMs_val = 0;
 
     if (msg->hdr.counts != OBJECT_COUNTS_PACK(1, 0, 0, 0) ||
-       (buf_len - msg->args[0].b.offset < msg->args[0].b.size)) {
+	msg->args[0].b.offset > buf_len ||
+	msg->args[0].b.size < sizeof(uint32_t) ||
+	msg->args[0].b.size > (buf_len - msg->args[0].b.offset)) {
          pr_err("Invalid counts received for sleeping in hlos\n");
          return OBJECT_ERROR_INVALID;
     }
@@ -1751,7 +1754,7 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 					timeout_jiff);
 		}
 		if (ret == 0) {
-			if (srvr_info->is_server_suspended == 0) {
+			if (!freezing(current)) {
 				smci_err_ratelimited("CBobj timed out waiting on cbtxn :%d,cb-tzhandle:%d,retry:%d,op:%d counts :%d\n",
 						cb_txn->txn_id,cb_req->hdr.tzhandle, cbobj_retries,
 						cb_req->hdr.op, cb_req->hdr.counts);
@@ -1774,7 +1777,7 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 		 * should wait infinitely for the accept thread to come back with
 		 * response.
 		 */
-		if (srvr_info->is_server_suspended > 0) {
+		if (freezing(current)) {
 			cbobj_retries = 0;
 		} else {
 			cbobj_retries++;
@@ -1923,11 +1926,6 @@ static void process_piggyback_cb_data(uint8_t *outbuf, size_t buf_len)
 	}
 
 	msg = (void *) outbuf;
-	if ((buf_len < msg->args[0].b.offset) ||
-		(buf_len - msg->args[0].b.offset < msg->args[0].b.size)) {
-		pr_err("%s: invalid scenario\n", __func__);
-		return;
-	}
 
 	FOR_ARGS(i, msg->hdr.counts, BI)
 	{
@@ -1952,6 +1950,11 @@ static void process_piggyback_cb_data(uint8_t *outbuf, size_t buf_len)
 		piggyback_offset = TZCB_BUF_OFFSET(msg);
 
 	piggyback_offset = size_align(piggyback_offset, SMCINVOKE_ARGS_ALIGN_SIZE);
+
+	if (piggyback_offset >= buf_len) {
+		pr_err("no space left for async messages!\n");
+		return;
+	}
 
 	// Jump to piggy back data offset
 	piggyback_buf = (uint8_t *)msg + piggyback_offset;
@@ -2578,7 +2581,6 @@ static long process_server_req(struct file *filp, unsigned int cmd,
 	hash_init(server_info->reqs_table);
 	hash_init(server_info->responses_table);
 	INIT_LIST_HEAD(&server_info->pending_cbobjs);
-	server_info->is_server_suspended = 0;
 
 	mutex_lock(&g_smcinvoke_lock);
 
@@ -2641,9 +2643,6 @@ static long process_accept_req(struct file *filp, unsigned int cmd,
 
 	if (server_info->state == SMCINVOKE_SERVER_STATE_DEFUNCT)
 		server_info->state = 0;
-
-	server_info->is_server_suspended = UNSET_BIT(server_info->is_server_suspended,
-				(current->pid)%DEFAULT_CB_OBJ_THREAD_CNT);
 
 	mutex_unlock(&g_smcinvoke_lock);
 
@@ -2712,17 +2711,6 @@ start_waiting_for_requests:
 			if(freezing(current)) {
 				smci_err_ratelimited("Server id :%d interrupted probaby due to suspend, pid:%d\n",
 					server_info->server_id, current->pid);
-				/*
-				 * Each accept thread is identified by bits ranging from
-				 * 0 to DEFAULT_CBOBJ_THREAD_CNT-1. When an accept thread is
-				 * interrupted by a signal other than SIGUSR1,SIGKILL,SIGTERM,
-				 * set the corresponding bit of accept thread, indicating that
-				 * current accept thread's state to be "suspended"/ or something
-				 * that needs infinite timeout for invoke thread.
-				 */
-				server_info->is_server_suspended =
-						SET_BIT(server_info->is_server_suspended,
-							(current->pid)%DEFAULT_CB_OBJ_THREAD_CNT);
 			} else {
 				smci_err_ratelimited("Setting pid:%d, server id : %d state to defunct\n",
 						current->pid, server_info->server_id);
@@ -3337,5 +3325,10 @@ module_exit(smcinvoke_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("SMC Invoke driver (compat)");
+#if (KERNEL_VERSION(6, 13, 0) <= LINUX_VERSION_CODE)
+MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+MODULE_IMPORT_NS("DMA_BUF");
+#else
 MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 MODULE_IMPORT_NS(DMA_BUF);
+#endif

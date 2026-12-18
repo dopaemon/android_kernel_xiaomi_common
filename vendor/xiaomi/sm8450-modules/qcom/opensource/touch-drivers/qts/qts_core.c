@@ -16,6 +16,7 @@
 #include <linux/sysfs.h>
 #include <linux/sort.h>
 #include <linux/atomic.h>
+#include <linux/interrupt.h>
 #include <linux/pinctrl/qcom-pinctrl.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
@@ -208,18 +209,10 @@ static int qts_populate_vm_info(struct qts_data *qts_data)
 	return 0;
 }
 
-static void qts_destroy_vm_info(struct qts_data *qts_data)
-{
-	kfree(qts_data->vm_info->iomem_sizes);
-	kfree(qts_data->vm_info->iomem_bases);
-	kfree(qts_data->vm_info);
-}
-
 static void qts_vm_deinit(struct qts_data *qts_data)
 {
 	if (qts_data->vm_info->mem_cookie)
 		gh_mem_notifier_unregister(qts_data->vm_info->mem_cookie);
-	qts_destroy_vm_info(qts_data);
 }
 
 static int qts_trusted_touch_get_vm_state(struct qts_data *qts_data)
@@ -787,18 +780,21 @@ static void qts_trusted_touch_abort_pvm(struct qts_data *qts_data)
 	case PVM_IOMEM_LENT:
 	case PVM_IOMEM_LENT_NOTIFIED:
 	case PVM_IOMEM_RELEASE_NOTIFIED:
+		if (qts_data->vm_info->vm_mem_handle) {
 #if (KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE)
-		rc = ghd_rm_mem_reclaim(qts_data->vm_info->vm_mem_handle, 0);
+			rc = ghd_rm_mem_reclaim(qts_data->vm_info->vm_mem_handle, 0);
 #else
-		rc = gh_rm_mem_reclaim(qts_data->vm_info->vm_mem_handle, 0);
+			rc = gh_rm_mem_reclaim(qts_data->vm_info->vm_mem_handle, 0);
 #endif
 
-		if (rc) {
-			pr_err("failed to reclaim iomem on pvm rc:%d\n", rc);
-			qts_trusted_touch_set_vm_state(qts_data, PVM_IOMEM_RELEASE_NOTIFIED);
-			return;
+			if (rc) {
+				pr_err("failed to reclaim iomem on pvm rc:%d\n", rc);
+				qts_trusted_touch_set_vm_state(qts_data,
+						PVM_IOMEM_RELEASE_NOTIFIED);
+				return;
+			}
+			qts_data->vm_info->vm_mem_handle = 0;
 		}
-		qts_data->vm_info->vm_mem_handle = 0;
 		fallthrough;
 	case PVM_IOMEM_RECLAIMED:
 	case PVM_INTERRUPT_DISABLED:
@@ -1097,16 +1093,13 @@ static int qts_trusted_touch_pvm_vm_mode_enable(struct qts_data *qts_data)
 {
 	int rc = 0;
 	struct trusted_touch_vm_info *vm_info = qts_data->vm_info;
+	int lend_irq;
+#if IS_ENABLED(CONFIG_MPM_LEGACY)
+	int dir_conn_irq = 0;
+#endif
 
 	atomic_set(&qts_data->trusted_touch_transition, 1);
 	mutex_lock(&qts_data->transition_lock);
-
-	if (qts_data->suspended) {
-		pr_err("Invalid power state for operation\n");
-		atomic_set(&qts_data->trusted_touch_transition, 0);
-		rc =  -EPERM;
-		goto error;
-	}
 
 	if (qts_data->vendor_ops.pre_la_tui_enable)
 		qts_data->vendor_ops.pre_la_tui_enable(qts_data->vendor_data);
@@ -1123,12 +1116,22 @@ static int qts_trusted_touch_pvm_vm_mode_enable(struct qts_data *qts_data)
 		qts_data->vendor_ops.enable_touch_irq(qts_data->vendor_data, false);
 	qts_trusted_touch_set_vm_state(qts_data, PVM_INTERRUPT_DISABLED);
 
-	rc = qts_vm_mem_lend(qts_data);
-	if (rc) {
-		pr_err("Failed to lend memory\n");
-		goto abort_handler;
+	if (qts_data->irq <= 0 && qts_data->vendor_ops.get_irq_num)
+		qts_data->irq = qts_data->vendor_ops.get_irq_num(qts_data->vendor_data);
+
+	/*
+	 * Wait for in-flight IRQ handling to finish before lending memory/IRQ.
+	 * disable_irq_nosync() in vendor callbacks does not wait for currently
+	 * running top-half handlers.
+	 */
+	if (qts_data->irq > 0) {
+		synchronize_irq(qts_data->irq);
+#if IS_ENABLED(CONFIG_MPM_LEGACY)
+		dir_conn_irq = msm_gpio_get_dir_conn_irq(qts_data->irq);
+		if (dir_conn_irq > 0)
+			synchronize_irq(dir_conn_irq);
+#endif
 	}
-	pr_debug("vm mem lend success\n");
 
 	if (atomic_read(&qts_data->delayed_pvm_probe_pending)) {
 		if (qts_data->vendor_ops.get_irq_num)
@@ -1137,8 +1140,35 @@ static int qts_trusted_touch_pvm_vm_mode_enable(struct qts_data *qts_data)
 		atomic_set(&qts_data->delayed_tvm_probe_pending, 0);
 	}
 
+#if IS_ENABLED(CONFIG_MPM_LEGACY)
+	struct irq_data *irqd;
+
+	dir_conn_irq =  msm_gpio_get_dir_conn_irq(qts_data->irq);
+	pr_info("gpio_irq=%d dir_conn_irq=%d\n", qts_data->irq, dir_conn_irq);
+	if (dir_conn_irq < 0) {
+		pr_err("something wrong\n");
+		goto abort_handler;
+	}
+
+	irqd = irq_get_irq_data(dir_conn_irq);
+	if (!irqd) {
+		pr_err("Invalid irq data for dir_conn_irq\n");
+		goto abort_handler;
+	}
+	if (!irqd->hwirq) {
+		pr_err("Invalid hwirq in irq data\n");
+		goto abort_handler;
+	}
+	if (irqd->hwirq != qts_data->vm_info->hw_irq) {
+		pr_err("expected %d received %lu\n", qts_data->vm_info->hw_irq, irqd->hwirq);
+		goto abort_handler;
+	}
+	lend_irq = dir_conn_irq;
+#else
+	lend_irq = qts_data->irq;
+#endif
 	rc = gh_irq_lend_v2(vm_info->irq_label, vm_info->vm_name,
-		qts_data->irq, &qts_vm_irq_on_release_callback, qts_data);
+		lend_irq, &qts_vm_irq_on_release_callback, qts_data);
 	if (rc) {
 		pr_err("Failed to lend irq\n");
 		goto abort_handler;
@@ -1152,6 +1182,23 @@ static int qts_trusted_touch_pvm_vm_mode_enable(struct qts_data *qts_data)
 		pr_err("Failed to notify irq\n");
 		goto abort_handler;
 	}
+	qts_trusted_touch_set_vm_state(qts_data, PVM_IRQ_LENT_NOTIFIED);
+
+	/*
+	 * Lend TLMM/MMIO only after IRQ ownership moves away from PVM to avoid
+	 * a window where PVM can still service the IRQ against lent memory.
+	 */
+	rc = qts_vm_mem_lend(qts_data);
+	if (rc) {
+		pr_err("Failed to lend memory\n");
+		/*
+		 * Preserve IRQ-lent state so abort cleanup always reclaims IRQ
+		 * first, then reclaims memory if a handle was created.
+		 */
+		qts_trusted_touch_set_vm_state(qts_data, PVM_IRQ_LENT_NOTIFIED);
+		goto abort_handler;
+	}
+	pr_debug("vm mem lend success\n");
 	qts_trusted_touch_set_vm_state(qts_data, PVM_IRQ_LENT_NOTIFIED);
 
 	if (qts_data->vendor_ops.post_la_tui_enable)
@@ -1913,8 +1960,42 @@ void qts_client_unregister(void)
 		}
 	}
 	kfree(qts_data_entries);
+	qts_data_entries = NULL;
 }
 EXPORT_SYMBOL_GPL(qts_client_unregister);
+
+#ifdef CONFIG_ARCH_QTI_VM
+int qts_trusted_touch_mem_release(void *vendor_data)
+{
+	struct qts_data *qts_data = NULL;
+	int i, ret;
+
+	if (!vendor_data || !qts_data_entries)
+		return -EINVAL;
+
+	for (i = QTS_CLIENT_PRIMARY_TOUCH; i < QTS_CLIENT_MAX; i++) {
+		if (qts_data_entries->info[i].vendor_data == vendor_data) {
+			qts_data = &qts_data_entries->info[i];
+			break;
+		}
+	}
+
+	if (!qts_data || !qts_data->tui_supported || !qts_data->vm_info)
+		return -ENODEV;
+
+	if (!qts_data->vm_info->vm_mem_handle)
+		return 0;
+
+	ret = qts_vm_mem_release(qts_data);
+	if (!ret && atomic_read(&qts_data->trusted_touch_mode) == TRUSTED_TOUCH_VM_MODE) {
+		qts_trusted_touch_set_vm_state(qts_data, TRUSTED_TOUCH_TVM_INIT);
+		atomic_set(&qts_data->trusted_touch_enabled, 0);
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qts_trusted_touch_mem_release);
+#endif
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. Touchscreen driver");
 MODULE_LICENSE("GPL");

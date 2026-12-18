@@ -1,5 +1,5 @@
 /* Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -163,6 +163,9 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	/* We don't need the spinlock since only we touch this */
 	__skb_queue_head_init(&list);
 
+	if (skb->len < sizeof(*qmap))
+		goto free_skb;
+
 	qmap = (struct rmnet_map_header *)rmnet_map_data_ptr(skb);
 	if (qmap->cd_bit) {
 		qmi_rmnet_set_dl_msg_active(port);
@@ -179,6 +182,10 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 
 	mux_id = qmap->mux_id;
 	pad = qmap->pad_len;
+
+	if (pad > ntohs(qmap->pkt_len))
+		goto free_skb;
+
 	len = ntohs(qmap->pkt_len) - pad;
 
 	if (mux_id >= RMNET_MAX_LOGICAL_EP)
@@ -197,6 +204,14 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 		if (rmnet_map_process_next_hdr_packet(skb, &list, len))
 			goto free_skb;
 	} else {
+		u32 needed = (u32)len + pad;
+
+		if (port->data_format & RMNET_FLAGS_INGRESS_MAP_CKSUMV4)
+			needed += sizeof(struct rmnet_map_dl_csum_trailer);
+
+		if (skb->len < sizeof(*qmap) + needed)
+			goto free_skb;
+
 		/* We only have the main QMAP header to worry about */
 		pskb_pull(skb, sizeof(*qmap));
 

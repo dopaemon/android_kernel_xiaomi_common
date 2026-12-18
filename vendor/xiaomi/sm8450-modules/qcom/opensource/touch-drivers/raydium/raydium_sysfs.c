@@ -305,16 +305,33 @@ static int raydium_ts_touch_entry(void)
 	void *glink_send_msg;
 	unsigned char u8_i = 0;
 	int rc = -1;
+	int ret = 0;
 
 	int glink_touch_enter_prep = TOUCH_ENTER_PREPARE;
 	int glink_touch_enter = TOUCH_ENTER;
 
 	LOGD(LOG_INFO, "%s[touch] Start\n", __func__);
 
+#ifdef GESTURE_EN
+	if (device_may_wakeup(&g_raydium_ts->client->dev)) {
+		LOGD(LOG_INFO, "[touch]%s Device may wakeup\n", __func__);
+		if (g_raydium_ts->irq_wake) {
+			disable_irq_wake(g_raydium_ts->irq);
+			g_raydium_ts->irq_wake = false;
+		}
+	} else
+		LOGD(LOG_INFO, "[touch]%s Device not wakeup\n", __func__);
+#endif
+	raydium_irq_control(DISABLE);
+
 	/*glink touch enter prepare cmd */
 	glink_send_msg = &glink_touch_enter_prep;
 	LOGD(LOG_INFO, "[touch] glink_send_msg = %0x\n", *(int *)glink_send_msg);
-	glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+	slate_ack_resp = -1;
+	ret = glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+	if (ret)
+		pr_err("[touch]glink_touch_tx_msg line:%d failed: %d\n", __LINE__, ret);
+
 	msleep(200);
 
 	if (slate_ack_resp != 0) {
@@ -324,7 +341,11 @@ static int raydium_ts_touch_entry(void)
 	/*glink touch enter cmd */
 	glink_send_msg = &glink_touch_enter;
 	LOGD(LOG_INFO, "[touch]glink_send_msg = %0x\n", *(int *)glink_send_msg);
-	glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+	slate_ack_resp = -1;
+	ret = glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+	if (ret)
+		pr_err("[touch]glink_touch_tx_msg line:%d failed: %d\n", __LINE__, ret);
+
 	msleep(200);
 
 	if (slate_ack_resp == 0) {
@@ -335,7 +356,7 @@ static int raydium_ts_touch_entry(void)
 			if (rc < 0)
 				pr_err("Could not set pins to suspend\n");
 		}
-#elif
+#else
 		//Release the gpio's
 		if (gpio_is_valid(g_raydium_ts->rst_gpio))
 			gpio_free(g_raydium_ts->rst_gpio);
@@ -343,22 +364,23 @@ static int raydium_ts_touch_entry(void)
 		if (gpio_is_valid(g_raydium_ts->irq_gpio))
 			gpio_free(g_raydium_ts->irq_gpio);
 #endif
-		raydium_irq_control(DISABLE);
 
 		if (!cancel_work_sync(&g_raydium_ts->work))
 			LOGD(LOG_DEBUG, "[touch]workqueue is empty!\n");
 
-		/* release all touches */
-		for (u8_i = 0; u8_i < g_raydium_ts->u8_max_touchs; u8_i++) {
-			pr_err("[touch]%s 1111\n", __func__);
-			input_mt_slot(g_raydium_ts->input_dev, u8_i);
-			input_mt_report_slot_state(g_raydium_ts->input_dev,
-					MT_TOOL_FINGER,
-					false);
-		}
+		if (g_raydium_ts->input_dev) {
+			/* release all touches */
+			for (u8_i = 0; u8_i < g_raydium_ts->u8_max_touchs; u8_i++) {
+				pr_err("[touch]%s 1111\n", __func__);
+				input_mt_slot(g_raydium_ts->input_dev, u8_i);
+				input_mt_report_slot_state(g_raydium_ts->input_dev,
+						MT_TOOL_FINGER,
+						false);
+			}
 
-		input_mt_report_pointer_emulation(g_raydium_ts->input_dev, false);
-		input_sync(g_raydium_ts->input_dev);
+			input_mt_report_pointer_emulation(g_raydium_ts->input_dev, false);
+			input_sync(g_raydium_ts->input_dev);
+		}
 	}
 
 	LOGD(LOG_INFO, "%s[touch] Start End\n", __func__);
@@ -381,10 +403,16 @@ static int raydium_ts_touch_exit(void)
 	/*glink touch exit prepare cmd */
 	glink_send_msg = &glink_touch_exit_prep;
 	LOGD(LOG_INFO, "[touch]glink_send_msg = %0x\n", *(int *)glink_send_msg);
-	glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+	slate_ack_resp = 0;
+	if (g_raydium_ts->glink_channel_state) {
+		ret = glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+		if (ret)
+			pr_err("[touch]glink_touch_tx_msg line:%d failed: %d\n", __LINE__, ret);
+
+	}
 	msleep(200);
 
-	if (slate_ack_resp != 0) {
+	if ((slate_ack_resp != 0) && g_raydium_ts->glink_channel_state) {
 		rc = -EINVAL;
 		goto err_ret;
 	}
@@ -401,7 +429,7 @@ static int raydium_ts_touch_exit(void)
 		}
 		pr_err("%d: pinctrl_select_state success for INT and RESET_N : %s\n",
 			 __LINE__, __func__);
-#elif
+#else
 		//Configure the gpio's
 		ret = raydium_ts_gpio_config(true);
 		if (ret < 0) {
@@ -415,8 +443,23 @@ static int raydium_ts_touch_exit(void)
 	/*glink touch exit cmd */
 	glink_send_msg = &glink_touch_exit;
 	LOGD(LOG_INFO, "[touch]glink_send_msg = %d\n", *(int *)glink_send_msg);
-	glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
-	msleep(200);
+	slate_ack_resp = 0;
+	if (g_raydium_ts->glink_channel_state) {
+		ret = glink_touch_tx_msg(glink_send_msg, TOUCH_MSG_SIZE);
+		if (ret)
+			pr_err("[touch]glink_touch_tx_msg line:%d failed: %d\n", __LINE__, ret);
+
+		msleep(200);
+
+		if (slate_ack_resp != 0) {
+			rc = -EINVAL;
+			pr_err("%d: [touch]glink touch exit cmd failed : %s\n",
+				 __LINE__, __func__);
+			goto err_ret;
+		}
+	} else {
+		msleep(200);
+        }
 
 	LOGD(LOG_INFO, "%s[touch] End\n", __func__);
 	return 0;
@@ -522,6 +565,12 @@ static ssize_t raydium_touch_lock_store(struct device *dev,
 			raydium_get_regulator(g_raydium_ts, false);
 			goto exit_i2c_error;
 		}
+
+		ret = pinctrl_select_state(g_raydium_ts->ts_pinctrl,
+				g_raydium_ts->pinctrl_state_active);
+		if (ret < 0)
+			LOGD(LOG_ERR, "[touch]failed to set pin to active state\n");
+
 #endif
 		if (gpio_is_valid(g_raydium_ts->rst_gpio)) {
 			gpio_set_value(g_raydium_ts->rst_gpio, 1);
@@ -550,6 +599,14 @@ static ssize_t raydium_touch_lock_store(struct device *dev,
 			input_report_key(g_raydium_ts->input_dev, KEY_WAKEUP, false);
 			input_sync(g_raydium_ts->input_dev);
 		}
+
+		if (device_may_wakeup(&g_raydium_ts->client->dev)) {
+			LOGD(LOG_INFO, "[touch]Device may wakeup\n");
+			if (!enable_irq_wake(g_raydium_ts->irq))
+				g_raydium_ts->irq_wake = true;
+		} else {
+			LOGD(LOG_INFO, "[touch]Device not wakeup\n");
+		}
 #endif
 
 		LOGD(LOG_INFO, "[touch]RAD %s disable touch lock!!\n", __func__);
@@ -575,7 +632,20 @@ static ssize_t raydium_touch_lock_store(struct device *dev,
 		if (i32_ret < 0)
 			goto exit_i2c_error;
 #ifdef CONFIG_ARCH_VIENNA
-		gpio_set_value(g_raydium_ts->rst_gpio, 0);
+		if (device_may_wakeup(&g_raydium_ts->client->dev)) {
+			LOGD(LOG_INFO, "[touch]%s Device may wakeup\n", __func__);
+			if (g_raydium_ts->irq_wake) {
+				disable_irq_wake(g_raydium_ts->irq);
+				g_raydium_ts->irq_wake = false;
+			}
+		} else
+			LOGD(LOG_INFO, "[touch]%s Device not wakeup\n", __func__);
+
+		ret = pinctrl_select_state(g_raydium_ts->ts_pinctrl,
+				g_raydium_ts->pinctrl_state_suspend);
+		if (ret < 0)
+			LOGD(LOG_ERR, "[touch]failed to set pin to suspend state\n");
+
 		ret = raydium_enable_regulator(g_raydium_ts, false);
 		if (ret)
 			dev_err(&client->dev, "Failed to disable regulators: rc=%d\n", ret);

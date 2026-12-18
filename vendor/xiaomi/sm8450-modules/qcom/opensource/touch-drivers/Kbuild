@@ -1,6 +1,11 @@
 
 KDIR := $(TOP)/kernel_platform/common
 
+ifeq ($(CONFIG_ARCH_SHIKRA), y)
+	include $(TOUCH_ROOT)/config/gki_shikratouch.conf
+	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_shikratouchconf.h
+endif
+
 ifeq ($(CONFIG_ARCH_VIENNA), y)
 	include $(TOUCH_ROOT)/config/gki_viennatouch.conf
 	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_viennatouchconf.h
@@ -31,6 +36,11 @@ ifeq ($(CONFIG_ARCH_PINEAPPLE), y)
 	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_pineappletouchconf.h
 endif
 
+ifeq ($(CONFIG_ARCH_MALABAR), y)
+	include $(TOUCH_ROOT)/config/gki_malabartouch.conf
+	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_malabartouchconf.h
+endif
+
 ifeq ($(CONFIG_ARCH_MONACO), y)
 	include $(TOUCH_ROOT)/config/gki_monacotouch.conf
 	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_monacotouchconf.h
@@ -56,7 +66,7 @@ ifeq ($(CONFIG_ARCH_TRINKET), y)
         LINUX_INC += -include $(TOUCH_ROOT)/config/gki_trinkettouchconf.h
 endif
 
-ifeq ($(CONFIG_ARCH_SUN), y)
+ifeq ($(or $(CONFIG_ARCH_SUN), $(CONFIG_ARCH_KERA)), y)
 	include $(TOUCH_ROOT)/config/gki_suntouch.conf
 	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_suntouchconf.h
 endif
@@ -64,6 +74,11 @@ endif
 ifeq ($(CONFIG_ARCH_CANOE), y)
 	include $(TOUCH_ROOT)/config/gki_canoetouch.conf
 	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_canoetouchconf.h
+endif
+
+ifeq ($(CONFIG_ARCH_ART), y)
+	include $(TOUCH_ROOT)/config/gki_arttouch.conf
+	LINUX_INC += -include $(TOUCH_ROOT)/config/gki_arttouchconf.h
 endif
 
 ifeq ($(CONFIG_ARCH_CHORA), y)
@@ -89,7 +104,8 @@ endif
 LINUX_INC +=	-Iinclude/linux \
 		-Iinclude/linux/drm \
 		-Iinclude/linux/gunyah \
-		-Iinclude/linux/input
+		-Iinclude/linux/input \
+		-I$(TOUCH_ROOT)/include/uapi
 
 CDEFINES +=	-DANI_LITTLE_BYTE_ENDIAN \
 	-DANI_LITTLE_BIT_ENDIAN \
@@ -126,7 +142,7 @@ ifeq ($(CONFIG_QTS_ENABLE), y)
 	LINUX_INC += -include $(TOUCH_ROOT)/qts/qts_core.h
 	LINUX_INC += -include $(TOUCH_ROOT)/qts/qts_core_common.h
 
-	qts-y := ./qts/qts_core.o
+	qts-y := qts/qts_core.o
 
 	obj-$(CONFIG_MSM_TOUCH) += qts.o
 endif
@@ -169,10 +185,10 @@ ifeq ($(CONFIG_TOUCHSCREEN_NT36XXX_I2C), y)
 	LINUX_INC += -include $(TOUCH_ROOT)/nt36xxx/nt36xxx_mp_ctrlram.h
 
 	nt36xxx-i2c-y := \
-		 ./nt36xxx/nt36xxx.o \
-		 ./nt36xxx/nt36xxx_fw_update.o \
-		 ./nt36xxx/nt36xxx_ext_proc.o \
-		 ./nt36xxx/nt36xxx_mp_ctrlram.o
+		 nt36xxx/nt36xxx.o \
+		 nt36xxx/nt36xxx_fw_update.o \
+		 nt36xxx/nt36xxx_ext_proc.o \
+		 nt36xxx/nt36xxx_mp_ctrlram.o
 
 	obj-$(CONFIG_MSM_TOUCH) += nt36xxx-i2c.o
 endif
@@ -181,18 +197,39 @@ ifeq ($(CONFIG_TOUCHSCREEN_GOODIX_BRL), y)
 	LINUX_INC += -include $(TOUCH_ROOT)/goodix_berlin_driver/goodix_ts_core.h
 
 	goodix_ts-y := \
-		 ./goodix_berlin_driver/goodix_ts_core.o \
-		 ./goodix_berlin_driver/goodix_brl_hw.o \
-		 ./goodix_berlin_driver/goodix_cfg_bin.o \
-		 ./goodix_berlin_driver/goodix_ts_utils.o \
-		 ./goodix_berlin_driver/goodix_brl_fwupdate.o \
-		 ./goodix_berlin_driver/goodix_ts_tools.o \
-		 ./goodix_berlin_driver/goodix_ts_gesture.o \
-		 ./goodix_berlin_driver/goodix_ts_inspect.o \
-		 ./goodix_berlin_driver/goodix_brl_spi.o \
-		 ./goodix_berlin_driver/goodix_brl_i2c.o \
+		 goodix_berlin_driver/goodix_ts_core.o \
+		 goodix_berlin_driver/goodix_brl_hw.o \
+		 goodix_berlin_driver/goodix_cfg_bin.o \
+		 goodix_berlin_driver/goodix_ts_utils.o \
+		 goodix_berlin_driver/goodix_brl_fwupdate.o \
+		 goodix_berlin_driver/goodix_ts_tools.o \
+		 goodix_berlin_driver/goodix_ts_gesture.o \
+		 goodix_berlin_driver/goodix_ts_inspect.o \
+		 goodix_berlin_driver/goodix_brl_spi.o \
+		 goodix_berlin_driver/goodix_brl_i2c.o \
 
 	obj-$(CONFIG_MSM_TOUCH) += goodix_ts.o
+endif
+
+ifeq ($(CONFIG_TOUCHSCREEN_GOODIX_BRL2), y)
+	LINUX_INC += -include $(TOUCH_ROOT)/goodix_berlin_driver2/goodix_ts_core.h
+	LINUX_INC += -include $(TOUCH_ROOT)/goodix_berlin_driver2/goodix_ts_replay_type.h
+
+	goodix_ts2-y := \
+		 goodix_berlin_driver2/goodix_brl_fwupdate.o \
+		 goodix_berlin_driver2/goodix_brl_hw.o \
+		 goodix_berlin_driver2/goodix_brl_i2c.o \
+		 goodix_berlin_driver2/goodix_brl_spi.o \
+		 goodix_berlin_driver2/goodix_cfg_bin.o \
+		 goodix_berlin_driver2/goodix_ts_core.o \
+		 goodix_berlin_driver2/goodix_ts_dump.o \
+		 goodix_berlin_driver2/goodix_ts_gesture.o \
+		 goodix_berlin_driver2/goodix_ts_inspect.o \
+		 goodix_berlin_driver2/goodix_ts_replay.o \
+		 goodix_berlin_driver2/goodix_ts_tools.o \
+		 goodix_berlin_driver2/goodix_ts_utils.o
+
+	obj-$(CONFIG_MSM_TOUCH) += goodix_ts2.o
 endif
 
 ifeq ($(CONFIG_TOUCHSCREEN_ST), y)
@@ -213,17 +250,17 @@ ifeq ($(CONFIG_TOUCHSCREEN_ST), y)
 	LINUX_INC += -include $(TOUCH_ROOT)/st/fts_lib/ftsTool.h
 
 	st_fts-y := \
-		 ./st/fts.o \
-		 ./st/fts_lib/ftsCompensation.o \
-		 ./st/fts_lib/ftsCore.o \
-		 ./st/fts_lib/ftsError.o \
-		 ./st/fts_lib/ftsFlash.o \
-		 ./st/fts_lib/ftsFrame.o \
-		 ./st/fts_lib/ftsGesture.o \
-		 ./st/fts_lib/ftsIO.o \
-		 ./st/fts_lib/ftsTest.o \
-		 ./st/fts_lib/ftsTime.o \
-		 ./st/fts_lib/ftsTool.o
+		 st/fts.o \
+		 st/fts_lib/ftsCompensation.o \
+		 st/fts_lib/ftsCore.o \
+		 st/fts_lib/ftsError.o \
+		 st/fts_lib/ftsFlash.o \
+		 st/fts_lib/ftsFrame.o \
+		 st/fts_lib/ftsGesture.o \
+		 st/fts_lib/ftsIO.o \
+		 st/fts_lib/ftsTest.o \
+		 st/fts_lib/ftsTime.o \
+		 st/fts_lib/ftsTool.o
 
 	obj-$(CONFIG_MSM_TOUCH) += st_fts.o
 endif
@@ -231,7 +268,7 @@ endif
 ifeq ($(CONFIG_TOUCHSCREEN_ATMEL_MXT), y)
 
 	atmel_mxt_ts-y := \
-		 ./atmel_mxt/atmel_mxt_ts.o
+		 atmel_mxt/atmel_mxt_ts.o
 
 	obj-$(CONFIG_MSM_TOUCH) += atmel_mxt_ts.o
 endif
@@ -260,6 +297,33 @@ ifeq ($(CONFIG_TOUCHSCREEN_SYNAPTICS_TCM), y)
 		 ./synaptics_tcm/synaptics_tcm_touch.o
 
 	obj-$(CONFIG_MSM_TOUCH) += synaptics_tcm_ts.o
+
+endif
+
+ifeq ($(CONFIG_TOUCHSCREEN_SYNAPTICS_TCM2), y)
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/syna_tcm2_cdev.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/syna_tcm2.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/syna_tcm2_platform.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/syna_tcm2_runtime.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_core_dev.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_func_base.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_func_reflash.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_func_touch.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_image_parsing.h
+	LINUX_INC += -include $(TOUCH_ROOT)/synaptics_tcm2/tcm/synaptics_touchcom_platform.h
+
+	synaptics_tcm2_ts-y := \
+		 synaptics_tcm2/syna_tcm2.o \
+		 synaptics_tcm2/syna_tcm2_platform_spi.o \
+		 synaptics_tcm2/syna_tcm2_sysfs.o \
+		 synaptics_tcm2/syna_tcm2_cdev.o \
+		 synaptics_tcm2/tcm/synaptics_touchcom_func_base.o \
+		 synaptics_tcm2/tcm/synaptics_touchcom_func_touch.o\
+		 synaptics_tcm2/tcm/synaptics_touchcom_core_v1.o \
+		 synaptics_tcm2/tcm/synaptics_touchcom_image_parsing.o \
+		 synaptics_tcm2/tcm/synaptics_touchcom_func_reflash.o \
+
+	obj-$(CONFIG_MSM_TOUCH) += synaptics_tcm2_ts.o
 
 endif
 
@@ -326,4 +390,33 @@ ifneq ($(CONFIG_ARCH_PINEAPPLE), y)
 			obj-$(CONFIG_MSM_TOUCH) += raydium_ts.o
 	endif
 
+	ifeq ($(CONFIG_TOUCHSCREEN_GT9XX), y)
+		LINUX_INC += -include $(TOUCH_ROOT)/gt9xx/gt9xx.h
+
+		gt9xx-ts-y := \
+			./gt9xx/gt9xx.o \
+			./gt9xx/gt9xx_update.o \
+			./gt9xx/goodix_tool.o
+
+			obj-$(CONFIG_MSM_TOUCH) += gt9xx-ts.o
+	endif
+
 endif # pineapple
+
+ifeq ($(CONFIG_TOUCHSCREEN_HYNITRON), y)
+	LINUX_INC += -include $(TOUCH_ROOT)/hyn_driver_release_qm/hyn_cfg.h
+	LINUX_INC += -include $(TOUCH_ROOT)/hyn_driver_release_qm/hyn_core.h
+
+	hynitron_touch-y := \
+		hyn_driver_release_qm/hyn_core.o \
+		hyn_driver_release_qm/hyn_lib/hyn_i2c.o \
+		hyn_driver_release_qm/hyn_lib/hyn_spi.o \
+		hyn_driver_release_qm/hyn_lib/hyn_ts_ext.o \
+		hyn_driver_release_qm/hyn_lib/hyn_fs_node.o \
+		hyn_driver_release_qm/hyn_lib/hyn_tool.o \
+		hyn_driver_release_qm/hyn_lib/hyn_gesture.o \
+		hyn_driver_release_qm/hyn_lib/hyn_prox.o \
+		hyn_driver_release_qm/hyn_chips/hyn_cst923xx.o
+
+	obj-$(CONFIG_MSM_TOUCH) += hynitron_touch.o
+endif
