@@ -262,13 +262,18 @@ static inline u32 zram_get_priority(struct zram *zram, u32 index)
 	return prio & ZRAM_COMP_PRIORITY_MASK;
 }
 
+static void zram_record_access_time(struct zram *zram, u32 index)
+{
+#ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
+	zram->table[index].ac_time = ktime_get_boottime();
+#endif
+}
+
 static void zram_accessed(struct zram *zram, u32 index)
 {
 	zram_clear_idle(zram, index);
 	zram_clear_flag(zram, index, ZRAM_PP_SLOT);
-#ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
-	zram->table[index].ac_time = ktime_get_boottime();
-#endif
+	zram_record_access_time(zram, index);
 }
 
 #if defined CONFIG_ZRAM_WRITEBACK || defined CONFIG_ZRAM_MULTI_COMP
@@ -1752,6 +1757,7 @@ static int write_same_filled_page(struct zram *zram, unsigned long fill,
 			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
 	}
 
+	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
 
 	atomic64_inc(&zram->stats.same_pages);
@@ -1804,6 +1810,7 @@ static int write_incompressible_page(struct zram *zram, struct page *page,
 			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
 	}
 
+	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
 
 	atomic64_add(PAGE_SIZE, &zram->stats.compr_data_size);
@@ -1904,6 +1911,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 			zram_set_flag(zram, index, ZRAM_PAGE_DIRTY);
 	}
 
+	zram_record_access_time(zram, index);
 	zram_slot_unlock(zram, index);
 
 	/* Update stats */
@@ -2379,10 +2387,6 @@ static void zram_bio_write(struct zram *zram, struct bio *bio)
 			bio->bi_status = BLK_STS_IOERR;
 			break;
 		}
-
-		zram_slot_lock(zram, index);
-		zram_accessed(zram, index);
-		zram_slot_unlock(zram, index);
 
 		bio_advance_iter_single(bio, &iter, bv.bv_len);
 	} while (iter.bi_size);
