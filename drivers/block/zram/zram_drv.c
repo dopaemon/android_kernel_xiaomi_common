@@ -3253,13 +3253,13 @@ static int monitor_func(void *data)
 		exec_count++;
 		if (exec_count == 10) {
 			combined_pressure_factor_percent = calculate_pressure_factor_log_slow_to_fast_kernel(mem_usage, avg_zram_usage, 50ULL, 200ULL);
-			batch_size = div64_ul(768 * combined_pressure_factor_percent, 100ULL);
-			pr_info("combined_pressure_factor_percent=%llu, batch_size=%llu\n", combined_pressure_factor_percent, batch_size);
+			WRITE_ONCE(batch_size, div64_ul(768 * combined_pressure_factor_percent,
+							100ULL));
 			exec_count = 0;
 		}
 		
-		pr_info("zram_count=%d, avg_zram_usage=%lu%%, mem_usage=%d%%\n",
-			zram_count, avg_zram_usage, mem_usage);
+		pr_debug("zram_count=%d, avg_zram_usage=%lu%%, mem_usage=%d%%\n",
+			 zram_count, avg_zram_usage, mem_usage);
 
         schedule_timeout_interruptible(CHECK_INTERVAL);
     }
@@ -3395,7 +3395,7 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 	struct zram_shrinker_wrapper *w =
 		container_of(shrinker, struct zram_shrinker_wrapper, shrinker);
 	struct zram *zram = w->zram;
-	unsigned long pages_written = 0, collected;
+	unsigned long pages_written = 0, collected, budget;
 	struct zram_pp_ctl *ctl = NULL;
 	struct zram_shrink_ctx ctx = {
 		.zram = zram,
@@ -3414,11 +3414,14 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 	if (!ctl)
 		goto release;
 
-	sc->nr_to_scan = batch_size;
+	/* Pressure may lower the budget, but must not exceed vmscan's request. */
+	budget = min_t(unsigned long, sc->nr_to_scan, READ_ONCE(batch_size));
+	sc->nr_to_scan = budget;
 	ctx.ctl = ctl;
 
 	/* 第一阶段:扫描LRU并收集需要writeback的页面 */
 	list_lru_shrink_walk(&zram->zram_list_lru, sc, zram_shrink_cb, &ctx);
+	sc->nr_scanned = budget - sc->nr_to_scan;
 
 	/* 第二阶段:使用批量处理所有收集的页面 */
 	/* num_pp_slots drops to zero once writeback has completed */
