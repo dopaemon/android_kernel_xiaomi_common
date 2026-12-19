@@ -724,6 +724,7 @@ static int qti_micro_usb_init(struct battery_chg_dev *bcdev)
 
 static void qti_micro_usb_update(struct battery_chg_dev *bcdev, u32 adapter)
 {
+	/* Pair with probe's release store before using the port and extcon. */
 	struct qti_micro_usb *usb = smp_load_acquire(&bcdev->micro_usb);
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
 	struct typec_partner_desc desc = {};
