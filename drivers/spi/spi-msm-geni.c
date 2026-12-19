@@ -218,6 +218,7 @@ struct spi_geni_master {
 	void *ipc_log_tx_rx;
 	void *ipc_log_kpi;
 	int spi_kpi;
+	bool irq_enabled;
 	bool gsi_mode; /* GSI Mode */
 	bool shared_ee; /* Dual EE use case */
 	bool shared_se; /* True Multi EE use case */
@@ -2850,7 +2851,6 @@ static int spi_geni_runtime_suspend(struct device *dev)
 	start_time = geni_capture_start_time(&geni_mas->spi_rsc, geni_mas->ipc_log_kpi, __func__,
 					     geni_mas->spi_kpi);
 
-	disable_irq(geni_mas->irq);
 	if (geni_mas->is_le_vm)
 		return spi_geni_levm_suspend_proc(geni_mas, spi, start_time);
 
@@ -2860,6 +2860,12 @@ static int spi_geni_runtime_suspend(struct device *dev)
 		ret = spi_geni_gpi_pause_resume(geni_mas, true);
 		if (ret)
 			return ret;
+	}
+
+	/* The first resume can enable the SE IRQ before setup detects GSI. */
+	if (geni_mas->irq_enabled) {
+		disable_irq(geni_mas->irq);
+		geni_mas->irq_enabled = false;
 	}
 
 	/* For tui usecase LA should control clk/gpio/icb */
@@ -2985,15 +2991,28 @@ exit_rt_resume:
 		return ret;
 	}
 	ret = geni_se_resources_on(&geni_mas->spi_rsc);
+	if (ret) {
+		geni_icc_disable(&geni_mas->spi_rsc);
+		return ret;
+	}
 
 	geni_write_reg(0x7f, geni_mas->base, GENI_OUTPUT_CTRL);
 	/* Added 10 us delay to settle the write of the register as per HW team recommendation */
 	udelay(10);
 
-	enable_irq(geni_mas->irq);
-
-	if (geni_mas->gsi_mode)
+	if (geni_mas->gsi_mode) {
 		ret = spi_geni_gpi_pause_resume(geni_mas, false);
+		if (ret) {
+			geni_se_resources_off(&geni_mas->spi_rsc);
+			geni_icc_disable(&geni_mas->spi_rsc);
+			return ret;
+		}
+	}
+
+	if (!geni_mas->irq_enabled) {
+		enable_irq(geni_mas->irq);
+		geni_mas->irq_enabled = true;
+	}
 
 	geni_capture_stop_time(&geni_mas->spi_rsc, geni_mas->ipc_log_kpi, __func__,
 			       geni_mas->spi_kpi, start_time, 0, 0);
