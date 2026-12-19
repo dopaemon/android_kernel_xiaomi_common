@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (C) 2015-2019 Jason A. Donenfeld <Jason@zx2c4.com>. All Rights Reserved.
+ */
+
+#include "timers.h"
+#include "device.h"
+#include "messages.h"
+#include "peer.h"
+#include "queueing.h"
+#include "socket.h"
+#include "type.h"
+
+/*
+ * - Timer for retransmitting the handshake if we don't hear back after
+ * `REKEY_TIMEOUT + jitter` ms.
+ *
+ * - Timer for sending empty packet if we have received a packet but after have
+ * not sent one for `KEEPALIVE_TIMEOUT` ms.
+ *
+ * - Timer for initiating new handshake if we have sent a packet but after have
+ * not received one (even empty) for `(KEEPALIVE_TIMEOUT + REKEY_TIMEOUT) +
+ * jitter` ms.
+ *
+ * - Timer for zeroing out all ephemeral keys after `(REJECT_AFTER_TIME * 3)` ms
+ * if no new keys have been received.
+ *
+ * - Timer for, if enabled, sending an empty authenticated packet every user-
+ * specified seconds.
+ */
+
+static inline void mod_peer_timer(struct awg_peer *peer,
+				  struct timer_list *timer,
+				  unsigned long expires)
+{
+	rcu_read_lock_bh();
+	if (likely(netif_running(peer->device->dev) &&
+		   !READ_ONCE(peer->is_dead)))
+		mod_timer(timer, expires);
+	rcu_read_unlock_bh();
+}
+
+static void awg_expired_retransmit_handshake(struct timer_list *timer)
+{
+	struct awg_peer *peer = from_timer(peer, timer,
+						  timer_retransmit_handshake);
+	u16 timeout = !u16_range_is_zero(peer->device->rekey_after_time) ?
+		u16_range_pick_one(peer->device->rekey_after_time) : REJECT_AFTER_TIME;
+
+	if (peer->timer_handshake_attempts > peer->max_handshake_attempts) {
+		pr_debug("%s: Handshake for peer %llu (%pISpfsc) did not complete after %d attempts, giving up\n",
+			 peer->device->dev->name, peer->internal_id,
+			 &peer->endpoint.addr, peer->max_handshake_attempts + 2);
+
+		timer_delete(&peer->timer_send_keepalive);
+		/* We drop all packets without a keypair and don't try again,
+		 * if we try unsuccessfully for too long to make a handshake.
+		 */
+		awg_packet_purge_staged_packets(peer);
+
+		/* We set a timer for destroying any residue that might be left
+		 * of a partial exchange.
+		 */
+		if (!timer_pending(&peer->timer_zero_key_material))
+			mod_peer_timer(peer, &peer->timer_zero_key_material,
+				       jiffies + timeout * 3 * HZ);
+	} else {
+		++peer->timer_handshake_attempts;
+		pr_debug("%s: Handshake for peer %llu (%pISpfsc) did not complete after %d seconds, retrying (try %d)\n",
+			 peer->device->dev->name, peer->internal_id,
+			 &peer->endpoint.addr, (int)REKEY_TIMEOUT,
+			 peer->timer_handshake_attempts + 1);
+
+		/* We clear the endpoint address src address, in case this is
+		 * the cause of trouble.
+		 */
+		awg_socket_clear_peer_endpoint_src(peer);
+
+		awg_packet_send_queued_handshake_initiation(peer, true);
+	}
+}
+
+static void awg_expired_send_keepalive(struct timer_list *timer)
+{
+	struct awg_peer *peer = from_timer(peer, timer,
+						  timer_send_keepalive);
+	u16 timeout = !u16_range_is_zero(peer->device->keepalive_timeout) ?
+		u16_range_pick_one(peer->device->keepalive_timeout) : KEEPALIVE_TIMEOUT;
+
+	awg_packet_send_keepalive(peer);
+	if (peer->timer_need_another_keepalive) {
+		peer->timer_need_another_keepalive = false;
+		mod_peer_timer(peer, &peer->timer_send_keepalive,
+			       jiffies + timeout * HZ);
+	}
+}
+
+static void awg_expired_new_handshake(struct timer_list *timer)
+{
+	struct awg_peer *peer = from_timer(peer, timer,
+						  timer_new_handshake);
+
+	pr_debug("%s: Retrying handshake with peer %llu (%pISpfsc) because we stopped hearing back after %d seconds\n",
+		 peer->device->dev->name, peer->internal_id,
+		 &peer->endpoint.addr, (int)(KEEPALIVE_TIMEOUT + REKEY_TIMEOUT));
+	/* We clear the endpoint address src address, in case this is the cause
+	 * of trouble.
+	 */
+	awg_socket_clear_peer_endpoint_src(peer);
+	awg_packet_send_queued_handshake_initiation(peer, false);
+}
+
+static void awg_expired_zero_key_material(struct timer_list *timer)
+{
+	struct awg_peer *peer = from_timer(peer, timer,
+						  timer_zero_key_material);
+
+	rcu_read_lock_bh();
+	if (!READ_ONCE(peer->is_dead)) {
+		awg_peer_get(peer);
+		if (!queue_work(peer->device->handshake_send_wq,
+				&peer->clear_peer_work))
+			/* If the work was already on the queue, we want to drop
+			 * the extra reference.
+			 */
+			awg_peer_put(peer);
+	}
+	rcu_read_unlock_bh();
+}
+
+static void awg_queued_expired_zero_key_material(struct work_struct *work)
+{
+	struct awg_peer *peer = container_of(work, struct awg_peer,
+					    clear_peer_work);
+
+	pr_debug("%s: Zeroing out all keys for peer %llu (%pISpfsc), since we haven't received a new one in %d seconds\n",
+		 peer->device->dev->name, peer->internal_id,
+		 &peer->endpoint.addr, (int)REJECT_AFTER_TIME * 3);
+	awg_noise_handshake_clear(&peer->handshake);
+	awg_noise_keypairs_clear(&peer->keypairs);
+	awg_peer_put(peer);
+}
+
+static void awg_expired_send_persistent_keepalive(struct timer_list *timer)
+{
+	struct awg_peer *peer = from_timer(peer, timer,
+						  timer_persistent_keepalive);
+
+	if (likely(peer->persistent_keepalive_interval))
+		awg_packet_send_keepalive(peer);
+}
+
+/* Should be called after an authenticated data packet is sent. */
+void awg_timers_data_sent(struct awg_peer *peer)
+{
+	u16 keepalive_timeout = !u16_range_is_zero(peer->device->keepalive_timeout) ?
+		u16_range_hi(peer->device->keepalive_timeout) : KEEPALIVE_TIMEOUT,
+		rekey_timeout = !u16_range_is_zero(peer->device->rekey_timeout) ?
+		u16_range_pick_one(peer->device->rekey_timeout) : REKEY_TIMEOUT;
+
+	if (!timer_pending(&peer->timer_new_handshake))
+		mod_peer_timer(peer, &peer->timer_new_handshake,
+			jiffies + (keepalive_timeout + rekey_timeout) * HZ +
+			get_random_u32_below(REKEY_TIMEOUT_JITTER_MAX_JIFFIES));
+}
+
+/* Should be called after an authenticated data packet is received. */
+void awg_timers_data_received(struct awg_peer *peer)
+{
+	u16 timeout = !u16_range_is_zero(peer->device->keepalive_timeout) ?
+		u16_range_pick_one(peer->device->keepalive_timeout) : KEEPALIVE_TIMEOUT;
+
+	if (likely(netif_running(peer->device->dev))) {
+		if (!timer_pending(&peer->timer_send_keepalive))
+			mod_peer_timer(peer, &peer->timer_send_keepalive,
+				       jiffies + timeout * HZ);
+		else
+			peer->timer_need_another_keepalive = true;
+	}
+}
+
+/* Should be called after any type of authenticated packet is sent, whether
+ * keepalive, data, or handshake.
+ */
+void awg_timers_any_authenticated_packet_sent(struct awg_peer *peer)
+{
+	timer_delete(&peer->timer_send_keepalive);
+}
+
+/* Should be called after any type of authenticated packet is received, whether
+ * keepalive, data, or handshake.
+ */
+void awg_timers_any_authenticated_packet_received(struct awg_peer *peer)
+{
+	timer_delete(&peer->timer_new_handshake);
+}
+
+/* Should be called after a handshake initiation message is sent. */
+void awg_timers_handshake_initiated(struct awg_peer *peer)
+{
+	u16 timeout = !u16_range_is_zero(peer->device->rekey_timeout) ?
+		u16_range_pick_one(peer->device->rekey_timeout) : REKEY_TIMEOUT;
+
+	mod_peer_timer(peer, &peer->timer_retransmit_handshake,
+		       jiffies + timeout * HZ +
+		       get_random_u32_below(REKEY_TIMEOUT_JITTER_MAX_JIFFIES));
+}
+
+/* Should be called after a handshake response message is received and processed
+ * or when getting key confirmation via the first data message.
+ */
+void awg_timers_handshake_complete(struct awg_peer *peer)
+{
+	timer_delete(&peer->timer_retransmit_handshake);
+	peer->timer_handshake_attempts = 0;
+	peer->max_handshake_attempts = !u16_range_is_zero(peer->device->max_handshake_attempts) ? u16_range_pick_one(peer->device->max_handshake_attempts) : MAX_TIMER_HANDSHAKES;
+	peer->sent_lastminute_handshake = false;
+	ktime_get_real_ts64(&peer->walltime_last_handshake);
+}
+
+/* Should be called after an ephemeral key is created, which is before sending a
+ * handshake response or after receiving a handshake response.
+ */
+void awg_timers_session_derived(struct awg_peer *peer)
+{
+	u16 timeout = !u16_range_is_zero(peer->device->reject_after_time) ?
+		u16_range_pick_one(peer->device->reject_after_time) : REJECT_AFTER_TIME;
+
+	mod_peer_timer(peer, &peer->timer_zero_key_material,
+		       jiffies + timeout * 3 * HZ);
+}
+
+/* Should be called before a packet with authentication, whether
+ * keepalive, data, or handshakem is sent, or after one is received.
+ */
+void awg_timers_any_authenticated_packet_traversal(struct awg_peer *peer)
+{
+	if (!u16_range_is_zero(peer->persistent_keepalive_interval))
+		mod_peer_timer(peer, &peer->timer_persistent_keepalive,
+			jiffies + u16_range_pick_one(peer->persistent_keepalive_interval) * HZ);
+}
+
+void awg_timers_init(struct awg_peer *peer)
+{
+	timer_setup(&peer->timer_retransmit_handshake,
+		    awg_expired_retransmit_handshake, 0);
+	timer_setup(&peer->timer_send_keepalive, awg_expired_send_keepalive, 0);
+	timer_setup(&peer->timer_new_handshake, awg_expired_new_handshake, 0);
+	timer_setup(&peer->timer_zero_key_material,
+		    awg_expired_zero_key_material, 0);
+	timer_setup(&peer->timer_persistent_keepalive,
+		    awg_expired_send_persistent_keepalive, 0);
+	INIT_WORK(&peer->clear_peer_work, awg_queued_expired_zero_key_material);
+	peer->timer_handshake_attempts = 0;
+	peer->max_handshake_attempts = !u16_range_is_zero(peer->device->max_handshake_attempts) ? u16_range_pick_one(peer->device->max_handshake_attempts) : MAX_TIMER_HANDSHAKES;
+	peer->sent_lastminute_handshake = false;
+	peer->timer_need_another_keepalive = false;
+}
+
+void awg_timers_stop(struct awg_peer *peer)
+{
+	timer_delete_sync(&peer->timer_retransmit_handshake);
+	timer_delete_sync(&peer->timer_send_keepalive);
+	timer_delete_sync(&peer->timer_new_handshake);
+	timer_delete_sync(&peer->timer_zero_key_material);
+	timer_delete_sync(&peer->timer_persistent_keepalive);
+	flush_work(&peer->clear_peer_work);
+}
