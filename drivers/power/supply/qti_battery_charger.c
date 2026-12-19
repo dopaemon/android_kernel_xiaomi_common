@@ -35,6 +35,12 @@ static int blank_state = 1, sec_blank_state = 1;
 
 #include "qti_battery_charger.h"
 
+/* Keep the existing mAh/minute conversion for the Waipio firmware. */
+static bool fix_battery_usage = true;
+module_param(fix_battery_usage, bool, 0444);
+MODULE_PARM_DESC(fix_battery_usage,
+		 "Convert charge counter and time to full from mAh and minutes");
+
 ATOMIC_NOTIFIER_HEAD(pen_charge_state_notifier);
 ATOMIC_NOTIFIER_HEAD(current_battery_level_notifier);
 
@@ -1456,11 +1462,18 @@ static int battery_psy_get_prop(struct power_supply *psy,
 			pval->intval = POWER_SUPPLY_STATUS_DISCHARGING;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-		pval->intval = pst->prop[prop_id] * 1000;
+		pval->intval = pst->prop[prop_id];
+		if (fix_battery_usage) {
+			if (pst->prop[prop_id] > INT_MAX / 1000)
+				return -ERANGE;
+			pval->intval *= 1000;
+		}
 		break;
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_AVG:
-		pval->intval = (pst->prop[prop_id] * 60) > 65535 ?
-			-1 : (pst->prop[prop_id] * 60);
+		pval->intval = pst->prop[prop_id];
+		if (fix_battery_usage)
+			pval->intval = pst->prop[prop_id] > U16_MAX / 60 ?
+				-1 : pval->intval * 60;
 		break;
 	default:
 		pval->intval = pst->prop[prop_id];
