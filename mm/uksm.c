@@ -1313,16 +1313,17 @@ static inline int get_mergeable_page_lock_mmap(struct rmap_item *item)
 		goto failout_up;
 
 	page = item->page;
-	folio = page_folio(page);
 
 	rcu_read_lock();
-	if (!get_page_unless_zero(page)) {
+	/* The unstable tree keeps a page pointer, not a reference. */
+	folio = folio_get_nontail_page(page);
+	if (!folio) {
 		rcu_read_unlock();
 		goto failout_up;
 	}
 
-	/* No need to consider huge page here. */
-	if (item->slot->vma->anon_vma != folio_anon_vma(folio) ||
+	if (folio_test_large(folio) || !folio_test_anon(folio) ||
+	    item->slot->vma->anon_vma != folio_anon_vma(folio) ||
 	    vma_page_address(page, item->slot->vma) != get_rmap_addr(item)) {
 		/*
 		 * TODO:
@@ -1884,14 +1885,8 @@ static int try_to_merge_with_uksm_page(struct rmap_item *rmap_item,
 	if (!trylock_page(page))
 		goto out;
 
-	if (!PageAnon(page) || !PageKsm(kpage))
+	if (!PageAnon(page) || PageCompound(page) || !PageKsm(kpage))
 		goto out_unlock;
-
-	if (PageTransCompound(page)) {
-		err = split_huge_page(page);
-		if (err)
-			goto out_unlock;
-	}
 
 	/*
 	 * If this anonymous page is mapped only here, its pte may need
@@ -2007,7 +2002,8 @@ static int try_to_merge_two_pages(struct rmap_item *rmap_item,
 	struct address_space *saved_mapping;
 
 
-	if (rmap_item->page == tree_rmap_item->page)
+	/* Check both pinned candidates before changing either mapping. */
+	if (page == tree_page || PageCompound(page) || PageCompound(tree_page))
 		goto out;
 
 	if (!trylock_page(page))
@@ -2015,12 +2011,6 @@ static int try_to_merge_two_pages(struct rmap_item *rmap_item,
 
 	if (!PageAnon(page))
 		goto out_unlock;
-
-	if (PageTransCompound(page)) {
-		err = split_huge_page(page);
-		if (err)
-			goto out_unlock;
-	}
 
 	if (write_protect_page(vma1, page_folio(page), &wprt_pte1, &orig_pte1) != 0) {
 		unlock_page(page);
@@ -2046,14 +2036,6 @@ static int try_to_merge_two_pages(struct rmap_item *rmap_item,
 	if (!PageAnon(tree_page)) {
 		unlock_page(tree_page);
 		goto restore_out;
-	}
-
-	if (PageTransCompound(tree_page)) {
-		err = split_huge_page(tree_page);
-		if (err) {
-			unlock_page(tree_page);
-			goto restore_out;
-		}
 	}
 
 	if (write_protect_page(vma2, page_folio(tree_page), &wprt_pte2, &orig_pte2) != 0) {
@@ -2989,14 +2971,8 @@ int cmp_and_merge_zero_page(struct vm_area_struct *vma, struct page *page)
 	if (!trylock_page(page))
 		goto out;
 
-	if (!PageAnon(page))
+	if (!PageAnon(page) || PageCompound(page))
 		goto out_unlock;
-
-	if (PageTransCompound(page)) {
-		err = split_huge_page(page);
-		if (err)
-			goto out_unlock;
-	}
 
 	if (write_protect_page(vma, page_folio(page), &orig_pte, 0) == 0) {
 		if (is_page_full_zero(page))
@@ -3522,7 +3498,8 @@ static struct rmap_item *get_next_rmap_item(struct vma_slot *slot, u32 *hash)
 	if (IS_ERR_OR_NULL(page))
 		goto nopage;
 
-	if (!PageAnon(page))
+	/* Never hash or split an anonymous large folio, even if PTE-mapped. */
+	if (!PageAnon(page) || folio_test_large(page_folio(page)))
 		goto putpage;
 
 	/*check is zero_page pfn or uksm_zero_page*/
