@@ -555,7 +555,9 @@ static unsigned int uksm_max_cpu_percentage;
 
 static int uksm_cpu_governor;
 
-static char *uksm_cpu_governor_str[5] = { "full", "medium", "low", "quiet", "android" };
+static const char * const uksm_cpu_governor_str[] = {
+	"full", "medium", "low", "quiet", "android",
+};
 
 struct uksm_cpu_preset_s {
 	int cpu_ratio[SCAN_LADDER_SIZE];
@@ -4513,9 +4515,9 @@ static noinline void uksm_calc_scan_pages(void)
 
 	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
 		ratio = rung_real_ratio(ladder[i].cpu_ratio);
-		ladder[i].pages_to_scan = cpu_ratio_to_nsec(ratio) /
-					per_page;
-		BUG_ON(!ladder[i].pages_to_scan);
+		/* A custom ladder may have a smaller ratio than rung zero. */
+		ladder[i].pages_to_scan = max_t(unsigned long, 1,
+						cpu_ratio_to_nsec(ratio) / per_page);
 		uksm_calc_rung_step(&ladder[i], per_page, ratio);
 	}
 }
@@ -4873,7 +4875,7 @@ rm_slot:
 
 static int ksmd_should_run(void)
 {
-	return uksm_run & UKSM_RUN_MERGE;
+	return READ_ONCE(uksm_run) & UKSM_RUN_MERGE;
 }
 
 static int uksm_scan_thread(void *nothing)
@@ -5115,7 +5117,9 @@ static ssize_t max_cpu_percentage_store(struct kobject *kobj,
 	else if (max_cpu_percentage < 1)
 		max_cpu_percentage = 1;
 
+	mutex_lock(&uksm_thread_mutex);
 	uksm_max_cpu_percentage = max_cpu_percentage;
+	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
 }
@@ -5135,11 +5139,13 @@ static ssize_t sleep_millisecs_store(struct kobject *kobj,
 	int err;
 
 	err = kstrtoul(buf, 10, &msecs);
-	if (err || msecs > MSEC_PER_SEC * 60)
+	if (err || !msecs || msecs > MSEC_PER_SEC * 60)
 		return -EINVAL;
 
+	mutex_lock(&uksm_thread_mutex);
 	uksm_sleep_jiffies = msecs_to_jiffies(msecs);
 	uksm_sleep_saved = uksm_sleep_jiffies;
+	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
 }
@@ -5149,17 +5155,17 @@ UKSM_ATTR(sleep_millisecs);
 static ssize_t cpu_governor_show(struct kobject *kobj,
 				  struct kobj_attribute *attr, char *buf)
 {
-	int n = sizeof(uksm_cpu_governor_str) / sizeof(char *);
+	int governor = READ_ONCE(uksm_cpu_governor);
 	int i;
 
 	buf[0] = '\0';
-	for (i = 0; i < n ; i++) {
-		if (uksm_cpu_governor == i)
+	for (i = 0; i < ARRAY_SIZE(uksm_cpu_governor_str); i++) {
+		if (governor == i)
 			strcat(buf, "[");
 
 		strcat(buf, uksm_cpu_governor_str[i]);
 
-		if (uksm_cpu_governor == i)
+		if (governor == i)
 			strcat(buf, "]");
 
 		strcat(buf, " ");
@@ -5189,20 +5195,17 @@ static ssize_t cpu_governor_store(struct kobject *kobj,
 				   struct kobj_attribute *attr,
 				   const char *buf, size_t count)
 {
-	int n = sizeof(uksm_cpu_governor_str) / sizeof(char *);
+	int n;
 
-	for (n--; n >= 0 ; n--) {
-		if (!strncmp(buf, uksm_cpu_governor_str[n],
-			     strlen(uksm_cpu_governor_str[n])))
-			break;
-	}
-
+	n = sysfs_match_string(uksm_cpu_governor_str, buf);
 	if (n < 0)
-		return -EINVAL;
-	else
-		uksm_cpu_governor = n;
+		return n;
 
+	mutex_lock(&uksm_thread_mutex);
+	WRITE_ONCE(uksm_cpu_governor, n);
 	init_performance_values();
+	uksm_calc_scan_pages();
+	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
 }
@@ -5211,7 +5214,7 @@ UKSM_ATTR(cpu_governor);
 static ssize_t run_show(struct kobject *kobj, struct kobj_attribute *attr,
 			char *buf)
 {
-	return sprintf(buf, "%u\n", uksm_run);
+	return sprintf(buf, "%u\n", READ_ONCE(uksm_run));
 }
 
 static ssize_t run_store(struct kobject *kobj, struct kobj_attribute *attr,
@@ -5227,8 +5230,7 @@ static ssize_t run_store(struct kobject *kobj, struct kobj_attribute *attr,
 		return -EINVAL;
 
 	mutex_lock(&uksm_thread_mutex);
-	if (uksm_run != flags)
-		uksm_run = flags;
+	WRITE_ONCE(uksm_run, flags);
 	mutex_unlock(&uksm_thread_mutex);
 
 	if (flags & UKSM_RUN_MERGE)
@@ -5291,6 +5293,7 @@ static ssize_t cpu_ratios_show(struct kobject *kobj,
 	struct scan_rung *rung;
 	char *p = buf;
 
+	mutex_lock(&uksm_thread_mutex);
 	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
 		rung = &uksm_scan_ladder[i];
 
@@ -5303,6 +5306,7 @@ static ssize_t cpu_ratios_show(struct kobject *kobj,
 		p += size;
 	}
 
+	mutex_unlock(&uksm_thread_mutex);
 	*p++ = '\n';
 	*p = '\0';
 
@@ -5310,54 +5314,47 @@ static ssize_t cpu_ratios_show(struct kobject *kobj,
 }
 
 static ssize_t cpu_ratios_store(struct kobject *kobj,
-				      struct kobj_attribute *attr,
-				      const char *buf, size_t count)
+				struct kobj_attribute *attr,
+				const char *buf, size_t count)
 {
-	int i, cpuratios[SCAN_LADDER_SIZE], err;
-	unsigned long value;
-	struct scan_rung *rung;
-	char *p, *end = NULL;
+	int ratios[SCAN_LADDER_SIZE], argc, i;
+	ssize_t ret = -EINVAL;
+	char **args;
 
-	p = kzalloc(count, GFP_KERNEL);
-	if (!p)
+	args = argv_split(GFP_KERNEL, buf, &argc);
+	if (!args)
 		return -ENOMEM;
+	if (argc != SCAN_LADDER_SIZE)
+		goto out;
 
-	memcpy(p, buf, count);
+	for (i = 0; i < argc; i++) {
+		const char *arg = args[i];
+		bool relative = str_has_prefix(arg, "MAX/");
+		unsigned int value;
 
-	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
-		if (i != SCAN_LADDER_SIZE - 1) {
-			end = strchr(p, ' ');
-			if (!end)
-				return -EINVAL;
+		if (relative)
+			arg += strlen("MAX/");
+		if (kstrtouint(arg, 10, &value) || !value ||
+		    value > TIME_RATIO_SCALE)
+			goto out;
 
-			*end = '\0';
-		}
-
-		if (strstr(p, "MAX/")) {
-			p = strchr(p, '/') + 1;
-			err = kstrtoul(p, 10, &value);
-			if (err || value > TIME_RATIO_SCALE || !value)
-				return -EINVAL;
-
-			cpuratios[i] = -(int) (TIME_RATIO_SCALE / value);
-		} else {
-			err = kstrtoul(p, 10, &value);
-			if (err || value > TIME_RATIO_SCALE || !value)
-				return -EINVAL;
-
-			cpuratios[i] = value;
-		}
-
-		p = end + 1;
+		/* Absolute ratios must leave a nonzero sleep fraction. */
+		if (!relative && value == TIME_RATIO_SCALE)
+			goto out;
+		if (relative)
+			ratios[i] = -(int)(TIME_RATIO_SCALE / value);
+		else
+			ratios[i] = value;
 	}
 
-	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
-		rung = &uksm_scan_ladder[i];
-
-		rung->cpu_ratio = cpuratios[i];
-	}
-
-	return count;
+	mutex_lock(&uksm_thread_mutex);
+	for (i = 0; i < argc; i++)
+		uksm_scan_ladder[i].cpu_ratio = ratios[i];
+	mutex_unlock(&uksm_thread_mutex);
+	ret = count;
+out:
+	argv_free(args);
+	return ret;
 }
 UKSM_ATTR(cpu_ratios);
 
@@ -5368,12 +5365,14 @@ static ssize_t eval_intervals_show(struct kobject *kobj,
 	struct scan_rung *rung;
 	char *p = buf;
 
+	mutex_lock(&uksm_thread_mutex);
 	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
 		rung = &uksm_scan_ladder[i];
 		size = sprintf(p, "%u ", rung->cover_msecs);
 		p += size;
 	}
 
+	mutex_unlock(&uksm_thread_mutex);
 	*p++ = '\n';
 	*p = '\0';
 
@@ -5381,49 +5380,31 @@ static ssize_t eval_intervals_show(struct kobject *kobj,
 }
 
 static ssize_t eval_intervals_store(struct kobject *kobj,
-				      struct kobj_attribute *attr,
-				      const char *buf, size_t count)
+				    struct kobj_attribute *attr,
+				    const char *buf, size_t count)
 {
-	int i, err;
-	unsigned long values[SCAN_LADDER_SIZE];
-	struct scan_rung *rung;
-	char *p, *end = NULL;
-	ssize_t ret = count;
+	unsigned int values[SCAN_LADDER_SIZE];
+	ssize_t ret = -EINVAL;
+	int argc, i;
+	char **args;
 
-	p = kzalloc(count + 2, GFP_KERNEL);
-	if (!p)
+	args = argv_split(GFP_KERNEL, buf, &argc);
+	if (!args)
 		return -ENOMEM;
+	if (argc != SCAN_LADDER_SIZE)
+		goto out;
 
-	memcpy(p, buf, count);
-
-	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
-		if (i != SCAN_LADDER_SIZE - 1) {
-			end = strchr(p, ' ');
-			if (!end) {
-				ret = -EINVAL;
-				goto out;
-			}
-
-			*end = '\0';
-		}
-
-		err = kstrtoul(p, 10, &values[i]);
-		if (err) {
-			ret = -EINVAL;
+	for (i = 0; i < argc; i++)
+		if (kstrtouint(args[i], 10, &values[i]))
 			goto out;
-		}
 
-		p = end + 1;
-	}
-
-	for (i = 0; i < SCAN_LADDER_SIZE; i++) {
-		rung = &uksm_scan_ladder[i];
-
-		rung->cover_msecs = values[i];
-	}
-
+	mutex_lock(&uksm_thread_mutex);
+	for (i = 0; i < argc; i++)
+		uksm_scan_ladder[i].cover_msecs = values[i];
+	mutex_unlock(&uksm_thread_mutex);
+	ret = count;
 out:
-	kfree(p);
+	argv_free(args);
 	return ret;
 }
 UKSM_ATTR(eval_intervals);
