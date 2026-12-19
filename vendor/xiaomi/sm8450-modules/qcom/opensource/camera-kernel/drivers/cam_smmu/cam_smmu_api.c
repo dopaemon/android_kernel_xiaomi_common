@@ -104,6 +104,7 @@ struct region_buf_info {
 	struct dma_buf *buf;
 	struct dma_buf_attachment *attach;
 	struct sg_table *table;
+	size_t mapped_len;
 };
 
 struct cam_smmu_monitor {
@@ -1912,7 +1913,7 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 	struct cam_smmu_region_info *region_info = NULL;
 	bool *is_buf_allocated;
 	bool region_supported;
-	size_t size = 0;
+	ssize_t size;
 	int idx;
 	int rc = 0;
 	int prot = 0;
@@ -1968,18 +1969,19 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 		return rc;
 	}
 
-	if (IS_ERR_OR_NULL(buf)) {
-		rc = PTR_ERR(buf);
-		CAM_ERR(CAM_SMMU,
-			"Error: dma get buf failed. rc = %d", rc);
+	if (IS_ERR_OR_NULL(buf) || !buf->size || buf->size > region_info->iova_len) {
+		rc = IS_ERR(buf) ? PTR_ERR(buf) : -EINVAL;
+		CAM_ERR(CAM_SMMU, "Invalid DMA buffer for region %d", region);
 		goto err_out;
 	}
 
+	/* The memory manager keeps its own reference through CPU unmap. */
+	get_dma_buf(buf);
 	buf_info->buf = buf;
 	buf_info->attach = dma_buf_attach(buf_info->buf,
 		cb_info->dev);
 	if (IS_ERR_OR_NULL(buf_info->attach)) {
-		rc = PTR_ERR(buf_info->attach);
+		rc = buf_info->attach ? PTR_ERR(buf_info->attach) : -ENOMEM;
 		CAM_ERR(CAM_SMMU, "Error: dma buf attach failed");
 		goto err_put;
 	}
@@ -1987,7 +1989,7 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 	buf_info->table = cam_compat_dmabuf_map_attach(buf_info->attach,
 		DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(buf_info->table)) {
-		rc = PTR_ERR(buf_info->table);
+		rc = buf_info->table ? PTR_ERR(buf_info->table) : -ENOMEM;
 		CAM_ERR(CAM_SMMU, "Error: dma buf map attachment failed");
 		goto err_detach;
 	}
@@ -2001,13 +2003,17 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 		buf_info->table->sgl,
 		buf_info->table->orig_nents,
 		prot);
-	if (region_info->iova_len < size) {
-		CAM_ERR(CAM_SMMU,
-			"IOMMU mapping failed for size=%zu available iova_len=%zu",
-			size, region_info->iova_len);
+	if (size <= 0 || size != buf->size) {
+		CAM_ERR(CAM_SMMU, "IOMMU mapped %zd bytes, expected %zu",
+			size, buf->size);
+		if (size > 0)
+			iommu_unmap(cb_info->domain, region_info->iova_start, size);
+		rc = size < 0 ? size : -EIO;
 		goto err_unmap_sg;
 	}
 
+	/* The firmware queues can occupy only part of the reserved IOVA window. */
+	buf_info->mapped_len = size;
 	*is_buf_allocated = true;
 	*iova = (uint32_t)region_info->iova_start;
 	/* Assign size mapped */
@@ -2025,6 +2031,7 @@ err_detach:
 		buf_info->attach);
 err_put:
 	dma_buf_put(buf_info->buf);
+	memset(buf_info, 0, sizeof(*buf_info));
 err_out:
 	mutex_unlock(&cb_info->lock);
 	return rc;
@@ -2091,17 +2098,17 @@ int cam_smmu_release_buf_region(enum cam_smmu_region_id region,
 
 	size = iommu_unmap(cb_info->domain,
 		region_info->iova_start,
-		region_info->iova_len);
-	if (size != region_info->iova_len) {
+		buf_info->mapped_len);
+	if (size != buf_info->mapped_len) {
 		CAM_ERR(CAM_SMMU, "Failed: Unmapped = %zu, requested = %zu",
-			size,
-			region_info->iova_len);
+			size, buf_info->mapped_len);
 	}
 
 	cam_compat_dmabuf_unmap_attach(buf_info->attach,
 		buf_info->table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(buf_info->buf, buf_info->attach);
 	dma_buf_put(buf_info->buf);
+	memset(buf_info, 0, sizeof(*buf_info));
 	*is_buf_allocated = false;
 	mutex_unlock(&cb_info->lock);
 
@@ -2117,7 +2124,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	struct dma_buf_attachment *attach = NULL;
 	struct sg_table *table = NULL;
 	struct iommu_domain *domain;
-	size_t size = 0;
+	ssize_t size = 0;
 	unsigned long iova = 0;
 	int rc = 0;
 	struct timespec64 ts1, ts2;
@@ -2125,7 +2132,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	int prot = 0;
 
 	if (IS_ERR_OR_NULL(buf)) {
-		rc = PTR_ERR(buf);
+		rc = buf ? PTR_ERR(buf) : -EINVAL;
 		CAM_ERR(CAM_SMMU,
 			"Error: dma get buf failed. rc = %d", rc);
 		goto err_out;
@@ -2142,7 +2149,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 
 	attach = dma_buf_attach(buf, iommu_cb_set.cb_info[idx].dev);
 	if (IS_ERR_OR_NULL(attach)) {
-		rc = PTR_ERR(attach);
+		rc = attach ? PTR_ERR(attach) : -ENOMEM;
 		CAM_ERR(CAM_SMMU, "Error: dma buf attach failed");
 		goto err_out;
 	}
@@ -2150,7 +2157,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	if (region_id == CAM_SMMU_REGION_SHARED) {
 		table = cam_compat_dmabuf_map_attach(attach, dma_dir);
 		if (IS_ERR_OR_NULL(table)) {
-			rc = PTR_ERR(table);
+			rc = table ? PTR_ERR(table) : -ENOMEM;
 			CAM_ERR(CAM_SMMU, "Error: dma map attachment failed");
 			goto err_detach;
 		}
@@ -2158,6 +2165,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		domain = iommu_cb_set.cb_info[idx].domain;
 		if (!domain) {
 			CAM_ERR(CAM_SMMU, "CB has no domain set");
+			rc = -ENODEV;
 			goto err_unmap_sg;
 		}
 
@@ -2178,29 +2186,24 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		size = cam_iommu_map_sg(domain, iova, table->sgl, table->orig_nents,
 				prot);
 
-		if (size < 0) {
-			CAM_ERR(CAM_SMMU, "IOMMU mapping failed");
-			rc = cam_smmu_free_iova(iova,
-				size, iommu_cb_set.cb_info[idx].handle);
-			if (rc)
+		if (size <= 0) {
+			CAM_ERR(CAM_SMMU, "IOMMU mapping failed: %zd", size);
+			if (cam_smmu_free_iova(iova, *len_ptr,
+				iommu_cb_set.cb_info[idx].handle))
 				CAM_ERR(CAM_SMMU, "IOVA free failed");
-			rc = -ENOMEM;
+			rc = size < 0 ? size : -EIO;
 			goto err_unmap_sg;
-		} else {
-			CAM_DBG(CAM_SMMU,
-				"iommu_map_sg returned iova=%pK, size=%zu",
-				iova, size);
-			*paddr_ptr = iova;
-			*len_ptr = size;
 		}
-		iommu_cb_set.cb_info[idx].shared_mapping_size += *len_ptr;
+		CAM_DBG(CAM_SMMU, "iommu_map_sg mapped %zd bytes", size);
+		*paddr_ptr = iova;
+		*len_ptr = size;
 	} else if (region_id == CAM_SMMU_REGION_IO) {
 		if (!dis_delayed_unmap)
 			attach->dma_map_attrs |= DMA_ATTR_DELAYED_UNMAP;
 
 		table = cam_compat_dmabuf_map_attach(attach, dma_dir);
 		if (IS_ERR_OR_NULL(table)) {
-			rc = PTR_ERR(table);
+			rc = table ? PTR_ERR(table) : -ENOMEM;
 			CAM_ERR(CAM_SMMU,
 				"Error: dma map attachment failed, size=%zu",
 				buf->size);
@@ -2209,7 +2212,6 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 
 		*paddr_ptr = sg_dma_address(table->sgl);
 		*len_ptr = (size_t)buf->size;
-		iommu_cb_set.cb_info[idx].io_mapping_size += *len_ptr;
 	} else {
 		CAM_ERR(CAM_SMMU, "Error: Wrong region id passed");
 		rc = -EINVAL;
@@ -2272,20 +2274,19 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		*paddr_ptr, *len_ptr);
 
 	/* Unmap the mapping in dma region as this is not used anyway */
-	if (region_id == CAM_SMMU_REGION_SHARED)
+	if (region_id == CAM_SMMU_REGION_SHARED) {
 		cam_compat_dmabuf_unmap_attach(attach, table, dma_dir);
+		iommu_cb_set.cb_info[idx].shared_mapping_size += *len_ptr;
+	} else {
+		iommu_cb_set.cb_info[idx].io_mapping_size += *len_ptr;
+	}
 
 	return 0;
 
 err_alloc:
 	if (region_id == CAM_SMMU_REGION_SHARED) {
-		cam_smmu_free_iova(iova,
-			size,
-			iommu_cb_set.cb_info[idx].handle);
-
-		iommu_unmap(iommu_cb_set.cb_info[idx].domain,
-			*paddr_ptr,
-			*len_ptr);
+		iommu_unmap(domain, iova, size);
+		cam_smmu_free_iova(iova, size, iommu_cb_set.cb_info[idx].handle);
 	}
 err_unmap_sg:
 	cam_compat_dmabuf_unmap_attach(attach, table, dma_dir);
