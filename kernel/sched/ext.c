@@ -10,6 +10,7 @@
 #ifndef __GENKSYMS__
 #include <linux/rhashtable.h>
 #endif
+#include <linux/kobject.h>
 
 DEFINE_PER_CPU(struct scx_rq, scx_runqueues);
 
@@ -103,6 +104,9 @@ static bool scx_switching_all;
 DEFINE_STATIC_KEY_FALSE(__scx_switched_all);
 
 static struct sched_ext_ops scx_ops;
+/* Identity of the registered struct_ops map, protected by scx_ops_enable_mutex. */
+static const struct sched_ext_ops *scx_ops_owner;
+static atomic64_t scx_enable_seq = ATOMIC64_INIT(0);
 static bool scx_warned_zero_slice;
 
 static DEFINE_STATIC_KEY_FALSE(scx_ops_enq_last);
@@ -437,10 +441,10 @@ static struct task_struct *scx_task_iter_next(struct scx_task_iter *iter)
 }
 
 /**
- * scx_task_iter_next_filtered - Next non-idle task
+ * scx_task_iter_next_filtered - Next task eligible for class changes
  * @iter: iterator to walk
  *
- * Visit the next non-idle task. See scx_task_iter_init() for details.
+ * Skip idle and stopper tasks. See scx_task_iter_init() for details.
  */
 static struct task_struct *
 scx_task_iter_next_filtered(struct scx_task_iter *iter)
@@ -448,6 +452,11 @@ scx_task_iter_next_filtered(struct scx_task_iter *iter)
 	struct task_struct *p;
 
 	while ((p = scx_task_iter_next(iter))) {
+#ifdef CONFIG_SMP
+		/* A stopper looks like FIFO but must never move to the RT class. */
+		if (p->sched_class == &stop_sched_class)
+			continue;
+#endif
 		/*
 		 * is_idle_task() tests %PF_IDLE which may not be set for CPUs
 		 * which haven't yet been onlined. Test sched_class directly.
@@ -459,10 +468,10 @@ scx_task_iter_next_filtered(struct scx_task_iter *iter)
 }
 
 /**
- * scx_task_iter_next_filtered_locked - Next non-idle task with its rq locked
+ * scx_task_iter_next_filtered_locked - Next eligible task with its rq locked
  * @iter: iterator to walk
  *
- * Visit the next non-idle task with its rq lock held. See scx_task_iter_init()
+ * Visit the next eligible task with its rq lock held. See scx_task_iter_init()
  * for details.
  */
 static struct task_struct *
@@ -936,11 +945,10 @@ static void watchdog_unwatch_task(struct task_struct *p, bool reset_timeout)
 		p->scx->flags |= SCX_TASK_WATCHDOG_RESET;
 }
 
-static void enqueue_task_scx(struct rq *rq, struct task_struct *p, int enq_flags)
+static void enqueue_task_scx(struct rq *rq, struct task_struct *p, int flags)
 {
+	u64 enq_flags = (u32)flags | rq->scx->extra_enq_flags;
 	int sticky_cpu = p->scx->sticky_cpu;
-
-	enq_flags |= rq->scx->extra_enq_flags;
 
 	if (sticky_cpu >= 0)
 		p->scx->sticky_cpu = -1;
@@ -2204,7 +2212,7 @@ static void scx_watchdog_workfn(struct work_struct *work)
 		cond_resched();
 	}
 	queue_delayed_work(system_unbound_wq, to_delayed_work(work),
-			   scx_watchdog_timeout / 2);
+			   max(1UL, scx_watchdog_timeout / 2));
 }
 
 static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
@@ -2959,8 +2967,6 @@ static void scx_ops_disable_workfn(struct kthread_work *work)
 			break;
 	}
 
-	cancel_delayed_work_sync(&scx_watchdog_work);
-
 	switch (kind) {
 	case SCX_EXIT_UNREG:
 		reason = "BPF scheduler unregistered";
@@ -3055,6 +3061,8 @@ forward_progress_guaranteed:
 	 * disable ops.
 	 */
 	mutex_lock(&scx_ops_enable_mutex);
+	/* Serialize cancellation with the initial queueing during enable. */
+	cancel_delayed_work_sync(&scx_watchdog_work);
 
 	static_branch_disable(&__scx_switched_all);
 	WRITE_ONCE(scx_switching_all, false);
@@ -3120,6 +3128,7 @@ forward_progress_guaranteed:
 		SCX_CALL_OP(SCX_KF_UNLOCKED, exit, ei);
 
 	memset(&scx_ops, 0, sizeof(scx_ops));
+	scx_ops_owner = NULL;
 
 	rhashtable_walk_enter(&dsq_hash, &rht_iter);
 	do {
@@ -3136,10 +3145,9 @@ forward_progress_guaranteed:
 	scx_dsp_buf = NULL;
 	scx_dsp_max_batch = 0;
 
-	mutex_unlock(&scx_ops_enable_mutex);
-
 	WARN_ON_ONCE(scx_ops_set_enable_state(SCX_OPS_DISABLED) !=
 		     SCX_OPS_DISABLING);
+	mutex_unlock(&scx_ops_enable_mutex);
 
 	scx_cgroup_config_knobs();
 }
@@ -3235,6 +3243,7 @@ static int scx_ops_enable(struct sched_ext_ops *ops)
 	 * disable path. Failure triggers full disabling from here on.
 	 */
 	scx_ops = *ops;
+	scx_ops_owner = ops;
 
 	WARN_ON_ONCE(scx_ops_set_enable_state(SCX_OPS_PREPPING) !=
 		     SCX_OPS_DISABLED);
@@ -3286,7 +3295,7 @@ static int scx_ops_enable(struct sched_ext_ops *ops)
 
 	scx_watchdog_timestamp = jiffies;
 	queue_delayed_work(system_unbound_wq, &scx_watchdog_work,
-			   scx_watchdog_timeout / 2);
+			   max(1UL, scx_watchdog_timeout / 2));
 
 	/*
 	 * Lock out forks, cgroup on/offlining and moves before opening the
@@ -3415,6 +3424,7 @@ static int scx_ops_enable(struct sched_ext_ops *ops)
 	if (scx_switch_all_req)
 		static_branch_enable_cpuslocked(&__scx_switched_all);
 
+	atomic64_inc(&scx_enable_seq);
 	cpus_read_unlock();
 	mutex_unlock(&scx_ops_enable_mutex);
 
@@ -3437,6 +3447,71 @@ err_disable:
 	kthread_flush_work(&scx_ops_disable_work);
 	return ret;
 }
+
+#ifdef CONFIG_SYSFS
+static ssize_t scx_state_show(struct kobject *kobj, struct kobj_attribute *attr,
+			      char *buf)
+{
+	return sysfs_emit(buf, "%s\n", scx_ops_enable_state_str[scx_ops_enable_state()]);
+}
+
+static ssize_t scx_enable_seq_show(struct kobject *kobj,
+				   struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%lld\n", atomic64_read(&scx_enable_seq));
+}
+
+static ssize_t scx_ops_show(struct kobject *kobj, struct kobj_attribute *attr,
+			    char *buf)
+{
+	ssize_t len;
+
+	mutex_lock(&scx_ops_enable_mutex);
+	len = sysfs_emit(buf, "%s\n", scx_ops.name);
+	mutex_unlock(&scx_ops_enable_mutex);
+	return len;
+}
+
+static struct kobj_attribute scx_state_attr = __ATTR(state, 0444, scx_state_show, NULL);
+static struct kobj_attribute scx_enable_seq_attr =
+	__ATTR(enable_seq, 0444, scx_enable_seq_show, NULL);
+static struct kobj_attribute scx_ops_attr = __ATTR(ops, 0444, scx_ops_show, NULL);
+
+static struct attribute *scx_attrs[] = {
+	&scx_state_attr.attr,
+	&scx_enable_seq_attr.attr,
+	NULL,
+};
+
+static struct attribute *scx_root_attrs[] = {
+	&scx_ops_attr.attr,
+	NULL,
+};
+
+static const struct attribute_group scx_group = { .attrs = scx_attrs };
+static const struct attribute_group scx_root_group = {
+	.name = "root",
+	.attrs = scx_root_attrs,
+};
+
+static int __init scx_sysfs_init(void)
+{
+	static const struct attribute_group *groups[] = {
+		&scx_group, &scx_root_group, NULL,
+	};
+	struct kobject *kobj;
+	int ret;
+
+	kobj = kobject_create_and_add("sched_ext", kernel_kobj);
+	if (!kobj)
+		return -ENOMEM;
+	ret = sysfs_create_groups(kobj, groups);
+	if (ret)
+		kobject_put(kobj);
+	return ret;
+}
+late_initcall(scx_sysfs_init);
+#endif
 
 #ifdef CONFIG_SCHED_DEBUG
 static int scx_debug_show(struct seq_file *m, void *v)
@@ -3603,8 +3678,16 @@ static int bpf_scx_reg(void *kdata)
 
 static void bpf_scx_unreg(void *kdata)
 {
-	scx_ops_disable(SCX_EXIT_UNREG);
-	kthread_flush_work(&scx_ops_disable_work);
+	bool active;
+
+	/* An aborted scheduler's link may outlive its replacement. */
+	mutex_lock(&scx_ops_enable_mutex);
+	active = scx_ops_owner == kdata;
+	if (active)
+		scx_ops_disable(SCX_EXIT_UNREG);
+	mutex_unlock(&scx_ops_enable_mutex);
+	if (active)
+		kthread_flush_work(&scx_ops_disable_work);
 }
 
 static int bpf_scx_init(struct btf *btf)
@@ -3938,7 +4021,7 @@ void __init init_sched_ext_class(void)
 #endif
 	scx_kick_cpus_pnt_seqs =
 		__alloc_percpu(sizeof(scx_kick_cpus_pnt_seqs[0]) *
-			       num_possible_cpus(),
+			       nr_cpu_ids,
 			       __alignof__(scx_kick_cpus_pnt_seqs[0]));
 	BUG_ON(!scx_kick_cpus_pnt_seqs);
 
@@ -3976,7 +4059,7 @@ __diag_ignore_all("-Wmissing-prototypes",
  * Switch all existing and future non-dl/rt tasks to SCX. This can only be
  * called from ops.init(), and actual switching is performed asynchronously.
  */
-void scx_bpf_switch_all(void)
+__bpf_kfunc void scx_bpf_switch_all(void)
 {
 	if (!scx_kf_allowed(SCX_KF_INIT))
 		return;
@@ -4001,7 +4084,7 @@ static const struct btf_kfunc_id_set scx_kfunc_set_init = {
  * Create a custom DSQ identified by @dsq_id. Can be called from ops.init(),
  * ops.prep_enable(), ops.cgroup_init() and ops.cgroup_prep_move().
  */
-s32 scx_bpf_create_dsq(u64 dsq_id, s32 node)
+__bpf_kfunc s32 scx_bpf_create_dsq(u64 dsq_id, s32 node)
 {
 	if (!scx_kf_allowed(SCX_KF_INIT | SCX_KF_SLEEPABLE))
 		return -EINVAL;
@@ -4096,7 +4179,7 @@ static void scx_dispatch_commit(struct task_struct *p, u64 dsq_id, u64 enq_flags
  * %SCX_SLICE_INF, @p never expires and the BPF scheduler must kick the CPU with
  * scx_bpf_kick_cpu() to trigger scheduling.
  */
-void scx_bpf_dispatch(struct task_struct *p, u64 dsq_id, u64 slice,
+__bpf_kfunc void scx_bpf_dispatch(struct task_struct *p, u64 dsq_id, u64 slice,
 		      u64 enq_flags)
 {
 	if (!scx_dispatch_preamble(p, enq_flags))
@@ -4127,7 +4210,7 @@ void scx_bpf_dispatch(struct task_struct *p, u64 dsq_id, u64 slice,
  * numerically larger vtime may indicate an earlier position in the ordering and
  * vice-versa.
  */
-void scx_bpf_dispatch_vtime(struct task_struct *p, u64 dsq_id, u64 slice,
+__bpf_kfunc void scx_bpf_dispatch_vtime(struct task_struct *p, u64 dsq_id, u64 slice,
 			    u64 vtime, u64 enq_flags)
 {
 	if (!scx_dispatch_preamble(p, enq_flags))
@@ -4158,7 +4241,7 @@ static const struct btf_kfunc_id_set scx_kfunc_set_enqueue_dispatch = {
  *
  * Can only be called from ops.dispatch().
  */
-u32 scx_bpf_dispatch_nr_slots(void)
+__bpf_kfunc u32 scx_bpf_dispatch_nr_slots(void)
 {
 	if (!scx_kf_allowed(SCX_KF_DISPATCH))
 		return 0;
@@ -4181,7 +4264,7 @@ u32 scx_bpf_dispatch_nr_slots(void)
  * Returns %true if a task has been consumed, %false if there isn't any task to
  * consume.
  */
-bool scx_bpf_consume(u64 dsq_id)
+__bpf_kfunc bool scx_bpf_consume(u64 dsq_id)
 {
 	struct scx_dsp_ctx *dspc = this_cpu_ptr(&scx_dsp_ctx);
 	struct scx_dispatch_q *dsq;
@@ -4228,7 +4311,7 @@ static const struct btf_kfunc_id_set scx_kfunc_set_dispatch = {
  * caller's CPU, and re-enqueue them in the BPF scheduler. Returns the number of
  * processed tasks. Can only be called from ops.cpu_release().
  */
-u32 scx_bpf_reenqueue_local(void)
+__bpf_kfunc u32 scx_bpf_reenqueue_local(void)
 {
 	u32 nr_enqueued, i;
 	struct rq *rq;
@@ -4282,7 +4365,7 @@ static const struct btf_kfunc_id_set scx_kfunc_set_cpu_release = {
  * scx_ops operation and the actual kicking is performed asynchronously through
  * an irq work.
  */
-void scx_bpf_kick_cpu(s32 cpu, u64 flags)
+__bpf_kfunc void scx_bpf_kick_cpu(s32 cpu, u64 flags)
 {
 	struct rq *rq;
 
@@ -4317,7 +4400,7 @@ void scx_bpf_kick_cpu(s32 cpu, u64 flags)
  * -%ENOENT is returned. Can be called from any non-sleepable online scx_ops
  * operations.
  */
-s32 scx_bpf_dsq_nr_queued(u64 dsq_id)
+__bpf_kfunc s32 scx_bpf_dsq_nr_queued(u64 dsq_id)
 {
 	struct scx_dispatch_q *dsq;
 
@@ -4348,7 +4431,7 @@ s32 scx_bpf_dsq_nr_queued(u64 dsq_id)
  * Unavailable if ops.update_idle() is implemented and
  * %SCX_OPS_KEEP_BUILTIN_IDLE is not set.
  */
-bool scx_bpf_test_and_clear_cpu_idle(s32 cpu)
+__bpf_kfunc bool scx_bpf_test_and_clear_cpu_idle(s32 cpu)
 {
 	if (!static_branch_likely(&scx_builtin_idle_enabled)) {
 		scx_ops_error("built-in idle tracking is disabled");
@@ -4380,7 +4463,7 @@ bool scx_bpf_test_and_clear_cpu_idle(s32 cpu)
  * Unavailable if ops.update_idle() is implemented and
  * %SCX_OPS_KEEP_BUILTIN_IDLE is not set.
  */
-s32 scx_bpf_pick_idle_cpu(const struct cpumask *cpus_allowed, u64 flags)
+__bpf_kfunc s32 scx_bpf_pick_idle_cpu(const struct cpumask *cpus_allowed, u64 flags)
 {
 	if (!static_branch_likely(&scx_builtin_idle_enabled)) {
 		scx_ops_error("built-in idle tracking is disabled");
@@ -4404,7 +4487,7 @@ s32 scx_bpf_pick_idle_cpu(const struct cpumask *cpus_allowed, u64 flags)
  * set, this function can't tell which CPUs are idle and will always pick any
  * CPU.
  */
-s32 scx_bpf_pick_any_cpu(const struct cpumask *cpus_allowed, u64 flags)
+__bpf_kfunc s32 scx_bpf_pick_any_cpu(const struct cpumask *cpus_allowed, u64 flags)
 {
 	s32 cpu;
 
@@ -4427,7 +4510,7 @@ s32 scx_bpf_pick_any_cpu(const struct cpumask *cpus_allowed, u64 flags)
  *
  * Returns NULL if idle tracking is not enabled, or running on a UP kernel.
  */
-const struct cpumask *scx_bpf_get_idle_cpumask(void)
+__bpf_kfunc const struct cpumask *scx_bpf_get_idle_cpumask(void)
 {
 	if (!static_branch_likely(&scx_builtin_idle_enabled)) {
 		scx_ops_error("built-in idle tracking is disabled");
@@ -4448,7 +4531,7 @@ const struct cpumask *scx_bpf_get_idle_cpumask(void)
  *
  * Returns NULL if idle tracking is not enabled, or running on a UP kernel.
  */
-const struct cpumask *scx_bpf_get_idle_smtmask(void)
+__bpf_kfunc const struct cpumask *scx_bpf_get_idle_smtmask(void)
 {
 	if (!static_branch_likely(&scx_builtin_idle_enabled)) {
 		scx_ops_error("built-in idle tracking is disabled");
@@ -4469,7 +4552,7 @@ const struct cpumask *scx_bpf_get_idle_smtmask(void)
  * scx_bpf_put_idle_cpumask - Release a previously acquired referenced kptr to
  * either the percpu, or SMT idle-tracking cpumask.
  */
-void scx_bpf_put_idle_cpumask(const struct cpumask *idle_mask)
+__bpf_kfunc void scx_bpf_put_idle_cpumask(const struct cpumask *idle_mask)
 {
 	/*
 	 * Empty function body because we aren't actually acquiring or
@@ -4496,7 +4579,7 @@ static DEFINE_PER_CPU(struct scx_bpf_error_bstr_bufs, scx_bpf_error_bstr_bufs);
  * Indicate that the BPF scheduler encountered a fatal error and initiate ops
  * disabling.
  */
-void scx_bpf_error_bstr(char *fmt, unsigned long long *data, u32 data__sz)
+__bpf_kfunc void scx_bpf_error_bstr(char *fmt, unsigned long long *data, u32 data__sz)
 {
 	struct bpf_bprintf_data bprintf_data = { .get_bin_args = true };
 	struct scx_bpf_error_bstr_bufs *bufs;
@@ -4549,7 +4632,7 @@ out_restore:
  * empty and no further tasks are dispatched to it. Ignored if called on a DSQ
  * which doesn't exist. Can be called from any online scx_ops operations.
  */
-void scx_bpf_destroy_dsq(u64 dsq_id)
+__bpf_kfunc void scx_bpf_destroy_dsq(u64 dsq_id)
 {
 	destroy_dsq(dsq_id);
 }
@@ -4558,7 +4641,7 @@ void scx_bpf_destroy_dsq(u64 dsq_id)
  * scx_bpf_task_running - Is task currently running?
  * @p: task of interest
  */
-bool scx_bpf_task_running(const struct task_struct *p)
+__bpf_kfunc bool scx_bpf_task_running(const struct task_struct *p)
 {
 	return task_rq(p)->curr == p;
 }
@@ -4567,7 +4650,7 @@ bool scx_bpf_task_running(const struct task_struct *p)
  * scx_bpf_task_cpu - CPU a task is currently associated with
  * @p: task of interest
  */
-s32 scx_bpf_task_cpu(const struct task_struct *p)
+__bpf_kfunc s32 scx_bpf_task_cpu(const struct task_struct *p)
 {
 	return task_cpu(p);
 }
@@ -4584,7 +4667,7 @@ s32 scx_bpf_task_cpu(const struct task_struct *p)
  * operations. The restriction guarantees that @p's rq is locked by the caller.
  */
 #ifdef CONFIG_CGROUP_SCHED
-struct cgroup *scx_bpf_task_cgroup(struct task_struct *p)
+__bpf_kfunc struct cgroup *scx_bpf_task_cgroup(struct task_struct *p)
 {
 	struct task_group *tg = p->sched_task_group;
 	struct cgroup *cgrp = &cgrp_dfl_root.cgrp;
