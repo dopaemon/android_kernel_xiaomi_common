@@ -108,20 +108,14 @@ static ssize_t store_##name(struct kobject *kobj,			\
 	return count;							\
 }									\
 
-static ssize_t store_boost_freq(struct kobject *kobj,
-			struct attribute *attr, const char *buf,
-			size_t count)
+static int set_boost_freq(struct dcvs_hw *hw, u32 val)
 {
-	int ret;
-	unsigned int val;
-	struct dcvs_hw *hw = to_dcvs_hw(kobj);
 	struct dcvs_path *path;
 	struct dcvs_voter *voter;
 	struct dcvs_freq new_freq;
+	u32 old_boost;
+	int ret = 0;
 
-	ret = kstrtouint(buf, 10, &val);
-	if (ret < 0)
-		return ret;
 	if (val > hw->hw_max_freq)
 		return -EINVAL;
 	/* boost_freq only supported on hw with slow path */
@@ -130,10 +124,11 @@ static ssize_t store_boost_freq(struct kobject *kobj,
 		return -EPERM;
 
 	val = max(val, hw->hw_min_freq);
-	hw->boost_freq = val;
 
 	/* must re-aggregate votes to get new freq after boost update */
 	mutex_lock(&path->voter_lock);
+	old_boost = hw->boost_freq;
+	hw->boost_freq = val;
 	new_freq.ib = new_freq.ab = 0;
 	new_freq.hw_type = hw->type;
 	list_for_each_entry(voter, &path->voter_list, node) {
@@ -143,16 +138,54 @@ static ssize_t store_boost_freq(struct kobject *kobj,
 	new_freq.ib = get_target_freq(path, new_freq.ib);
 	if (new_freq.ib != path->cur_freq.ib) {
 		ret = path->commit_dcvs_freqs(path, &new_freq, 1);
-		if (ret < 0)
+		if (ret < 0) {
+			hw->boost_freq = old_boost;
 			pr_err("Error setting boost freq: %d\n", ret);
+		}
 	}
 	mutex_unlock(&path->voter_lock);
+	if (ret < 0)
+		return ret;
 
-	trace_qcom_dcvs_boost(hw->type, path->type, hw->boost_freq,
+	trace_qcom_dcvs_boost(hw->type, path->type, val,
 				new_freq.ib, new_freq.ab);
+	return 0;
+}
+
+static ssize_t store_boost_freq(struct kobject *kobj,
+			struct attribute *attr, const char *buf,
+			size_t count)
+{
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret < 0)
+		return ret;
+
+	ret = set_boost_freq(to_dcvs_hw(kobj), val);
+	if (ret < 0)
+		return ret;
 
 	return count;
 }
+
+int boost_ddr_freq(int freq)
+{
+	struct dcvs_hw *hw;
+
+	if (freq < 0)
+		return -EINVAL;
+	if (!dcvs_data || !dcvs_data->inited)
+		return -EPROBE_DEFER;
+
+	hw = dcvs_data->hw_devs[DCVS_DDR];
+	if (!hw)
+		return -ENODEV;
+
+	return set_boost_freq(hw, freq);
+}
+EXPORT_SYMBOL(boost_ddr_freq);
 
 static ssize_t show_cur_freq(struct kobject *kobj,
 				struct attribute *attr, char *buf)
@@ -660,21 +693,22 @@ out:
 static int qcom_dcvs_dev_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev, *dev_root;
+	struct qcom_dcvs_data *data;
 	int ret;
 
-	dcvs_data = devm_kzalloc(dev, sizeof(*dcvs_data), GFP_KERNEL);
-	if (!dcvs_data)
+	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+	if (!data)
 		return -ENOMEM;
 
-	dcvs_data->num_hw = of_get_available_child_count(dev->of_node);
-	if (!dcvs_data->num_hw) {
+	data->num_hw = of_get_available_child_count(dev->of_node);
+	if (!data->num_hw) {
 		dev_err(dev, "No dcvs hw nodes provided!\n");
 		return -ENODEV;
 	}
 
 	dev_root = bus_get_dev_root(&cpu_subsys);
 	if (dev_root) {
-		ret = kobject_init_and_add(&dcvs_data->kobj, &qcom_dcvs_ktype,
+		ret = kobject_init_and_add(&data->kobj, &qcom_dcvs_ktype,
 						&dev_root->kobj, "bus_dcvs");
 		put_device(dev_root);
 	} else {
@@ -683,9 +717,10 @@ static int qcom_dcvs_dev_probe(struct platform_device *pdev)
 	}
 	if (ret < 0) {
 		dev_err(dev, "failed to init qcom-dcvs kobj: %d\n", ret);
-		kobject_put(&dcvs_data->kobj);
+		kobject_put(&data->kobj);
 		return ret;
 	}
+	dcvs_data = data;
 	dev_dbg(dev, "Created kobj: %s\n", kobject_name(&dcvs_data->kobj));
 
 	return 0;
@@ -841,8 +876,10 @@ static int qcom_dcvs_path_probe(struct platform_device *pdev)
 		new_freqs[hw->type].ab = 0;
 		new_freqs[hw->type].hw_type = hw->type;
 		ret = path->commit_dcvs_freqs(path, &new_freqs[hw->type], 1);
-		if (ret < 0)
+		if (ret < 0) {
 			dev_err(dev, "Err committing freq for path=%d\n", ret);
+			return ret;
+		}
 	}
 
 	hw->dcvs_paths[path_type] = path;
