@@ -839,6 +839,13 @@ config UKSM
 	  accounting fields, preserving the Android GKI memory layouts.
 	  See Documentation/vm/uksm.txt and https://github.com/sroeschus/uksm.
 
+config UKSM_DEFAULT_QUIET
+	bool "Start UKSM with the quiet scan governor"
+	depends on UKSM
+	help
+	  Start the scanner with the existing quiet preset, including before
+	  userspace can configure the governor. The other presets remain
+	  available through /sys/kernel/mm/uksm/cpu_governor.
 
 config DEFAULT_MMAP_MIN_ADDR
 	int "Low address space to protect from user allocation"

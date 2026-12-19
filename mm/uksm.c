@@ -553,10 +553,13 @@ static unsigned int uksm_sleep_saved;
 /* Max percentage of cpu utilization ksmd can take to scan in one batch */
 static unsigned int uksm_max_cpu_percentage;
 
-static int uksm_cpu_governor;
+enum { UKSM_GOV_QUIET = 3 };
+
+static int uksm_cpu_governor =
+	IS_ENABLED(CONFIG_UKSM_DEFAULT_QUIET) ? UKSM_GOV_QUIET : 0;
 
 static const char * const uksm_cpu_governor_str[] = {
-	"full", "medium", "low", "quiet", "android",
+	"full", "medium", "low", [UKSM_GOV_QUIET] = "quiet", "android",
 };
 
 struct uksm_cpu_preset_s {
@@ -611,7 +614,7 @@ struct uksm_cpu_preset_s uksm_cpu_preset[5] = {
 		},
 		20
 	},
-	{
+	[UKSM_GOV_QUIET] = {
 		{
 			10,
 			20,
