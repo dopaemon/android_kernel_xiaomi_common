@@ -278,7 +278,7 @@ SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
 		struct __kernel_timespec __user *, timeout, clockid_t, clockid)
 {
 	struct hrtimer_sleeper to;
-	struct futex_vector *futexv;
+	struct futex_vector inline_waiters[2], *futexv = inline_waiters;
 	struct timespec64 ts;
 	ktime_t time;
 	int ret;
@@ -315,17 +315,21 @@ SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
 		futex_setup_timer(&time, &to, flag_clkid, 0);
 	}
 
-	futexv = kcalloc(nr_futexes, sizeof(*futexv), GFP_KERNEL);
-	if (!futexv) {
-		ret = -ENOMEM;
-		goto destroy_timer;
+	/* Small wait sets are fully unqueued before this syscall returns. */
+	if (nr_futexes > ARRAY_SIZE(inline_waiters)) {
+		futexv = kcalloc(nr_futexes, sizeof(*futexv), GFP_KERNEL);
+		if (!futexv) {
+			ret = -ENOMEM;
+			goto destroy_timer;
+		}
 	}
 
 	ret = futex_parse_waitv(futexv, waiters, nr_futexes);
 	if (!ret)
 		ret = futex_wait_multiple(futexv, nr_futexes, timeout ? &to : NULL);
 
-	kfree(futexv);
+	if (futexv != inline_waiters)
+		kfree(futexv);
 
 destroy_timer:
 	if (timeout) {
