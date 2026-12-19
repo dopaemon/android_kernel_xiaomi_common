@@ -5470,6 +5470,20 @@ static int fts_set_cur_value(void *private, enum touch_mode mode, int value)
 	case TOUCH_MODE_NONUI_MODE:
 		fts_info->nonui_status = value;
 		break;
+	case TOUCH_MODE_POWER_STATUS:
+		if (value != 0 && value != 1)
+			return -EINVAL;
+		queue_work(fts_info->event_wq, value ? &fts_info->resume_work :
+			   &fts_info->suspend_work);
+		return 0;
+	case TOUCH_MODE_REPORT_RATE:
+		if (value != 0 && value != 1)
+			return -EINVAL;
+		if (!fts_info->enable_touch_raw)
+			return -EOPNOTSUPP;
+		if (fts_info->sensor_sleep || !fts_info->resume_bit)
+			return -EAGAIN;
+		return fts_set_report_rate(fts_info, value);
 	default:
 		logError(0,
 			 "handler got mode %d with value %d, not implemented",
@@ -5496,6 +5510,10 @@ static int fts_get_mode_value(void *private, enum touch_mode mode)
 		return fts_info->fod_longpress_gesture_enabled;
 	case TOUCH_MODE_NONUI_MODE:
 		return fts_info->nonui_status;
+	case TOUCH_MODE_POWER_STATUS:
+		return !fts_info->sensor_sleep;
+	case TOUCH_MODE_REPORT_RATE:
+		return fts_info->reprot_rate;
 	default:
 		logError(0, "handler got mode %d, not implemented", mode);
 		return -EINVAL;

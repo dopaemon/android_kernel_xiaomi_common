@@ -4091,15 +4091,7 @@ static int syna_tcm_set_cur_value(void *private, enum touch_mode mode, int value
 		}
 		break;
 	case TOUCH_MODE_REPORT_RATE:
-		retval = tcm_hcd->set_dynamic_config(tcm_hcd,
-						     DC_SET_REPORT_RATE, value);
-		if (retval < 0) {
-			LOGE(tcm_hcd->pdev->dev.parent,
-			     "Failed to set dynamic config, retval=%d\n",
-			     retval);
-			goto exit;
-		}
-		fallthrough;
+		return tcm_hcd->set_dynamic_config(tcm_hcd, DC_SET_REPORT_RATE, value);
 	default:
 		LOGE(tcm_hcd->pdev->dev.parent, "handler got mode %d with value %d, not implemented",
 		       mode, value);
@@ -4113,6 +4105,8 @@ exit:
 static int syna_tcm_get_mode_value(void *private, enum touch_mode mode)
 {
 	struct syna_tcm_hcd *tcm_hcd = private;
+	unsigned short rate;
+	int ret;
 
 	LOGE(tcm_hcd->pdev->dev.parent, "get mode: %d", mode);
 	switch (mode) {
@@ -4124,6 +4118,9 @@ static int syna_tcm_get_mode_value(void *private, enum touch_mode mode)
 		return tcm_hcd->fod_enabled;
 	case TOUCH_MODE_NONUI_MODE:
 		return tcm_hcd->nonui_status;
+	case TOUCH_MODE_REPORT_RATE:
+		ret = tcm_hcd->get_dynamic_config(tcm_hcd, DC_SET_REPORT_RATE, &rate);
+		return ret < 0 ? ret : rate;
 	default:
 		LOGE(tcm_hcd->pdev->dev.parent, "handler got mode %d, not implemented", mode);
 		return -EINVAL;

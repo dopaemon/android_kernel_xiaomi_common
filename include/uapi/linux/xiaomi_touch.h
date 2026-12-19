@@ -15,6 +15,7 @@
  * @TOUCH_MODE_NONUI_MODE: Disables or enables currently enabled gestures.
  * @TOUCH_MODE_REPORT_RATE: Configures the touchscreen sampling rate.
  * @TOUCH_MODE_FOLD_STATUS: Informs the xiaomi touch driver about current fold status.
+ * @TOUCH_MODE_POWER_STATUS: Request controller suspend (0) or resume (1).
  * @TOUCH_MODE_NUM: Represents the total number of supported modes.
  *
  * This enumeration is used to identify modes when configuring or querying
@@ -28,6 +29,7 @@ enum touch_mode {
 	TOUCH_MODE_NONUI_MODE,
 	TOUCH_MODE_REPORT_RATE,
 	TOUCH_MODE_FOLD_STATUS,
+	TOUCH_MODE_POWER_STATUS,
 	TOUCH_MODE_NUM,
 };
 

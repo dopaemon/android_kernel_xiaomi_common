@@ -23,6 +23,7 @@ struct class *touch_class;
 struct device *touch_dev;
 
 static struct xiaomi_touch_interface *interfaces[TOUCH_ID_NUM];
+static DEFINE_MUTEX(miui_touch_lock);
 
 static struct workqueue_struct *register_panel_wq;
 static struct delayed_work register_panel_work;
@@ -107,9 +108,15 @@ struct touch_mode_attribute {
 int register_xiaomi_touch_client(enum touch_id touch_id,
 				 struct xiaomi_touch_interface *interface)
 {
-	if (touch_id >= TOUCH_ID_NUM || interfaces[touch_id])
+	if ((unsigned int)touch_id >= TOUCH_ID_NUM || !interface)
 		return -EINVAL;
+	mutex_lock(&miui_touch_lock);
+	if (interfaces[touch_id]) {
+		mutex_unlock(&miui_touch_lock);
+		return -EINVAL;
+	}
 	interfaces[touch_id] = interface;
+	mutex_unlock(&miui_touch_lock);
 
 	return 0;
 }
@@ -117,9 +124,11 @@ EXPORT_SYMBOL_GPL(register_xiaomi_touch_client);
 
 int unregister_xiaomi_touch_client(enum touch_id touch_id)
 {
-	if (touch_id >= TOUCH_ID_NUM)
+	if ((unsigned int)touch_id >= TOUCH_ID_NUM)
 		return -EINVAL;
+	mutex_lock(&miui_touch_lock);
 	interfaces[touch_id] = NULL;
+	mutex_unlock(&miui_touch_lock);
 
 	return 0;
 }
@@ -375,9 +384,7 @@ static int touch_mode_set(enum touch_mode mode, int value)
 	if (!interface || !interface->set_mode_value)
 		return -EFAULT;
 
-	interface->set_mode_value(interface->private, mode, value);
-
-	return 0;
+	return interface->set_mode_value(interface->private, mode, value);
 }
 
 static ssize_t touch_mode_show(struct device *dev,
@@ -447,14 +454,137 @@ const struct attribute_group *touch_attr_groups[] = {
 	NULL,
 };
 
+/*
+ * MIUI sends an array of 32-bit words (touch ID, mode, value, ...).
+ * Only copy the words used by each operation. The existing two-word
+ * interface has different mode numbers and remains independent.
+ */
+enum miui_touch_mode {
+	MIUI_TOLERANCE = 3,
+	MIUI_REPORT_RATE = 9,
+	MIUI_FOD = 10,
+	MIUI_AOD = 11,
+	MIUI_DOUBLETAP = 14,
+	MIUI_NONUI = 17,
+	MIUI_POWER = 19,
+	MIUI_FOD_GESTURE = 20,
+	MIUI_SINGLETAP = 21,
+};
+
+enum miui_touch_cmd {
+	MIUI_SET, MIUI_GET, MIUI_DEFAULT, MIUI_MIN, MIUI_MAX,
+	MIUI_GET_ALL, MIUI_RESET,
+};
+
+static int miui_touch_mode(int mode)
+{
+	switch (mode) {
+	case MIUI_TOLERANCE:
+	case MIUI_REPORT_RATE:
+		return TOUCH_MODE_REPORT_RATE;
+	case MIUI_FOD:
+	case MIUI_FOD_GESTURE:
+		return TOUCH_MODE_FOD_PRESS_GESTURE;
+	case MIUI_AOD:
+	case MIUI_SINGLETAP:
+		return TOUCH_MODE_SINGLETAP_GESTURE;
+	case MIUI_DOUBLETAP:
+		return TOUCH_MODE_DOUBLETAP_GESTURE;
+	case MIUI_NONUI:
+		return TOUCH_MODE_NONUI_MODE;
+	case MIUI_POWER:
+		return TOUCH_MODE_POWER_STATUS;
+	default:
+		return -EINVAL;
+	}
+}
+
+static int miui_touch_request(unsigned int op, const int *input, int *output)
+{
+	static int tolerance[TOUCH_ID_NUM] = { [0 ... TOUCH_ID_NUM - 1] = 2 };
+	struct xiaomi_touch_interface *interface;
+	int id, mode, value, ret;
+
+	id = input[0];
+	mode = miui_touch_mode(input[1]);
+	if (id < 0 || id >= TOUCH_ID_NUM || mode < 0)
+		return -EINVAL;
+	interface = interfaces[id];
+	if (!interface || !interface->get_mode_value || !interface->set_mode_value)
+		return -ENODEV;
+
+	if (input[1] == MIUI_TOLERANCE) {
+		output[1] = 2;
+		output[3] = 4;
+	} else if (input[1] == MIUI_NONUI) {
+		output[3] = 2;
+	} else if (input[1] == MIUI_POWER) {
+		output[1] = 1;
+	}
+
+	switch (op) {
+	case MIUI_SET:
+	case MIUI_RESET:
+		value = op == MIUI_RESET ? output[1] : input[2];
+		if (value < 0 || value > output[3])
+			return -EINVAL;
+		ret = interface->set_mode_value(interface->private, mode,
+				input[1] == MIUI_TOLERANCE ? value > output[1] : value);
+		if (ret < 0)
+			return ret;
+		if (input[1] == MIUI_TOLERANCE)
+			tolerance[id] = value;
+		break;
+	case MIUI_GET_ALL:
+	case MIUI_GET:
+		if (input[1] == MIUI_TOLERANCE)
+			output[0] = tolerance[id];
+		else
+			output[0] = interface->get_mode_value(interface->private, mode);
+		if (output[0] < 0)
+			return output[0];
+		break;
+	default:
+		output[0] = output[op - MIUI_DEFAULT + 1];
+		break;
+	}
+
+	return 0;
+}
+
+static long miui_touch_ioctl(unsigned int op, int __user *arg)
+{
+	int input[3], output[4] = { 0, 0, 0, 1 };
+	size_t size = op == MIUI_GET_ALL ? sizeof(output) : sizeof(int);
+	int ret;
+
+	if (op > MIUI_RESET)
+		return -ENOTTY;
+	if (copy_from_user(input, arg, op == MIUI_SET ? sizeof(input) : 2 * sizeof(int)))
+		return -EFAULT;
+
+	mutex_lock(&miui_touch_lock);
+	ret = miui_touch_request(op, input, output);
+	mutex_unlock(&miui_touch_lock);
+	if (ret)
+		return ret;
+	return copy_to_user(arg, output, size) ? -EFAULT : 0;
+}
+
 static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 				   unsigned long arg)
 {
 	struct touch_mode_request request;
 	int retval = 0;
 
+	if (_IOC_TYPE(cmd) == 'T' && (_IOC_SIZE(cmd) == 256 * sizeof(int) ||
+				      _IOC_SIZE(cmd) == sizeof(int)))
+		return miui_touch_ioctl(_IOC_NR(cmd), (int __user *)arg);
+
 	if (copy_from_user(&request, (int __user *)arg, sizeof(request)))
 		return -EFAULT;
+	if ((unsigned int)request.mode >= TOUCH_MODE_NUM)
+		return -EINVAL;
 
 	pr_debug("cmd: %d, mode: %d, value: %d\n", _IOC_NR(cmd), request.mode,
 		 request.value);
@@ -469,7 +599,7 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 			retval = -EINVAL;
 		else
 			retval = copy_to_user((int __user *)arg, &request,
-					      sizeof(request));
+					      sizeof(request)) ? -EFAULT : 0;
 		break;
 	default:
 		retval = -EINVAL;
@@ -481,6 +611,7 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 static const struct file_operations xiaomitouch_dev_fops = {
 	.owner = THIS_MODULE,
 	.unlocked_ioctl = xiaomi_touch_dev_ioctl,
+	.compat_ioctl = compat_ptr_ioctl,
 };
 
 static void
