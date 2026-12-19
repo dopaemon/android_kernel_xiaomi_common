@@ -1821,9 +1821,9 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	prio_max = min(prio_max, sysctl_zram_recomp_immediate + 1);
 #endif //CONFIG_ZRAM_MULTI_COMP
 
-	mem = kmap_atomic(page);
+	mem = kmap_local_page(page);
 	same_filled = page_same_filled(mem, &element);
-	kunmap_atomic(mem);
+	kunmap_local(mem);
 	if (same_filled)
 		return write_same_filled_page(zram, element, index);
 
@@ -2044,9 +2044,9 @@ static int recompress_slot(struct zram *zram, u32 index, struct page *page,
 
 		num_recomps++;
 		zstrm = zcomp_stream_get(zram->comps[prio]);
-		src = kmap_atomic(page);
+		src = kmap_local_page(page);
 		ret = zcomp_compress(zstrm, src, &comp_len_new);
-		kunmap_atomic(src);
+		kunmap_local(src);
 
 		if (ret) {
 			zcomp_stream_put(zram->comps[prio]);
