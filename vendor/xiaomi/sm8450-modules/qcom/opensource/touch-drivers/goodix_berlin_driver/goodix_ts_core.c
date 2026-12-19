@@ -2048,6 +2048,7 @@ static int goodix_set_cur_value(void *private, enum touch_mode mode, int value)
 			return -EINVAL;
 		if (!ts_core->power_wq)
 			return -ENODEV;
+		flush_workqueue(ts_core->power_wq);
 		queue_work(ts_core->power_wq, value ? &ts_core->resume_work :
 			   &ts_core->suspend_work);
 		return 0;

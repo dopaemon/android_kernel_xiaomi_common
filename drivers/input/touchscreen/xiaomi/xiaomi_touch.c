@@ -679,7 +679,7 @@ static bool touch_register_panel_event_notifier(
 	struct device_node *node;
 	struct drm_panel *panel;
 
-	if (*cookie)
+	if (!IS_ERR_OR_NULL(*cookie))
 		return true;
 	count = of_count_phandle_with_args(np, property_name, NULL);
 	if (count <= 0)
@@ -697,7 +697,7 @@ static bool touch_register_panel_event_notifier(
 	*cookie = panel_event_notifier_register(
 		tag, client, panel, touch_panel_event_callback, NULL);
 
-	return !IS_ERR(*cookie);
+	return !IS_ERR_OR_NULL(*cookie);
 }
 
 static void *panel_cookie_primary, *panel_cookie_secondary;
@@ -708,6 +708,8 @@ static void register_panel_handler(struct work_struct *work)
 	bool primary, secondary;
 
 	node = of_find_node_by_name(NULL, "xiaomi-touch");
+	if (!node)
+		return;
 	primary = touch_register_panel_event_notifier(
 		node, "panel-primary", PANEL_EVENT_NOTIFICATION_PRIMARY,
 		PANEL_EVENT_NOTIFIER_CLIENT_XIAOMI_TOUCH_PRIMARY,
@@ -716,6 +718,7 @@ static void register_panel_handler(struct work_struct *work)
 		node, "panel-secondary", PANEL_EVENT_NOTIFICATION_SECONDARY,
 		PANEL_EVENT_NOTIFIER_CLIENT_XIAOMI_TOUCH_SECONDARY,
 		&panel_cookie_secondary);
+	of_node_put(node);
 	if (!primary || !secondary) {
 		pr_info("Failed to register panel event notifier, trying again in 5 seconds!\n");
 		queue_delayed_work(register_panel_wq, &register_panel_work,
@@ -739,9 +742,9 @@ static int __init xiaomi_touch_init(void)
 
 	oneshot_sensor_enable_wq =
 		create_singlethread_workqueue("oneshot_sensor_enable_wq");
-	if (IS_ERR(oneshot_sensor_enable_wq)) {
+	if (!oneshot_sensor_enable_wq) {
 		pr_err("failed to create workqueue for oneshot sensor enabling\n");
-		goto create_oneshot_workqueue_err;
+		return -ENOMEM;
 	}
 	INIT_DELAYED_WORK(&oneshot_sensor_enable_work,
 			  oneshot_sensor_enable_handler);
@@ -754,6 +757,7 @@ static int __init xiaomi_touch_init(void)
 
 	touch_class = class_create("touch");
 	if (IS_ERR(touch_class)) {
+		ret = PTR_ERR(touch_class);
 		pr_err("failed to create class\n");
 		goto class_create_err;
 	}
@@ -762,13 +766,15 @@ static int __init xiaomi_touch_init(void)
 		device_create_with_groups(touch_class, NULL, MKDEV(0, 0), NULL,
 					  touch_attr_groups, "touch_dev");
 	if (IS_ERR(touch_dev)) {
+		ret = PTR_ERR(touch_dev);
 		pr_err("failed to create device with sysfs group\n");
 		goto device_create_err;
 	}
 
 	register_panel_wq =
 		create_singlethread_workqueue("touch_register_panel_wq");
-	if (IS_ERR(register_panel_wq)) {
+	if (!register_panel_wq) {
+		ret = -ENOMEM;
 		pr_err("failed to create workqueue for panel work\n");
 		goto create_workqueue_err;
 	}
@@ -785,7 +791,6 @@ class_create_err:
 	misc_deregister(&misc_dev);
 misc_register_err:
 	destroy_workqueue(oneshot_sensor_enable_wq);
-create_oneshot_workqueue_err:
 	return ret;
 }
 
@@ -793,9 +798,9 @@ static void __exit xiaomi_touch_exit(void)
 {
 	cancel_delayed_work_sync(&register_panel_work);
 	destroy_workqueue(register_panel_wq);
-	if (!IS_ERR(panel_cookie_primary))
+	if (!IS_ERR_OR_NULL(panel_cookie_primary))
 		panel_event_notifier_unregister(panel_cookie_primary);
-	if (!IS_ERR(panel_cookie_secondary))
+	if (!IS_ERR_OR_NULL(panel_cookie_secondary))
 		panel_event_notifier_unregister(panel_cookie_secondary);
 	device_unregister(touch_dev);
 	class_destroy(touch_class);

@@ -5473,6 +5473,7 @@ static int fts_set_cur_value(void *private, enum touch_mode mode, int value)
 	case TOUCH_MODE_POWER_STATUS:
 		if (value != 0 && value != 1)
 			return -EINVAL;
+		flush_workqueue(fts_info->event_wq);
 		queue_work(fts_info->event_wq, value ? &fts_info->resume_work :
 			   &fts_info->suspend_work);
 		return 0;
