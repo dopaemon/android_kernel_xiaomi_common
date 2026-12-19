@@ -9897,6 +9897,13 @@ static int cam_ife_mgr_util_insert_frame_header(
 		frame_header_iova += padded_bytes;
 	}
 
+	if (kmd_buf->used_bytes > kmd_buf->size ||
+		padded_bytes + CAM_FRAME_HEADER_BUFFER_SIZE >
+		kmd_buf->size - kmd_buf->used_bytes) {
+		CAM_ERR(CAM_ISP, "Insufficient KMD space for frame header");
+		return -EINVAL;
+	}
+
 	prepare_hw_data->frame_header_iova = frame_header_iova;
 
 	/* update the padding if any for the cpu addr as well */

@@ -112,7 +112,7 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 {
 	int                      rc = 0;
 	size_t                   len = 0;
-	size_t                   remain_len = 0;
+	uint32_t                 kmd_offset, kmd_size;
 	struct cam_cmd_buf_desc *cmd_desc;
 	uint32_t                *cpu_addr;
 
@@ -147,46 +147,39 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 	if (rc)
 		return rc;
 
-	remain_len = len;
-	if (((size_t)cmd_desc->offset >= len) ||
-		((size_t)cmd_desc->size > (len - (size_t)cmd_desc->offset))) {
-		CAM_ERR(CAM_UTIL, "invalid memory len:%zd and cmd desc size:%d",
-			len, cmd_desc->size);
+	if (cmd_desc->offset >= len || cmd_desc->size > len - cmd_desc->offset ||
+		cmd_desc->size > U32_MAX - cmd_desc->offset) {
+		CAM_ERR(CAM_UTIL, "Invalid mapping length %zu, cmd offset %u size %u",
+			len, cmd_desc->offset, cmd_desc->size);
 		rc = -EINVAL;
 		goto rel_kmd_buf;
 	}
 
-	remain_len -= (size_t)cmd_desc->offset;
-	if ((size_t)packet->kmd_cmd_buf_offset >= remain_len) {
-		CAM_ERR(CAM_UTIL, "Invalid kmd cmd buf offset: %d remain_len: %d cmd offset: %d size: %d length: %d",
-			packet->kmd_cmd_buf_offset, remain_len,
-			cmd_desc->offset, cmd_desc->size, cmd_desc->length);
+	kmd_offset = packet->kmd_cmd_buf_offset;
+	if (kmd_offset >= cmd_desc->size ||
+		!IS_ALIGNED(cmd_desc->offset | kmd_offset, sizeof(*cpu_addr))) {
+		CAM_ERR(CAM_UTIL, "Invalid KMD offset %u, cmd offset %u size %u",
+			kmd_offset, cmd_desc->offset, cmd_desc->size);
 		rc = -EINVAL;
 		goto rel_kmd_buf;
 	}
 
-	remain_len -= packet->kmd_cmd_buf_offset;
-	if ((size_t)cmd_desc->size - (size_t)cmd_desc->length >= remain_len) {
-		CAM_ERR(CAM_UTIL, "Invalid kmd buf size: %d offset: %d remain_len: %d cmd offset: %d size: %d length: %d",
-			cmd_desc->size - cmd_desc->length,
-			packet->kmd_cmd_buf_offset, remain_len,
-			cmd_desc->offset, cmd_desc->size, cmd_desc->length);
-		rc = -EINVAL;
-		goto rel_kmd_buf;
-	}
-
-	cpu_addr += (cmd_desc->offset / 4) + (packet->kmd_cmd_buf_offset / 4);
+	/*
+	 * CamX may reserve space between the used commands and the KMD
+	 * start. Limit writes to this descriptor, independent of where
+	 * it sits in the shared allocation, and keep the UMD size limit.
+	 */
+	kmd_size = cmd_desc->size - max(cmd_desc->length, kmd_offset);
+	cpu_addr += (cmd_desc->offset + kmd_offset) / sizeof(*cpu_addr);
 	CAM_DBG(CAM_UTIL, "total size %d, cmd size: %d, KMD buffer size: %d",
-		cmd_desc->size, cmd_desc->length,
-		cmd_desc->size - cmd_desc->length);
+		cmd_desc->size, cmd_desc->length, kmd_size);
 	CAM_DBG(CAM_UTIL, "hdl 0x%x, cmd offset %d, kmd offset %d, addr 0x%pK",
-		cmd_desc->mem_handle, cmd_desc->offset,
-		packet->kmd_cmd_buf_offset, cpu_addr);
+		cmd_desc->mem_handle, cmd_desc->offset, kmd_offset, cpu_addr);
 
 	kmd_buf->cpu_addr   = cpu_addr;
 	kmd_buf->handle     = cmd_desc->mem_handle;
-	kmd_buf->offset     = cmd_desc->offset + packet->kmd_cmd_buf_offset;
-	kmd_buf->size       = cmd_desc->size - cmd_desc->length;
+	kmd_buf->offset     = cmd_desc->offset + kmd_offset;
+	kmd_buf->size       = kmd_size;
 	kmd_buf->used_bytes = 0;
 
 rel_kmd_buf:
