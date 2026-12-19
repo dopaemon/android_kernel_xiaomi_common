@@ -123,10 +123,11 @@ struct ntsync_q {
 	 */
 	atomic_t signaled;
 
-	bool all;
 	bool ownerdead;
 	__u32 count;
-	struct ntsync_q_entry entries[];
+	struct ntsync_q_entry *entries;
+	/* A single object plus an optional alert needs no allocation. */
+	struct ntsync_q_entry inline_entries[2];
 };
 
 struct ntsync_device {
@@ -854,6 +855,10 @@ static int ntsync_schedule(const struct ntsync_q *q, const struct ntsync_wait_ar
 	ktime_t *timeout_ptr;
 	int ret = 0;
 
+	/* An immediate acquisition does not need to change task state. */
+	if (atomic_read(&q->signaled) != -1)
+		return 0;
+
 	timeout_ptr = (args->timeout == U64_MAX ? NULL : &timeout);
 
 	if (args->flags & NTSYNC_WAIT_REALTIME)
@@ -879,17 +884,20 @@ static int ntsync_schedule(const struct ntsync_q *q, const struct ntsync_wait_ar
 	return ret;
 }
 
-/*
- * Allocate and initialize the ntsync_q structure, but do not queue us yet.
- */
+static void free_wait_entries(struct ntsync_q *q)
+{
+	if (q->entries != q->inline_entries)
+		kfree(q->entries);
+}
+
+/* The caller keeps q alive until every entry has been unqueued. */
 static int setup_wait(struct ntsync_device *dev,
 		      const struct ntsync_wait_args *args, bool all,
-		      struct ntsync_q **ret_q)
+		      struct ntsync_q *q)
 {
 	int fds[NTSYNC_MAX_WAIT_COUNT + 1];
 	const __u32 count = args->count;
 	size_t size = array_size(count, sizeof(fds[0]));
-	struct ntsync_q *q;
 	__u32 total_count;
 	__u32 i, j;
 
@@ -911,13 +919,15 @@ static int setup_wait(struct ntsync_device *dev,
 	if (args->alert)
 		fds[count] = args->alert;
 
-	q = kmalloc(struct_size(q, entries, total_count), GFP_KERNEL);
-	if (!q)
-		return -ENOMEM;
+	q->entries = q->inline_entries;
+	if (total_count > ARRAY_SIZE(q->inline_entries)) {
+		q->entries = kmalloc_array(total_count, sizeof(*q->entries), GFP_KERNEL);
+		if (!q->entries)
+			return -ENOMEM;
+	}
 	q->task = current;
 	q->owner = args->owner;
 	atomic_set(&q->signaled, -1);
-	q->all = all;
 	q->ownerdead = false;
 	q->count = count;
 
@@ -943,13 +953,12 @@ static int setup_wait(struct ntsync_device *dev,
 		entry->index = i;
 	}
 
-	*ret_q = q;
 	return 0;
 
 err:
 	for (j = 0; j < i; j++)
 		put_obj(q->entries[j].obj);
-	kfree(q);
+	free_wait_entries(q);
 	return -EINVAL;
 }
 
@@ -972,7 +981,7 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 {
 	struct ntsync_wait_args args;
 	__u32 i, total_count;
-	struct ntsync_q *q;
+	struct ntsync_q q;
 	int signaled;
 	bool all;
 	int ret;
@@ -991,7 +1000,7 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 	/* queue ourselves */
 
 	for (i = 0; i < total_count; i++) {
-		struct ntsync_q_entry *entry = &q->entries[i];
+		struct ntsync_q_entry *entry = &q.entries[i];
 		struct ntsync_obj *obj = entry->obj;
 
 		all = ntsync_lock_obj(dev, obj);
@@ -1008,9 +1017,9 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 	 */
 
 	for (i = 0; i < total_count; i++) {
-		struct ntsync_obj *obj = q->entries[i].obj;
+		struct ntsync_obj *obj = q.entries[i].obj;
 
-		if (atomic_read(&q->signaled) != -1)
+		if (atomic_read(&q.signaled) != -1)
 			break;
 
 		all = ntsync_lock_obj(dev, obj);
@@ -1020,12 +1029,12 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 
 	/* sleep */
 
-	ret = ntsync_schedule(q, &args);
+	ret = ntsync_schedule(&q, &args);
 
 	/* and finally, unqueue */
 
 	for (i = 0; i < total_count; i++) {
-		struct ntsync_q_entry *entry = &q->entries[i];
+		struct ntsync_q_entry *entry = &q.entries[i];
 		struct ntsync_obj *obj = entry->obj;
 
 		all = ntsync_lock_obj(dev, obj);
@@ -1035,12 +1044,12 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 		put_obj(obj);
 	}
 
-	signaled = atomic_read(&q->signaled);
+	signaled = atomic_read(&q.signaled);
 	if (signaled != -1) {
 		struct ntsync_wait_args __user *user_args = argp;
 
 		/* even if we caught a signal, we need to communicate success */
-		ret = q->ownerdead ? -EOWNERDEAD : 0;
+		ret = q.ownerdead ? -EOWNERDEAD : 0;
 
 		if (put_user(signaled, &user_args->index))
 			ret = -EFAULT;
@@ -1048,14 +1057,14 @@ static int ntsync_wait_any(struct ntsync_device *dev, void __user *argp)
 		ret = -ETIMEDOUT;
 	}
 
-	kfree(q);
+	free_wait_entries(&q);
 	return ret;
 }
 
 static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 {
 	struct ntsync_wait_args args;
-	struct ntsync_q *q;
+	struct ntsync_q q;
 	int signaled;
 	__u32 i;
 	int ret;
@@ -1072,7 +1081,7 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 	mutex_lock(&dev->wait_all_lock);
 
 	for (i = 0; i < args.count; i++) {
-		struct ntsync_q_entry *entry = &q->entries[i];
+		struct ntsync_q_entry *entry = &q.entries[i];
 		struct ntsync_obj *obj = entry->obj;
 
 		atomic_inc(&obj->all_hint);
@@ -1085,7 +1094,7 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 		list_add_tail(&entry->node, &obj->all_waiters);
 	}
 	if (args.alert) {
-		struct ntsync_q_entry *entry = &q->entries[args.count];
+		struct ntsync_q_entry *entry = &q.entries[args.count];
 		struct ntsync_obj *obj = entry->obj;
 
 		dev_lock_obj(dev, obj);
@@ -1095,7 +1104,7 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 
 	/* check if we are already signaled */
 
-	try_wake_all(dev, q, NULL);
+	try_wake_all(dev, &q, NULL);
 
 	mutex_unlock(&dev->wait_all_lock);
 
@@ -1105,9 +1114,9 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 	 */
 
 	if (args.alert) {
-		struct ntsync_obj *obj = q->entries[args.count].obj;
+		struct ntsync_obj *obj = q.entries[args.count].obj;
 
-		if (atomic_read(&q->signaled) == -1) {
+		if (atomic_read(&q.signaled) == -1) {
 			bool all = ntsync_lock_obj(dev, obj);
 			try_wake_any_obj(obj);
 			ntsync_unlock_obj(dev, obj, all);
@@ -1116,14 +1125,14 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 
 	/* sleep */
 
-	ret = ntsync_schedule(q, &args);
+	ret = ntsync_schedule(&q, &args);
 
 	/* and finally, unqueue */
 
 	mutex_lock(&dev->wait_all_lock);
 
 	for (i = 0; i < args.count; i++) {
-		struct ntsync_q_entry *entry = &q->entries[i];
+		struct ntsync_q_entry *entry = &q.entries[i];
 		struct ntsync_obj *obj = entry->obj;
 
 		/*
@@ -1140,7 +1149,7 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 	mutex_unlock(&dev->wait_all_lock);
 
 	if (args.alert) {
-		struct ntsync_q_entry *entry = &q->entries[args.count];
+		struct ntsync_q_entry *entry = &q.entries[args.count];
 		struct ntsync_obj *obj = entry->obj;
 		bool all;
 
@@ -1151,12 +1160,12 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 		put_obj(obj);
 	}
 
-	signaled = atomic_read(&q->signaled);
+	signaled = atomic_read(&q.signaled);
 	if (signaled != -1) {
 		struct ntsync_wait_args __user *user_args = argp;
 
 		/* even if we caught a signal, we need to communicate success */
-		ret = q->ownerdead ? -EOWNERDEAD : 0;
+		ret = q.ownerdead ? -EOWNERDEAD : 0;
 
 		if (put_user(signaled, &user_args->index))
 			ret = -EFAULT;
@@ -1164,7 +1173,7 @@ static int ntsync_wait_all(struct ntsync_device *dev, void __user *argp)
 		ret = -ETIMEDOUT;
 	}
 
-	kfree(q);
+	free_wait_entries(&q);
 	return ret;
 }
 
