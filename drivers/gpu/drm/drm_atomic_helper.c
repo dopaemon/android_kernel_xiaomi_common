@@ -580,6 +580,11 @@ static int drm_atomic_check_valid_clones(struct drm_atomic_state *state,
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state,
 									  crtc);
 
+	/* Waipio SDE validates its own encoder routing on HyperOS. */
+	if (IS_ENABLED(CONFIG_ARCH_WAIPIO) &&
+	    !strcmp(crtc->dev->driver->name, "msm_drm"))
+		return 0;
+
 	drm_for_each_encoder_mask(drm_enc, crtc->dev, crtc_state->encoder_mask) {
 		if (!drm_enc->possible_clones) {
 			DRM_DEBUG("enc%d possible_clones is 0\n", drm_enc->base.id);
