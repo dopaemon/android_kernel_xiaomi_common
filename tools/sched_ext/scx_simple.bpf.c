@@ -37,6 +37,19 @@ struct {
 	__uint(max_entries, 2);			/* [local, global] */
 } stats SEC(".maps");
 
+/* Android stores p->scx in a KABI union. Keep writable state in task storage. */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, u64);
+} task_vtime SEC(".maps");
+
+static __always_inline u64 *lookup_vtime(struct task_struct *p)
+{
+	return bpf_task_storage_get(&task_vtime, p, 0, 0);
+}
+
 static void stat_inc(u32 idx)
 {
 	u64 *cnt_p = bpf_map_lookup_elem(&stats, &idx);
@@ -67,7 +80,8 @@ void BPF_STRUCT_OPS(simple_enqueue, struct task_struct *p, u64 enq_flags)
 	if (fifo_sched) {
 		scx_bpf_dispatch(p, SCX_DSQ_GLOBAL, SCX_SLICE_DFL, enq_flags);
 	} else {
-		u64 vtime = p->scx->dsq_vtime;
+		u64 *saved = lookup_vtime(p);
+		u64 vtime = saved ? *saved : vtime_now;
 
 		/*
 		 * Limit the amount of budget that an idling task can accumulate
@@ -83,6 +97,8 @@ void BPF_STRUCT_OPS(simple_enqueue, struct task_struct *p, u64 enq_flags)
 
 void BPF_STRUCT_OPS(simple_running, struct task_struct *p)
 {
+	u64 *saved;
+
 	if (fifo_sched)
 		return;
 
@@ -92,12 +108,15 @@ void BPF_STRUCT_OPS(simple_running, struct task_struct *p)
 	 * thus racy. Any error should be contained and temporary. Let's just
 	 * live with it.
 	 */
-	if (vtime_before(vtime_now, p->scx->dsq_vtime))
-		vtime_now = p->scx->dsq_vtime;
+	saved = lookup_vtime(p);
+	if (saved && vtime_before(vtime_now, *saved))
+		vtime_now = *saved;
 }
 
 void BPF_STRUCT_OPS(simple_stopping, struct task_struct *p, bool runnable)
 {
+	u64 *saved;
+
 	if (fifo_sched)
 		return;
 
@@ -110,13 +129,24 @@ void BPF_STRUCT_OPS(simple_stopping, struct task_struct *p, bool runnable)
 	 * too much, determine the execution time by taking explicit timestamps
 	 * instead of depending on @p->scx->slice.
 	 */
-	p->scx->dsq_vtime += (SCX_SLICE_DFL - p->scx->slice) * 100 / p->scx->weight;
+	saved = lookup_vtime(p);
+	if (saved && p->scx->weight)
+		*saved += (SCX_SLICE_DFL - p->scx->slice) * 100 / p->scx->weight;
 }
 
-void BPF_STRUCT_OPS(simple_enable, struct task_struct *p,
-		    struct scx_enable_args *args)
+s32 BPF_STRUCT_OPS_SLEEPABLE(simple_prep_enable, struct task_struct *p,
+			     struct scx_enable_args *args)
 {
-	p->scx->dsq_vtime = vtime_now;
+	u64 *saved;
+
+	if (fifo_sched)
+		return 0;
+	saved = bpf_task_storage_get(&task_vtime, p, 0,
+				     BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!saved)
+		return -ENOMEM;
+	*saved = vtime_now;
+	return 0;
 }
 
 s32 BPF_STRUCT_OPS(simple_init)
@@ -136,7 +166,7 @@ struct sched_ext_ops simple_ops = {
 	.enqueue		= (void *)simple_enqueue,
 	.running		= (void *)simple_running,
 	.stopping		= (void *)simple_stopping,
-	.enable			= (void *)simple_enable,
+	.prep_enable		= (void *)simple_prep_enable,
 	.init			= (void *)simple_init,
 	.exit			= (void *)simple_exit,
 	.name			= "simple",

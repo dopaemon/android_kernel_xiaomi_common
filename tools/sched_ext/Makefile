@@ -62,7 +62,7 @@ BINDIR := $(OUTPUT_DIR)/bin
 BPFOBJ := $(BPFOBJ_DIR)/libbpf.a
 ifneq ($(CROSS_COMPILE),)
 HOST_BUILD_DIR		:= $(OBJ_DIR)/host
-HOST_OUTPUT_DIR	:= host-tools
+HOST_OUTPUT_DIR	:= $(OUTPUT_DIR)/host-tools
 HOST_INCLUDE_DIR	:= $(HOST_OUTPUT_DIR)/include
 else
 HOST_BUILD_DIR		:= $(OBJ_DIR)
@@ -83,14 +83,24 @@ ifeq ($(VMLINUX_BTF),)
 $(error Cannot find a vmlinux for VMLINUX_BTF at any of "$(VMLINUX_BTF_PATHS)")
 endif
 
+ifeq ($(USE_SYSTEM_LIBBPF),1)
+BPFTOOL ?= $(shell command -v bpftool)
+PKG_CONFIG ?= pkg-config
+SCX_LIBBPF := $(shell $(PKG_CONFIG) --libs libbpf)
+SCX_INCLUDES := $(shell $(PKG_CONFIG) --cflags libbpf)
+else
 BPFTOOL ?= $(DEFAULT_BPFTOOL)
+SCX_BPFOBJ := $(BPFOBJ)
+SCX_LIBBPF := $(BPFOBJ)
+SCX_INCLUDES := -I$(LIBDIR)
+endif
 
 ifneq ($(wildcard $(GENHDR)),)
   GENFLAGS := -DHAVE_GENHDR
 endif
 
 CFLAGS += -g -O2 -rdynamic -pthread -Wall -Werror $(GENFLAGS)			\
-	  -I$(INCLUDE_DIR) -I$(GENDIR) -I$(LIBDIR)				\
+	  -I$(INCLUDE_DIR) -I$(GENDIR) $(SCX_INCLUDES)				\
 	  -I$(TOOLSINCDIR) -I$(APIDIR)
 
 CARGOFLAGS := --release --target-dir $(OUTPUT_DIR)
@@ -137,12 +147,19 @@ $(MAKE_DIRS):
 	$(call msg,MKDIR,,$@)
 	$(Q)mkdir -p $@
 
-$(BPFOBJ): $(wildcard $(BPFDIR)/*.[ch] $(BPFDIR)/Makefile)			\
-	   $(APIDIR)/linux/bpf.h						\
-	   | $(OBJ_DIR)/libbpf
+LIBBPF_DEPS := $(wildcard $(BPFDIR)/*.[ch] $(BPFDIR)/Makefile) $(APIDIR)/linux/bpf.h
+
+$(BPFOBJ): $(LIBBPF_DEPS) | $(OBJ_DIR)/libbpf
 	$(Q)$(MAKE) $(submake_extras) -C $(BPFDIR) OUTPUT=$(OBJ_DIR)/libbpf/	\
 		    EXTRA_CFLAGS='-g -O0 -fPIC'					\
 		    DESTDIR=$(OUTPUT_DIR) prefix= all install_headers
+
+ifneq ($(CROSS_COMPILE),)
+$(HOST_BPFOBJ): $(LIBBPF_DEPS) | $(HOST_BUILD_DIR)/libbpf
+	$(Q)$(MAKE) $(submake_extras) -C $(BPFDIR) OUTPUT=$(HOST_BUILD_DIR)/libbpf/ \
+		    ARCH= CROSS_COMPILE= CC=$(HOSTCC) LD=$(HOSTLD) AR=$(HOSTAR) \
+		    DESTDIR=$(HOST_OUTPUT_DIR) prefix= all install_headers
+endif
 
 $(DEFAULT_BPFTOOL): $(wildcard $(BPFTOOLDIR)/*.[ch] $(BPFTOOLDIR)/Makefile)	\
 		    $(HOST_BPFOBJ) | $(HOST_BUILD_DIR)/bpftool
@@ -165,7 +182,7 @@ endif
 
 $(SCXOBJ_DIR)/%.bpf.o: %.bpf.c $(INCLUDE_DIR)/vmlinux.h scx_common.bpf.h	\
 		       user_exit_info.h ravg.bpf.h ravg_impl.bpf.h		\
-		       | $(BPFOBJ) $(SCXOBJ_DIR)
+		       | $(SCX_BPFOBJ) $(SCXOBJ_DIR)
 	$(call msg,CLNG-BPF,,$(notdir $@))
 	$(Q)$(CLANG) $(BPF_CFLAGS) -target bpf -c $< -o $@
 
@@ -189,12 +206,12 @@ c-sched-targets = scx_simple scx_qmap scx_central scx_pair scx_flatcg		\
 
 $(addprefix $(BINDIR)/,$(c-sched-targets)): \
 	$(BINDIR)/%: \
-		$(filter-out %.bpf.c,%.c) \
+		%.c $(SCX_BPFOBJ) \
 		$(INCLUDE_DIR)/%.skel.h \
 		$(SCX_COMMON_DEPS)
 	$(eval sched=$(notdir $@))
 	$(CC) $(CFLAGS) -c $(sched).c -o $(SCXOBJ_DIR)/$(sched).o
-	$(CC) -o $@ $(SCXOBJ_DIR)/$(sched).o $(HOST_BPFOBJ) $(LDFLAGS)
+	$(CC) -o $@ $(SCXOBJ_DIR)/$(sched).o $(SCX_LIBBPF) $(LDFLAGS)
 $(c-sched-targets): %: $(BINDIR)/%
 
 
