@@ -462,6 +462,9 @@ int dsi_panel_mi_set_doze(struct dsi_panel *panel, bool doze)
 	enum dsi_cmd_set_type type;
 	int rc;
 
+	if (!panel->panel_initialized)
+		return 0;
+
 	mi->doze = doze;
 
 	/* Applied when local HBM is turned off */
@@ -492,6 +495,20 @@ int dsi_panel_mi_set_doze(struct dsi_panel *panel, bool doze)
 			type = mi->doze_active == DSI_PANEL_MI_DOZE_HBM ?
 					DSI_CMD_SET_MI_DOZE_HBM_NOLP :
 					DSI_CMD_SET_MI_DOZE_LBM_NOLP;
+		/*
+		 * Keep the active AOD brightness through the exit command.
+		 * Only panels with a declared 0x51 update slot are affected.
+		 * The normal backlight request is applied after NOLP.
+		 */
+		if (mi->doze_hbm_dbv && mi->doze_lbm_dbv) {
+			u32 dbv = mi->doze_active == DSI_PANEL_MI_DOZE_HBM ?
+				mi->doze_hbm_dbv : mi->doze_lbm_dbv;
+			u8 payload[] = { dbv >> 8, dbv & 0xff };
+
+			dsi_panel_mi_update_cmd_set(panel, type,
+					MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+					payload, sizeof(payload));
+		}
 		break;
 	}
 
@@ -501,15 +518,18 @@ int dsi_panel_mi_set_doze(struct dsi_panel *panel, bool doze)
 				target == DSI_PANEL_MI_DOZE_HBM ? 0 : 1]);
 	else
 		rc = dsi_panel_tx_cmd_set(panel, type);
-	if (rc)
+	if (rc) {
 		DSI_ERR("[%s] failed to set doze mode %d, rc=%d\n",
 				panel->name, target, rc);
-	else if (target == DSI_PANEL_MI_DOZE_OFF)
-		dsi_panel_mi_queue_dimming(panel);
+		mi->doze = mi->doze_active != DSI_PANEL_MI_DOZE_OFF;
+		return rc;
+	}
 
 	mi->doze_active = target;
+	if (target == DSI_PANEL_MI_DOZE_OFF)
+		dsi_panel_mi_queue_dimming(panel);
 
-	return rc;
+	return 0;
 }
 
 static void dsi_panel_mi_put_be(u8 *buf, u32 val, size_t len)

@@ -4606,9 +4606,11 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 		dsi_pwr_panel_regulator_mode_set(&panel->power_info,
 			"ibb", REGULATOR_MODE_NORMAL);
 	rc = dsi_panel_mi_set_doze(panel, false);
-	if (rc)
+	if (rc) {
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
 		       panel->name, rc);
+		goto exit;
+	}
 
 	if (panel->mi.hbm_reg53 || dsi_panel_mi_has_doze(panel))
 		dsi_panel_update_backlight(panel, panel->mi.last_bl_lvl);
