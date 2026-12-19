@@ -4,7 +4,7 @@
 # Turn the Kleaf dist of //vendor/xiaomi/sm8450-build:sm8450_dist into an
 # AnyKernel3 payload: boot Image, vendor_boot dtb and ramdisk modules,
 # dtbo.img (plus the dtbo-oc/ display overclock and dtb-gpu/ GPU
-# undervolt/overclock variants), vendor_dlkm.img and system_dlkm.img.
+# undervolt/overclock variants), vendor_dlkm.img and (6.6) system_dlkm.img.
 #
 # Module staging mirrors vendor/lineage/build/tasks/kernel.mk
 # (build-image-kernel-modules-lineage) for TARGET_KERNEL_PLATFORM_TARGET
@@ -17,24 +17,61 @@
 # Required environment:
 #   DIST          Kleaf dist directory (Image, *.ko, *.dtb, *.dtbo, ...)
 #   MODULE_LISTS  directory with modules.load{,.vendor_boot} and modules.blocklist*
-#   KP            kernel/platform/kernel-6.6 root (prebuilts)
+#   KERNEL_SERIES 5.10 or 6.6
 #   OUT           AnyKernel3 staging directory
 #   DEVICE        device the zip is for (picks its overclock variants)
 # Optional:
+#   KP            kernel platform root (prebuilts)
 #   KERNEL_IMAGE  Image for boot (default: $DIST/Image)
 
 set -euo pipefail
+export LC_ALL=C
 
-: "${DIST:?}" "${MODULE_LISTS:?}" "${OUT:?}"
+die() { echo "ERROR: $*" >&2; exit 1; }
+require_file() { [ -f "$1" ] && [ -s "$1" ] || die "missing or empty $1"; }
+
+: "${DIST:?}" "${MODULE_LISTS:?}" "${OUT:?}" "${DEVICE:?}"
 KP=${KP:-}
-ALLOW_MISSING_MODULES=${ALLOW_MISSING_MODULES:-0}
 KERNEL_IMAGE=${KERNEL_IMAGE:-$DIST/Image}
+case ${KERNEL_SERIES:-} in
+  5.10) HAS_SYSTEM_DLKM=0 ;;
+  6.6)  HAS_SYSTEM_DLKM=1 ;;
+  *) die "set KERNEL_SERIES to 5.10 or 6.6" ;;
+esac
+
+SYSTEM_MAP=$DIST/System.map
+require_file "$SYSTEM_MAP"
+require_file "$KERNEL_IMAGE"
+require_file "$MODULE_LISTS/modules.load"
+require_file "$MODULE_LISTS/modules.load.vendor_boot"
+require_file "$MODULE_LISTS/modules.blocklist"
+if [ "$HAS_SYSTEM_DLKM" = 0 ]; then
+  require_file "$MODULE_LISTS/modules.boot"
+else
+  SYSTEM_LOAD=$DIST/gki_system_dlkm_modules_arm64
+  [ -f "$SYSTEM_LOAD" ] || SYSTEM_LOAD=$DIST/system_dlkm.modules.load
+  require_file "$SYSTEM_LOAD"
+  require_file "$MODULE_LISTS/modules.blocklist.system_dlkm"
+fi
+
+mkdir -p "$OUT"
+# Never mix payloads from previous builds, especially across kernel versions.
+existing=$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)
+[ -z "$existing" ] || die "output directory is not empty: $OUT"
+
 WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/sm8450-pack.XXXXXX")
 
 # From device/xiaomi/sm8450-common/BoardConfigCommon.mk
 DTBO_SIZE=$((0x01800000))
 
-mkdir -p "$OUT"
+MOUNTED=
+cleanup() {
+  if [ -n "$MOUNTED" ]; then
+    sudo umount "$MOUNTED" || return 1
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 log() { printf '\n===== %s =====\n' "$*"; }
 
@@ -58,10 +95,12 @@ find_tool() {
   return 1
 }
 
-AVBTOOL=$(find_tool avbtool || true)
-if [ -z "$AVBTOOL" ]; then
+avb_path=$(find_tool avbtool || true)
+if [ -z "$avb_path" ]; then
   fetch_googlesource platform/external/avb avbtool.py "$WORK/avbtool.py"
-  AVBTOOL="python3 $WORK/avbtool.py"
+  AVBTOOL=(python3 "$WORK/avbtool.py")
+else
+  AVBTOOL=("$avb_path")
 fi
 # avbtool add_hashtree_footer runs "fec" from PATH for the FEC data.  Expose
 # only the prebuilt fec, so host e2fsprogs/kmod/lz4 stay the ones in use.
@@ -70,15 +109,13 @@ FEC=$(find_tool fec || true)
 mkdir -p "$WORK/bin"
 ln -sf "$FEC" "$WORK/bin/fec"
 export PATH="$WORK/bin:$PATH"
-MKDTBOIMG=$(find_tool mkdtboimg || find_tool mkdtimg || true)
-if [ -z "$MKDTBOIMG" ]; then
+dtbo_path=$(find_tool mkdtboimg || find_tool mkdtimg || true)
+if [ -z "$dtbo_path" ]; then
   fetch_googlesource platform/system/libufdt utils/src/mkdtboimg.py "$WORK/mkdtboimg.py"
-  MKDTBOIMG="python3 $WORK/mkdtboimg.py"
+  MKDTBOIMG=(python3 "$WORK/mkdtboimg.py")
+else
+  MKDTBOIMG=("$dtbo_path")
 fi
-
-SYSTEM_MAP=$DIST/System.map
-[ -f "$SYSTEM_MAP" ] || { echo "missing $SYSTEM_MAP" >&2; exit 1; }
-[ -f "$KERNEL_IMAGE" ] || { echo "missing $KERNEL_IMAGE" >&2; exit 1; }
 
 # Read a module list (one .ko basename per line, comments allowed).
 read_list() { sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$1" | xargs -rn1 basename; }
@@ -92,47 +129,44 @@ build_modules() {
   local out=$1 mnt=$2 stg=$3 kos=$4 load=$5 ext=${6:-}
   local name missing=0
 
-  rm -rf "$out" "$stg"
+  require_file "$kos"
   mkdir -p "$out/lib/modules" "$stg/lib/modules/0.0/${mnt}lib/modules"
   while read -r name; do
-    if [ ! -f "$DIST/$name" ]; then
-      if [ "$ALLOW_MISSING_MODULES" = 1 ]; then
-        echo "WARN: $name not in dist (skipping)" >&2
-        continue
-      fi
-      echo "ERROR: $name not in dist" >&2; missing=1; continue
-    fi
+    require_file "$DIST/$name"
     cp "$DIST/$name" "$out/lib/modules/"
     cp "$DIST/$name" "$stg/lib/modules/0.0/${mnt}lib/modules/"
   done < "$kos"
   [ "$missing" = 0 ] || exit 1
   [ -z "$ext" ] || cp -r "$ext" "$stg/lib/modules/0.0/"
 
-  depmod -ae -F "$SYSTEM_MAP" -b "$stg" 0.0 2> "$stg/depmod_stderr" || true
+  if ! depmod -ae -F "$SYSTEM_MAP" -b "$stg" 0.0 2> "$stg/depmod_stderr"; then
+    cat "$stg/depmod_stderr" >&2
+    die "depmod failed for $out"
+  fi
   cat "$stg/depmod_stderr" >&2
-  if grep -q "needs unknown symbol" "$stg/depmod_stderr"; then
-    echo "ERROR: kernel module(s) need unknown symbol(s) ($mnt)" >&2
-    exit 1
+  if grep -Eq "needs unknown symbol|depmod: (ERROR|FATAL):" "$stg/depmod_stderr"; then
+    die "depmod reported module errors for $out"
   fi
 
+  require_file "$stg/lib/modules/0.0/modules.dep"
   sed -e 's/\(.*modules.*\):/\/\1:/g' -e 's/ \([^ ]*modules[^ ]*\)/ \/\1/g' \
     "$stg/lib/modules/0.0/modules.dep" > "$out/lib/modules/modules.dep"
   cp "$stg/lib/modules/0.0/modules.softdep" "$stg/lib/modules/0.0/modules.alias" "$out/lib/modules/"
 
   : > "$out/lib/modules/modules.load"
   if [ -n "$load" ]; then
+    read_list "$load" > "$stg/load.list"
     while read -r name; do
       name=$(basename "$name" .ko)
       if [ -f "$out/lib/modules/$name.ko" ]; then
         echo "$name" >> "$out/lib/modules/modules.load"
-      elif [ "$ALLOW_MISSING_MODULES" = 1 ]; then
-        echo "WARN: $name.ko from the load list was not built (skipping)" >&2
       else
         echo "ERROR: $name.ko from the load list was not built" >&2
         missing=1
       fi
-    done < <(read_list "$load")
+    done < "$stg/load.list"
     [ "$missing" = 0 ] || exit 1
+    require_file "$out/lib/modules/modules.load"
   fi
 }
 
@@ -141,14 +175,11 @@ build_modules() {
 # Build a read-only dlkm image holding lib/modules, labelled like AOSP
 # system/sepolicy private/file_contexts does for that mount point.
 #
-# etc/build.prop identifies the ROM build (fingerprint, date, product), so
-# it can only come from the installed ROM: reserve one 4 KiB block for it
-# and record its byte offset in <out.img>.prop_offset; anykernel.sh copies
-# the device's current build.prop into that block before flashing.
-PROP_BLOCK=4096
+# Keep etc/build.prop neutral. All image contents are final before AVB
+# metadata is generated, including the block containing this file.
 make_ext4() {
   local part=$1 label=$2 etc_label=$3 mods=$4 img=$5 mnt="$WORK/mnt-$1"
-  local size rc blocks bsize pblk
+  local size rc blocks bsize
 
   size=$(du -sb "$mods" | cut -f1)
   size=$(( (size * 12 / 10 + 32 * 1024 * 1024) / 4096 * 4096 ))
@@ -156,13 +187,11 @@ make_ext4() {
   mkfs.ext4 -q -F -t ext4 -b 4096 -m 0 -L "$part" -E root_owner=0:0 \
     -O ^has_journal,^orphan_file,^metadata_csum_seed,^inline_data "$img" $((size / 4096))
 
-  { echo "# $part build.prop: filled from the installed ROM by AnyKernel3"
-    head -c "$PROP_BLOCK" /dev/zero | tr '\0' '\n'
-  } | head -c "$PROP_BLOCK" > "$WORK/$part.build.prop"
-  [ "$(wc -c < "$WORK/$part.build.prop")" = "$PROP_BLOCK" ]
+  printf '# %s contains kernel modules only.\n' "$part" > "$WORK/$part.build.prop"
 
   mkdir -p "$mnt"
   sudo mount -o loop,rw -t ext4 "$img" "$mnt"
+  MOUNTED=$mnt
   sudo rm -rf "$mnt/lost+found"
   sudo install -d -m 0755 -o 0 -g 0 "$mnt/etc" "$mnt/lib" "$mnt/lib/modules"
   sudo install -m 0644 -o 0 -g 0 "$WORK/$part.build.prop" "$mnt/etc/build.prop"
@@ -171,41 +200,31 @@ make_ext4() {
   sudo find "$mnt/etc" -exec setfattr -n security.selinux -v "$etc_label" {} +
   sync
   sudo umount "$mnt"
+  MOUNTED=
 
   rc=0; e2fsck -fy "$img" > /dev/null || rc=$?
   [ "$rc" -le 1 ] || { echo "e2fsck failed on $img ($rc)" >&2; exit 1; }
   resize2fs -M "$img"
   bsize=$(dumpe2fs -h "$img" 2>/dev/null | awk -F: '/^Block size/ {gsub(/ /,"",$2); print $2}')
   blocks=$(dumpe2fs -h "$img" 2>/dev/null | awk -F: '/^Block count/ {gsub(/ /,"",$2); print $2}')
+  [[ $bsize = 4096 && $blocks =~ ^[1-9][0-9]*$ ]] || die "invalid filesystem geometry on $img"
   truncate -s $((bsize * blocks)) "$img"
 
-  # Physical block of etc/build.prop, after resize2fs may have moved it.
-  pblk=$(debugfs -R "bmap /etc/build.prop 0" "$img" 2>/dev/null | tr -dc '0-9')
-  [ -n "$pblk" ] && [ "$pblk" -gt 0 ] || { echo "cannot locate etc/build.prop in $img" >&2; exit 1; }
-  cmp -n "$PROP_BLOCK" -i "0:$((pblk * bsize))" "$WORK/$part.build.prop" "$img" ||
-    { echo "etc/build.prop offset check failed in $img" >&2; exit 1; }
-  echo $((pblk * bsize)) > "$img.prop_offset"
-  echo "$part: etc/build.prop at byte $((pblk * bsize))"
-
-  $AVBTOOL add_hashtree_footer --partition_name "$part" --hash_algorithm sha256 --image "$img"
+  "${AVBTOOL[@]}" add_hashtree_footer --partition_name "$part" --hash_algorithm sha256 --image "$img"
+  "${AVBTOOL[@]}" verify_image --image "$img"
 }
 
 log "Module lists"
-# Standalone build: the GKI module list names the system_dlkm modules.
-# (A mixed build ships system_dlkm.modules.load from kernel_aarch64;
-#  Linux 5.10 GKI has no system_dlkm partition.)
-SYSTEM_LOAD=$DIST/gki_system_dlkm_modules_arm64
-[ -f "$SYSTEM_LOAD" ] || SYSTEM_LOAD=$DIST/system_dlkm.modules.load
-HAS_SYSTEM_DLKM=0
-if [ -f "$SYSTEM_LOAD" ] && [ -f "$MODULE_LISTS/modules.blocklist.system_dlkm" ]; then
-  HAS_SYSTEM_DLKM=1
+# Use the GKI system list for 6.6 only. 5.10 has no system_dlkm.
+if [ "$HAS_SYSTEM_DLKM" = 1 ]; then
   read_list "$SYSTEM_LOAD" | sort -u > "$WORK/system.list"
+  require_file "$WORK/system.list"
 else
   : > "$WORK/system.list"
 fi
 find "$DIST" -maxdepth 1 -type f -name '*.ko' -printf '%f\n' | sort > "$WORK/all.list"
 comm -23 "$WORK/all.list" "$WORK/system.list" > "$WORK/vendor.list"
-if [ -f "$MODULE_LISTS/modules.boot" ]; then
+if [ "$KERNEL_SERIES" = 5.10 ]; then
   read_list "$MODULE_LISTS/modules.boot" | sort -u > "$WORK/vendor_boot.list"
 else
   read_list "$MODULE_LISTS/modules.load.vendor_boot" > "$WORK/vendor_boot.list"
@@ -235,32 +254,44 @@ build_modules "$WORK/vendor_dlkm" vendor_dlkm/ "$WORK/depmod_vendor" \
 cp "$MODULE_LISTS/modules.blocklist" "$WORK/vendor_dlkm/lib/modules/modules.blocklist"
 
 log "dtb / dtbo"
+# An unrelated board can still produce a nonempty concatenated image.
+# Match the stock overlay before building any device-specific variants.
+DEVICE_SOC=
+if [ ! -f "$DIST/dtbo.img" ]; then
+  overlays=("$DIST/$DEVICE"-sm*-overlay.dtbo)
+  for overlay in "${overlays[@]}"; do
+    require_file "$overlay"
+    case ${overlay##*/} in
+      *-sm8450-*) soc=waipio ;;
+      *-sm8475-*) soc=cape ;;
+      *-sm7475-*) soc=ukee ;;
+      *) die "unknown SoC for $overlay" ;;
+    esac
+    [[ -z $DEVICE_SOC || $DEVICE_SOC = "$soc" ]] || die "mixed SoCs for $DEVICE"
+    DEVICE_SOC=$soc
+  done
+  echo "device $DEVICE: SoC $DEVICE_SOC"
+fi
 if [ -f "$DIST/dtb.img" ]; then
   cp "$DIST/dtb.img" "$WORK/dtb.img"
 else
+  if [ -n "$DEVICE_SOC" ]; then require_file "$DIST/$DEVICE_SOC.dtb"; fi
   # <base>-gpu-<name>.dtb are optional GPU undervolt/overclock variants of
   # <base>.dtb: the default dtb leaves them out and dtb-gpu/dtb-gpu-<name>
   # swaps them in, for the installer to offer.
   mapfile -t DTBS < <(find "$DIST" -maxdepth 1 -type f -name '*.dtb' ! -name '*-gpu-*.dtb' | sort)
   [ "${#DTBS[@]}" -gt 0 ] || { echo "no dtb produced" >&2; exit 1; }
+  for dtb in "${DTBS[@]}"; do require_file "$dtb"; done
   printf '  %s\n' "${DTBS[@]##*/}"
   cat "${DTBS[@]}" > "$WORK/dtb.img"
 
-  # Only offer the tables of the SoC this zip's device runs on, named by
-  # its board overlay (<device>-sm8450-* waipio, sm8475 cape, sm7475 ukee).
-  case $(basename "$(find "$DIST" -maxdepth 1 -name "${DEVICE:-none}-*-overlay.dtbo" | head -1)") in
-    *-sm8450-*) DEVICE_SOC=waipio;;
-    *-sm8475-*) DEVICE_SOC=cape;;
-    *-sm7475-*) DEVICE_SOC=ukee;;
-    *) DEVICE_SOC=;;
-  esac
-  echo "device ${DEVICE:-?}: SoC ${DEVICE_SOC:-unknown}"
   GPU_DTBS=()
   # <soc>-gpu-<name>.dtb, or <soc>-v2-gpu-<name>.dtb for a chip revision
   # (waipio-v2: retail SM8450)
   [ -z "$DEVICE_SOC" ] || mapfile -t GPU_DTBS < <(find "$DIST" -maxdepth 1 -type f \
     \( -name "$DEVICE_SOC-gpu-*.dtb" -o -name "$DEVICE_SOC-v*-gpu-*.dtb" \) | sort)
   for gpu in "${GPU_DTBS[@]}"; do
+    require_file "$gpu"
     variant=${gpu##*-gpu-}; variant=${variant%.dtb}
     base=${gpu%-gpu-*}.dtb
     [ -f "$base" ] || { echo "no $(basename "$base") for $(basename "$gpu")" >&2; exit 1; }
@@ -274,15 +305,25 @@ fi
 [ -s "$WORK/dtb.img" ] || { echo "no dtb produced" >&2; exit 1; }
 # make_dtbo <out.img> <dtbo>...
 make_dtbo() {
-  local img=$1; shift
+  local img=$1 dtbo; shift
+  for dtbo in "$@"; do require_file "$dtbo"; done
   printf '  %s\n' "${@##*/}"
-  $MKDTBOIMG create "$img" --page_size=4096 "$@"
-  $AVBTOOL add_hash_footer --partition_name dtbo --partition_size "$DTBO_SIZE" --image "$img"
+  "${MKDTBOIMG[@]}" create "$WORK/dtbo.img" --page_size=4096 "$@"
+  finish_dtbo "$img"
+}
+
+finish_dtbo() {
+  # avbtool reads the hash descriptor's partition name to find dtbo.img.
+  # Verify each variant under that name before giving it its payload name.
+  require_file "$WORK/dtbo.img"
+  "${AVBTOOL[@]}" add_hash_footer --partition_name dtbo --partition_size "$DTBO_SIZE" --image "$WORK/dtbo.img"
+  "${AVBTOOL[@]}" verify_image --image "$WORK/dtbo.img"
+  mv "$WORK/dtbo.img" "$1"
 }
 
 if [ -f "$DIST/dtbo.img" ]; then
-  cp "$DIST/dtbo.img" "$OUT/dtbo.img"
-  $AVBTOOL add_hash_footer --partition_name dtbo --partition_size "$DTBO_SIZE" --image "$OUT/dtbo.img"
+  cp "$DIST/dtbo.img" "$WORK/dtbo.img"
+  finish_dtbo "$OUT/dtbo.img"
 else
   # <board>-overlay-oc<name>.dtbo are optional display overclock variants
   # of <board>-overlay.dtbo: the default dtbo.img leaves them out and

@@ -1,9 +1,10 @@
 ### AnyKernel3 Ramdisk Mod Script
 ## osm0sis @ xda-developers
-## DoraCore SM8450 6.6: boot + vendor_boot (hdr v4) + dtbo + vendor_dlkm + system_dlkm
+## DoraCore SM8450 5.10 / 6.6: boot + vendor_boot (hdr v4) + dtbo + vendor_dlkm + system_dlkm
 
 ### AnyKernel setup
 # global properties
+# shellcheck disable=SC2289 # AK3 parses the literal property block.
 properties() { '
 kernel.string=@KERNEL_STRING@
 do.devicecheck=1
@@ -24,22 +25,24 @@ supported.vendorpatchlevels=
 
 ### AnyKernel install
 ## boot shell variables
+DEVICE=@DEVICE@;
 BLOCK=boot;
 IS_SLOT_DEVICE=1;
-RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
 
 # AK3 looks for the slot with getprop and in /proc/cmdline only; Android 12+
 # bootloaders can pass androidboot.* in /proc/bootconfig alone, which some
 # recoveries don't expose as ro.boot.* props ("Unable to determine active slot")
 getprop() {
-  local val=$(command getprop "$@" 2>/dev/null);
+  local val
+  val=$(command getprop "$@" 2>/dev/null)
   [ "$val" ] || val=$(sed -n "s/^androidboot\.${1#ro.boot.} = \"\(.*\)\"$/\1/p" /proc/bootconfig 2>/dev/null);
   echo "$val";
 }
 
 # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
-. tools/ak3-core.sh;
+[ -s tools/ak3-core.sh ] || exit 1
+. tools/ak3-core.sh
+. tools/doracore-flash.sh || exit 1
 
 # recovery only: this zip remaps vendor_dlkm/system_dlkm in super and
 # replaces every kernel module, which must not happen under a running
@@ -54,24 +57,21 @@ for proc in zygote zygote64 system_server; do
   fi;
 done;
 
-# vol_key: wait for a volume key press and print "up" or "down"; prints
-# "none" after 60 tries without a volume key. Uses the static keycheck
-# (as the GKI 6.6 zips do): the recovery's getevent is dynamically linked
-# and fails once AnyKernel3 has unset LD_LIBRARY_PATH and mounted /system.
-# keycheck exits with the key code: 42/115 Vol+, 21/41/114 Vol-.
+check_payload
+
+# Bound both the press and release reads, including a stuck input device.
+# A timeout or an unexpected key keeps stock settings.
 vol_key() {
-  local rc n=0;
-  while [ $n -lt 60 ]; do
-    $AKHOME/tools/keycheck; rc=$?;
-    $AKHOME/tools/keycheck; # the key release
-    case $rc in
-      42|115) echo up; return;;
-      21|41|114) echo down; return;;
-    esac;
-    n=$((n + 1));
-    sleep 0.2;
-  done;
-  echo none;
+  local rc keyname
+  timeout -k 1 10 "$AKHOME/tools/keycheck" >/dev/null 2>&1
+  rc=$?
+  case $rc in
+    42|115) keyname=up ;;
+    21|41|114) keyname=down ;;
+    *) echo none; return ;;
+  esac
+  timeout -k 1 2 "$AKHOME/tools/keycheck" >/dev/null 2>&1
+  echo "$keyname"
 }
 
 # menu <title> <option>...: Vol+ steps through the options, Vol- picks the
@@ -153,15 +153,15 @@ oc_warning() {
     "If the screen stays black, flash this zip again" \
     "from recovery and choose Default.";
 }
-if [ -f $AKHOME/dtbo-oc/dtbo-oc144.img -a -f $AKHOME/dtbo-oc/dtbo-ocall.img ] && has_keys "refresh rate"; then
+if [ -f "$AKHOME/dtbo-oc/dtbo-oc144.img" ] && [ -f "$AKHOME/dtbo-oc/dtbo-ocall.img" ] && has_keys "refresh rate"; then
   pick "Display refresh rate:" oc_warning \
     "Default (60/120 Hz)" \
     "146 Hz (overclock)" \
     "All: 146 Hz + 155 Hz (overclock)";
   case $choice in
-    2) cp -f $AKHOME/dtbo-oc/dtbo-oc144.img $AKHOME/dtbo.img || abort "Selecting dtbo failed. Aborting...";
+    2) mv -f $AKHOME/dtbo-oc/dtbo-oc144.img $AKHOME/dtbo.img || abort "Selecting dtbo failed. Aborting...";
       ui_print "Display refresh rate: 146 Hz (overclock)";;
-    3) cp -f $AKHOME/dtbo-oc/dtbo-ocall.img $AKHOME/dtbo.img || abort "Selecting dtbo failed. Aborting...";
+    3) mv -f $AKHOME/dtbo-oc/dtbo-ocall.img $AKHOME/dtbo.img || abort "Selecting dtbo failed. Aborting...";
       ui_print "Display refresh rate: 146 Hz + 155 Hz (overclock)";;
     *) ui_print "Display refresh rate: Default (60/120 Hz)";;
   esac;
@@ -200,7 +200,7 @@ gpu_at() {
   eval echo \$$n;
 }
 gpu_warning() {
-  label=$(gpu_label $(gpu_at $choice));
+  label=$(gpu_label "$(gpu_at "$choice")");
   confirm "!!!!! WARNING: GPU UNDERVOLT / OVERCLOCK !!!!!" \
     "\"$label\"" \
     "runs the $gpu_name outside Qualcomm's stock" \
@@ -227,100 +227,14 @@ if [ "$gpus" ] && has_keys "GPU table"; then
   if [ $choice -gt 1 ]; then
     gpu=$(gpu_at $choice);
     label=$(gpu_label $gpu);
-    cp -f $AKHOME/dtb-gpu/dtb-gpu-$gpu $AKHOME/vendor_boot-files/dtb || abort "Selecting dtb failed. Aborting...";
+    mv -f $AKHOME/dtb-gpu/dtb-gpu-$gpu $AKHOME/vendor_boot-files/dtb || abort "Selecting dtb failed. Aborting...";
   fi;
   ui_print "GPU: $label";
 fi;
 rm -rf $AKHOME/dtb-gpu;
 
-# boot install: only the kernel (boot-files/Image) changes, the generic
-# ramdisk (and Magisk/KernelSU in it) is kept as is
-split_boot;
-flash_boot;
-## end boot install
-
-
-# vendor_boot shell variables
-BLOCK=vendor_boot;
-IS_SLOT_DEVICE=1;
-RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
-
-# reset for vendor_boot patching
-reset_ak;
-
-# Some mayfly ROMs (ColorOS ports) ship a vendor_boot whose only vendor
-# ramdisk table entry is shorter than vendor_ramdisk_size in the header.
-# The bootloader doesn't care, magiskboot aborts ("failed to fill whole
-# buffer" -> "Splitting image failed"): set the entry to the header size.
-u32() { od -An -tu4 -j $1 -N4 $BLOCK | tr -d ' '; }
-if [ "$(dd if=$BLOCK bs=8 count=1 2>/dev/null)" = VNDRBOOT ] \
-  && [ "$(u32 8)" = 4 ] && [ "$(u32 2116)" = 1 ]; then
-  vb_page=$(u32 12); vb_rd=$(u32 24);
-  vb_al() { echo $(( ($1 + vb_page - 1) / vb_page * vb_page )); }
-  vb_tbl=$(( $(vb_al $(u32 2096)) + $(vb_al $vb_rd) + $(vb_al $(u32 2100)) ));
-  vb_entry=$(u32 $vb_tbl);
-  if [ "$vb_entry" -lt "$vb_rd" ]; then
-    ui_print " " "Fixing vendor ramdisk table size ($vb_entry -> $vb_rd)...";
-    printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((vb_rd & 255)) $((vb_rd >> 8 & 255)) $((vb_rd >> 16 & 255)) $((vb_rd >> 24 & 255)))" \
-      | dd of=$BLOCK bs=1 seek=$vb_tbl count=4 conv=notrunc 2>/dev/null \
-      || abort "Fixing vendor_boot failed. Aborting...";
-  fi;
-fi;
-
-# vendor_boot install: new dtb (vendor_boot-files/dtb) and new first stage
-# modules in the vendor ramdisk that carries lib/modules ("dlkm" on LineageOS)
-dump_boot;
-
-dlkm_dir=;
-for i in $VENDORRD/*; do
-  if ls $i/lib/modules/*.ko >/dev/null 2>&1; then
-    [ "$dlkm_dir" ] && abort "Kernel modules found in several vendor ramdisks. Aborting...";
-    dlkm_dir=$i/lib/modules;
-  fi;
-done;
-[ "$dlkm_dir" ] || abort "No vendor ramdisk with kernel modules found. Aborting...";
-ui_print " " "Replacing vendor ramdisk modules in $(basename $(dirname $(dirname $dlkm_dir)))...";
-rm -f $dlkm_dir/*.ko $dlkm_dir/modules.dep $dlkm_dir/modules.alias $dlkm_dir/modules.softdep $dlkm_dir/modules.load;
-cp -f $AKHOME/vendor_boot_modules/* $dlkm_dir/;
-set_perm_recursive 0 0 755 644 $dlkm_dir;
-
-# etc/build.prop of vendor_dlkm/system_dlkm identifies the installed ROM
-# build, so copy the device's current one into the 4 KiB block the CI
-# reserved for it (byte offset in <part>.img.prop_offset)
-fill_dlkm_prop() {
-  local part=$1 img=$AKHOME/$1.img off src mnt blk size;
-
-  [ -f $img -a -f $img.prop_offset ] || return 0;
-  off=$(cat $img.prop_offset);
-  src=/$part/etc/build.prop;
-  if [ ! -f $src ]; then
-    mnt=$AKHOME/mnt_$part;
-    mkdir -p $mnt;
-    for blk in /dev/block/mapper/$part$SLOT /dev/block/mapper/$part; do
-      [ -e $blk ] && mount -o ro -t ext4 $blk $mnt 2>/dev/null && break;
-    done;
-    src=$mnt/etc/build.prop;
-  fi;
-  if [ -f $src ]; then
-    size=$(wc -c < $src);
-    if [ "$size" -le 4096 ]; then
-      (cat $src; head -c $((4096 - size)) /dev/zero | tr '\0' '\n') > $AKHOME/$part.build.prop;
-      dd if=$AKHOME/$part.build.prop of=$img bs=4096 seek=$((off / 4096)) count=1 conv=notrunc 2>/dev/null \
-        || abort "Writing $part build.prop failed. Aborting...";
-      ui_print " " "Copied $part/etc/build.prop from the installed ROM";
-    else
-      ui_print " " "Warning: $part/etc/build.prop is larger than 4 KiB, left empty";
-    fi;
-  else
-    ui_print " " "Warning: no $part/etc/build.prop found on the device, left empty";
-  fi;
-  [ "$mnt" ] && { umount $mnt 2>/dev/null; rmdir $mnt 2>/dev/null; };
-  return 0;
-}
-fill_dlkm_prop vendor_dlkm;
-fill_dlkm_prop system_dlkm;
-
-# repack, flash vendor_boot, then vendor_dlkm, system_dlkm and dtbo from the zip root
-write_boot;
-## end vendor_boot install
+# Validate the actual DTBO and GPU selection before backing up or writing.
+preflight
+backup_partitions
+stage_images
+commit_images

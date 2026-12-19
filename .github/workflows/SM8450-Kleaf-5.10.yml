@@ -105,6 +105,7 @@ jobs:
         device: ${{ fromJSON(github.event.inputs.BUILD_DEVICE == 'all' && '["cupid","diting","marble","mayfly","mondrian","thor","unicorn","zeus","zizhan"]' || format('["{0}"]', github.event.inputs.BUILD_DEVICE)) }}
 
     env:
+      KERNEL_SERIES: '5.10'
       DEVICE: ${{ matrix.device }}
       LINEAGE_BRANCH: lineage-24.0
       PREBUILTS_BRANCH: main-kernel-build-2024
@@ -345,7 +346,7 @@ jobs:
             mkdir -p "$DIST"
             cp "$KOUT/arch/arm64/boot/Image" "$DIST/Image"
             cp "$KOUT/System.map" "$DIST/System.map"
-            find "$MOD_STAGE/lib/modules" -type f -name '*.ko' -exec cp {} "$DIST/" \;
+            find "$MOD_STAGE/lib/modules" -type f -name '*.ko' -exec cp -t "$DIST/" -- {} +
 
             echo "===== Merging DTBs and DTBOs ====="
             DTB_WORK="$RUNNER_TEMP/dtbs-work"
@@ -399,7 +400,7 @@ jobs:
       - name: Pack Images
         run: |
           set -euo pipefail
-          OUT="$PACK_OUT" ALLOW_MISSING_MODULES=1 \
+          OUT="$PACK_OUT" \
             bash tools/ci/sm8450_pack.sh 2>&1 | tee "$GITHUB_WORKSPACE/build-$DEVICE-pack.log"
 
       - name: Create AnyKernel3 Zip
@@ -412,16 +413,21 @@ jobs:
           git -C "$AK3" fetch -q --depth=1 "$AK3_REPO" "$AK3_COMMIT"
           git -C "$AK3" checkout -q FETCH_HEAD
           rm -rf "$AK3/.git" "$AK3/.github" "$AK3/README.md" "$AK3/modules" "$AK3/patch" "$AK3/ramdisk"
-          curl -fsSL --retry 5 -o "$AK3/banner" \
-            https://raw.githubusercontent.com/dopaemon/Anykernel3/master/banner
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/sm8450-banner" \
+            https://raw.githubusercontent.com/dopaemon/Anykernel3/f799c9f8be162ce0b0c3d43ea07207bbd8df85b6/banner
           # Static volume key reader, as in the GKI 6.6 "volume" zips
           curl -fsSL --retry 5 -o "$AK3/tools/keycheck" \
             https://raw.githubusercontent.com/dopaemon/Anykernel3/a50c4e81f84685384201b143da7f62ff9eba6fb2/tools/keycheck
-          sed -i -e 's/5\.10\.y - GKI/5.10.y - SM8450/' "$AK3/banner"
+          # Keep the banner credit and drop the original Android 12 build details.
+          sed -e 's/Doraemon Kernel/DoraCore Kernel/' -e '/^Android:/d' \
+            -e 's/^Developer:/Credit:/' -e "s/^Linux:.*/Linux: $KERNEL_SERIES - SM8450/" \
+            "$RUNNER_TEMP/sm8450-banner" > "$AK3/banner"
           KERNEL_STRING="DoraCore SM8450 5.10 (${{ github.event.inputs.BUILD_TARGET }}) for $DEVICE by dopaemon"
           sed -e "s|@DEVICE@|$DEVICE|" -e "s|@KERNEL_STRING@|$KERNEL_STRING|" \
             tools/ci/sm8450_anykernel.sh > "$AK3/anykernel.sh"
           cp -r "$PACK_OUT"/. "$AK3/"
+          bash tools/ci/sm8450_metadata.sh "$AK3"
+          bash tools/ci/sm8450_prepare_ak3.sh "$AK3" "$KERNEL_SERIES"
           cd "$AK3"
           find . -type f ! -name '*.ko' | sort
           ZIP_NAME="DoraCore-${DEVICE}-SM8450-5.10-${{ github.event.inputs.BUILD_TARGET }}-AK3-${BUILD_DATE}.zip"
