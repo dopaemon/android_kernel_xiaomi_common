@@ -608,6 +608,9 @@ struct binder_transaction {
 	struct binder_priority saved_priority;
 	bool set_priority_called;
 	bool is_nested;
+#ifdef CONFIG_XIAOMI_BINDER_PRIO
+	bool xiaomi_ui_rt;
+#endif
 	kuid_t  sender_euid;
 	ktime_t start_time;
 	struct list_head fd_fixups;

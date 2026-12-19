@@ -13,6 +13,14 @@ config ANDROID_BINDER_IPC
 	  Android process, using Binder to identify, invoke and pass arguments
 	  between said processes.
 
+config XIAOMI_BINDER_PRIO
+	bool "Xiaomi UI Binder priority inheritance"
+	depends on ANDROID_BINDER_IPC
+	help
+	  Allow selected real-time MIUI and HyperOS UI threads to pass
+	  FIFO priority 1 to synchronous Binder calls. The receiving
+	  thread's normal Binder priority limits still apply.
+
 config ANDROID_BINDERFS
 	bool "Android Binderfs filesystem"
 	depends on ANDROID_BINDER_IPC

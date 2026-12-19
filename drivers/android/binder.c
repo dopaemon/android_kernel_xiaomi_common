@@ -820,6 +820,40 @@ static void binder_restore_priority(struct binder_thread *thread,
 	binder_do_set_priority(thread, desired, /* verify = */ false);
 }
 
+#ifdef CONFIG_XIAOMI_BINDER_PRIO
+/* Evaluate the sender before queueing, while current still owns the call. */
+static bool binder_xiaomi_ui_rt(struct task_struct *target)
+{
+	static const char * const leaders[] = {
+		"com.miui.home", ".globallauncher", "ndroid.systemui",
+		"cameraserver", "rsonalassistant",
+	};
+	char comm[TASK_COMM_LEN], leader[TASK_COMM_LEN], to[TASK_COMM_LEN];
+	int i;
+
+	get_task_comm(comm, current);
+	if (thread_group_leader(current)) {
+		for (i = 0; i < ARRAY_SIZE(leaders); i++)
+			if (!strcmp(comm, leaders[i]))
+				return true;
+		return false;
+	}
+
+	get_task_comm(leader, current->group_leader);
+	if (!strcmp(leader, "com.miui.home") && !strcmp(comm, "RenderThread")) {
+		get_task_comm(to, target);
+		return !strcmp(to, "surfaceflinger");
+	}
+	if (!strcmp(leader, "surfaceflinger"))
+		return !strcmp(comm, "passBlur");
+	if (!strcmp(leader, "cameraserver"))
+		return str_has_prefix(comm, "C3Dev-") && strstr(comm, "-ReqQ");
+
+	return !strcmp(leader, "ndroid.systemui") &&
+		(!strcmp(comm, "wmshell.main") || !strcmp(comm, "ll.splashscreen"));
+}
+#endif
+
 static void binder_transaction_priority(struct binder_thread *thread,
 					struct binder_transaction *t,
 					struct binder_node *node)
@@ -841,6 +875,12 @@ static void binder_transaction_priority(struct binder_thread *thread,
 	if (!node->inherit_rt && is_rt_policy(desired.sched_policy)) {
 		desired.prio = NICE_TO_PRIO(0);
 		desired.sched_policy = SCHED_NORMAL;
+#ifdef CONFIG_XIAOMI_BINDER_PRIO
+		if (t->xiaomi_ui_rt) {
+			desired.sched_policy = SCHED_FIFO;
+			desired.prio = to_kernel_prio(SCHED_FIFO, 1);
+		}
+#endif
 	}
 
 	if (node_prio.prio < desired.prio ||
@@ -3529,6 +3569,10 @@ static void binder_transaction(struct binder_proc *proc,
 		/* Inherit supported policies for synchronous transactions */
 		t->priority.sched_policy = current->policy;
 		t->priority.prio = current->prio;
+#ifdef CONFIG_XIAOMI_BINDER_PRIO
+		if (!reply && is_rt_policy(t->priority.sched_policy))
+			t->xiaomi_ui_rt = binder_xiaomi_ui_rt(target_proc->tsk);
+#endif
 	} else {
 		/* Otherwise, fall back to the default priority */
 		t->priority = target_proc->default_priority;
