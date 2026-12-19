@@ -702,6 +702,7 @@ static void __collapse_huge_page_copy_succeeded(pte_t *pte,
 				ptep_clear(vma->vm_mm, address, _pte);
 				spin_unlock(ptl);
 				ksm_might_unmap_zero_page(vma->vm_mm, pteval);
+				uksm_unmap_zero_page(pteval);
 			}
 		} else {
 			src_page = pte_page(pteval);
