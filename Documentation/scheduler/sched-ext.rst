@@ -33,8 +33,8 @@ loaded. On load, such tasks will be switched to and scheduled by sched_ext.
 The BPF scheduler can choose to schedule all normal and lower class tasks by
 calling ``scx_bpf_switch_all()`` from its ``init()`` operation. In this
 case, all ``SCHED_NORMAL``, ``SCHED_BATCH``, ``SCHED_IDLE`` and
-``SCHED_EXT`` tasks are scheduled by sched_ext. In the example schedulers,
-this mode can be selected with the ``-a`` option.
+``SCHED_EXT`` tasks are scheduled by sched_ext. This is the default for
+``scx_simple``. Pass ``-p`` to switch only tasks using ``SCHED_EXT``.
 
 Terminating the sched_ext scheduler program, triggering :kbd:`SysRq-S`, or
 detection of any internal error including stalled runnable tasks aborts the
@@ -42,14 +42,26 @@ BPF scheduler and reverts all tasks back to CFS.
 
 .. code-block:: none
 
-    # make -j16 -C tools/sched_ext
-    # tools/sched_ext/scx_simple
+    # make -C tools/sched_ext USE_SYSTEM_LIBBPF=1 scx_simple
+    # tools/sched_ext/build/bin/scx_simple
     local=0 global=3
     local=5 global=24
     local=9 global=44
     local=13 global=56
     local=17 global=72
     ^CEXIT: BPF scheduler unregistered
+
+When ``CONFIG_SYSFS`` is enabled, read the scheduler state without mounting
+debugfs. The enable counter increments once per successful activation.
+
+.. code-block:: none
+
+    # cat /sys/kernel/sched_ext/state
+    enabled
+    # cat /sys/kernel/sched_ext/root/ops
+    simple
+    # cat /sys/kernel/sched_ext/enable_seq
+    1
 
 If ``CONFIG_SCHED_DEBUG`` is set, the current status of the BPF scheduler
 and whether a given task is on sched_ext can be determined as follows:
@@ -73,7 +85,7 @@ Userspace can implement an arbitrary BPF scheduler by loading a set of BPF
 programs that implement ``struct sched_ext_ops``. The only mandatory field
 is ``ops.name`` which must be a valid BPF object name. All operations are
 optional. The following modified excerpt is from
-``tools/sched/scx_simple.bpf.c`` showing a minimal global FIFO scheduler.
+``tools/sched_ext/scx_simple.bpf.c`` showing a minimal global FIFO scheduler.
 
 .. code-block:: c
 
@@ -94,10 +106,10 @@ optional. The following modified excerpt is from
 
     void BPF_STRUCT_OPS(simple_exit, struct scx_exit_info *ei)
     {
-            exit_type = ei->type;
+            uei_record(&uei, ei);
     }
 
-    SEC(".struct_ops")
+    SEC(".struct_ops.link")
     struct sched_ext_ops simple_ops = {
             .enqueue                = (void *)simple_enqueue,
             .init                   = (void *)simple_init,
@@ -231,23 +243,36 @@ versions.
 Android 6.6 KABI port
 ====================
 
-This backport keeps BORE 5.9.6 for fair-class tasks. Sched-ext state is stored
+This backport keeps BORE for fair-class tasks. Sched-ext state is stored
 outside task_struct and rq, with pointers in existing Android KABI reserves.
-The task-group fields use another existing reserve; cgroup_file and sched_class
-retain their previous layouts. Do not apply bore-cachy-ext on top of this port.
+The task-group fields use another existing reserve. The cgroup_file and
+sched_class layouts are unchanged.
 
-BPF scheduler sources must access task state as ``p->scx->slice`` (and likewise
-for the other scx fields), rather than ``p->scx.slice``. Rebuild programs against
-this kernel's generated vmlinux.h; prebuilt sched-ext programs targeting the
-embedded state layout are not supported. The bundled examples use this form.
-The verifier permits writes only to slice, dsq_vtime and disallow, never to the
-sidecar pointer or its ownership metadata.
+Read task state through ``p->scx->slice`` and ``p->scx->weight``. The BPF
+verifier treats pointers obtained through the KABI union as untrusted and
+rejects stores through those pointers. The weighted mode of ``scx_simple``
+uses BPF task storage for its writable virtual time. Rebuild programs
+against this kernel's generated vmlinux.h and check other schedulers for
+direct writes before use.
 
 No BPF scheduler is automatically loaded by this configuration. Without one,
-fair-class tasks continue to use BORE. The backport has only been reviewed and
-checked statically in this workspace; compilation, runtime recovery, BPF loading
-and a full GKI ABI comparison still require validation on a build/test host.
+fair-class tasks continue to use BORE. For an out-of-tree build, point
+``VMLINUX_BTF`` at the matching unstripped kernel with BTF. Check the final
+``.config`` for ``CONFIG_SCHED_CLASS_EXT=y`` and ``CONFIG_DEBUG_INFO_BTF=y``
+before rebuilding the examples.
+
+Use a matching system bpftool and libbpf development package with
+``USE_SYSTEM_LIBBPF=1``. For example, the following command builds just
+the loader and bundled BPF program on an ARM64 Linux host with bpftool
+7.5 and libbpf 1.5.
+
+.. code-block:: sh
+
+    make -C tools/sched_ext USE_SYSTEM_LIBBPF=1 \
+        VMLINUX_BTF=/path/to/vmlinux scx_simple
 
 Run the source-only regression checks from a git checkout with
-``python3 tools/sched_ext/check_kabi.py``. These checks compare the six core
-KABI declarations with commit 5dcc2658d48c; they do not certify compiled ABI.
+``python3 tools/sched_ext/check_kabi.py``. The checks compare the original
+reserve slots and Android hooks with 5dcc2658d48c, and the six SCX-off
+declarations with 69979e78af09 after the BORE, KCOV and core scheduling
+updates. Check symbol CRCs and compiled type layouts separately.

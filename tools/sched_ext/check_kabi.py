@@ -10,12 +10,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "5dcc2658d48c"
+# The Android LTS merge includes the KCOV task fields, core_pick_in_flight
+# and BORE 7.0.1r2. Use its SCX-off declarations for the full layout check,
+# retaining the original pre-port reference for reserves, hooks and cgroups.
+LAYOUT_BASE = "69979e78af09"
 
 
-def source(name, before=False):
-    if before:
+def source(name, revision=None):
+    if revision:
         return subprocess.check_output(
-            ["git", "show", f"{BASE}:{name}"], cwd=ROOT, text=True
+            ["git", "show", f"{revision}:{name}"], cwd=ROOT, text=True
         )
     return (ROOT / name).read_text()
 
@@ -83,38 +87,55 @@ def select(text, enabled):
     return "\n".join(out)
 
 
-def declaration(text, name, enabled):
-    text = select(block(text, f"struct {name} {{"), enabled)
-    # genksyms sees the original reserve; android_kabi.h checks size/alignment.
-    for macro in ("ANDROID_KABI_USE2", "ANDROID_KABI_USE"):
-        while match := re.search(r"\b" + macro + r"\((\d+),", text):
-            pos, depth = match.end(), 1
-            while depth:
-                depth += (text[pos] == "(") - (text[pos] == ")")
-                pos += 1
-            text = (text[:match.start()] + f"ANDROID_KABI_RESERVE({match[1]})"
-                    + text[pos:])
-    return re.findall(r"\w+|[^\s]", text)
+def tokens(text):
+    return " ".join(re.findall(r"\w+|[^\s]", text))
 
 
-for enabled in (False, True):
-    config = {"CONFIG_SCHED_CLASS_EXT": enabled, "CONFIG_EXT_GROUP_SCHED": enabled}
-    for file, names in {
-        "include/linux/sched.h": ("task_struct", "sched_entity"),
-        "kernel/sched/sched.h": ("rq", "task_group", "sched_class"),
-        "include/linux/cgroup-defs.h": ("cgroup_file",),
-    }.items():
-        for name in names:
-            assert declaration(source(file, True), name, config) == declaration(
-                source(file), name, config
-            ), (name, enabled, "KABI declaration changed")
-print("PASS: six KABI declarations, SCX enabled and disabled")
+def declaration(text, name, scx=False, groups=False):
+    config = {"CONFIG_SCHED_CLASS_EXT": scx, "CONFIG_EXT_GROUP_SCHED": groups}
+    return tokens(select(block(text, f"struct {name} {{"), config))
+
+
+def slots(decl):
+    return re.findall(r"\b(ANDROID_KABI_(?:RESERVE|USE2?)) \( (\d+)\b", decl)
+
+
+# Only these substitutions are valid. Normalizing every USE to RESERVE
+# would also accept missing sidecars, wrong types and unrelated slot reuse.
+SCX_SLOTS = {
+    "task_struct": (3, "ANDROID_KABI_USE(3, struct sched_ext_entity *scx);"),
+    "rq": (1, "ANDROID_KABI_USE(1, struct scx_rq *scx);"),
+    "task_group": (1, "ANDROID_KABI_USE2(1, u32 scx_flags, u32 scx_weight);"),
+}
+
+for file, names in {
+    "include/linux/sched.h": ("task_struct", "sched_entity"),
+    "kernel/sched/sched.h": ("rq", "task_group", "sched_class"),
+    "include/linux/cgroup-defs.h": ("cgroup_file",),
+}.items():
+    original, baseline, current = source(file, BASE), source(file, LAYOUT_BASE), source(file)
+    for name in names:
+        disabled = declaration(current, name)
+        assert slots(disabled) == slots(declaration(original, name)), (
+            name, BASE, "pre-port KABI slot order or usage changed")
+        assert disabled == declaration(baseline, name), (
+            name, LAYOUT_BASE, "SCX-off declaration changed")
+        for groups in (False, True):
+            expected = disabled
+            if name in SCX_SLOTS and (name != "task_group" or groups):
+                slot, use = SCX_SLOTS[name]
+                reserve = tokens(f"ANDROID_KABI_RESERVE({slot});")
+                assert disabled.count(reserve) == 1, (name, slot, "expected one reserve")
+                expected = disabled.replace(reserve, tokens(use))
+            assert declaration(current, name, True, groups) == expected, (
+                name, f"CONFIG_EXT_GROUP_SCHED={groups}", "unexpected SCX layout")
+print("PASS: six KABI declarations, pre-port reserves and SCX off/on/with groups")
 
 core, ext, fork = map(source, ("kernel/sched/core.c", "kernel/sched/ext.c", "kernel/fork.c"))
 for file in ("kernel/sched/core.c", "kernel/sched/fair.c", "kernel/sched/idle.c",
              "kernel/sched/topology.c", "kernel/fork.c"):
     hooks = lambda text: set(re.findall(r"\btrace_android_\w+(?=\()", text))
-    assert hooks(source(file, True)) <= hooks(source(file)), file
+    assert hooks(source(file, BASE)) <= hooks(source(file)), file
 assert "void reweight_task(struct task_struct *p, int prio)" in source("kernel/sched/fair.c")
 assert "EXPORT_SYMBOL_GPL(reweight_task)" in source("kernel/sched/fair.c")
 assert fork.index("tsk->scx = NULL") < fork.index("tsk->scx = kzalloc_node")
@@ -137,7 +158,7 @@ legacy = block(core, "static struct cftype cpu_legacy_cftypes")
 assert "CPU_CFTYPE_" not in legacy
 assert re.findall(r'\.name\s*=\s*"([^"]+)"', legacy) == re.findall(
     r'\.name\s*=\s*"([^"]+)"',
-    block(source("kernel/sched/core.c", True), "static struct cftype cpu_legacy_files")
+    block(source("kernel/sched/core.c", BASE), "static struct cftype cpu_legacy_files")
 )
 header = source("kernel/sched/sched.h")
 ids = block(header, "enum cpu_cftype_id {")
