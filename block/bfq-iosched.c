@@ -2468,7 +2468,9 @@ static bool bfq_bio_merge(struct request_queue *q, struct bio *bio,
 	struct bfq_io_cq *bic = bfq_bic_lookup(q);
 	bool ret;
 
-	spin_lock_irq(&bfqd->lock);
+	/* Plug merging already failed. Don't wait for a speculative merge. */
+	if (!spin_trylock_irq(&bfqd->lock))
+		return false;
 
 	if (bic) {
 		/*
