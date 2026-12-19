@@ -15,6 +15,7 @@
 #include <linux/mmu_notifier.h>
 #include <linux/rmap.h>
 #include <linux/swap.h>
+#include <linux/sizes.h>
 #include <linux/shrinker.h>
 #include <linux/mm_inline.h>
 #include <linux/swapops.h>
@@ -672,12 +673,15 @@ static int __init hugepage_init_sysfs(struct kobject **hugepage_kobj)
 	int order;
 
 	/*
-	 * Default to setting PMD-sized THP to inherit the global setting and
-	 * disable all other sizes. powerpc's PMD_ORDER isn't a compile-time
-	 * constant so we have to do this here.
+	 * Honor explicit thp_anon= settings before applying the configured
+	 * default. On powerpc PMD_ORDER is not a compile-time constant.
 	 */
-	if (!anon_orders_configured)
-		huge_anon_orders_inherit = BIT(PMD_ORDER);
+	if (!anon_orders_configured) {
+		if (IS_ENABLED(CONFIG_THP_ANON_64K_MADVISE))
+			huge_anon_orders_madvise = BIT(get_order(SZ_64K));
+		else
+			huge_anon_orders_inherit = BIT(PMD_ORDER);
+	}
 
 	*hugepage_kobj = kobject_create_and_add("transparent_hugepage", mm_kobj);
 	if (unlikely(!*hugepage_kobj)) {

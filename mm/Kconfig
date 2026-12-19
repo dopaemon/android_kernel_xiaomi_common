@@ -961,6 +961,14 @@ choice
 	  benefit.
 endchoice
 
+config THP_ANON_64K_MADVISE
+	bool "Default anonymous THP to 64 KiB on madvise"
+	depends on TRANSPARENT_HUGEPAGE_MADVISE && ARM64_4K_PAGES && SYSFS
+	help
+	  Enable only 64 KiB anonymous THPs for MADV_HUGEPAGE mappings
+	  by default. Leave PMD-sized anonymous THPs disabled. An explicit
+	  thp_anon= boot option or per-size sysfs setting can override this.
+
 config THP_SWAP
 	def_bool y
 	depends on TRANSPARENT_HUGEPAGE && ARCH_WANTS_THP_SWAP && SWAP && 64BIT
