@@ -606,6 +606,7 @@ struct battery_chg_dev {
 	atomic_t			state;
 	struct work_struct		subsys_up_work;
 	struct work_struct		usb_type_work;
+	struct qti_micro_usb		*micro_usb;
 	struct work_struct		battery_check_work;
 	struct work_struct		notify_blankstate_work;
 	int				fake_soc;

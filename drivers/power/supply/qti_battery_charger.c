@@ -9,6 +9,7 @@
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/extcon-provider.h>
 #include <linux/firmware.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -26,6 +27,7 @@
 #include <linux/soc/qcom/panel_event_notifier.h>
 #include <linux/thermal.h>
 #include <linux/ktime.h>
+#include <linux/usb/typec.h>
 
 #if defined(CONFIG_DRM_PANEL)
 static struct drm_panel *active_panel,*active_panel_sec;
@@ -105,6 +107,7 @@ static const int usb_prop_map[USB_PROP_MAX] = {
 	[USB_INPUT_CURR_LIMIT]	= POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	[USB_ADAP_TYPE]		= POWER_SUPPLY_PROP_USB_TYPE,
 	[USB_TEMP]		= POWER_SUPPLY_PROP_TEMP,
+	[USB_SCOPE]		= POWER_SUPPLY_PROP_SCOPE,
 };
 
 static const int wls_prop_map[WLS_PROP_MAX] = {
@@ -653,6 +656,132 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 
 static struct power_supply_desc usb_psy_desc;
 
+#if IS_REACHABLE(CONFIG_TYPEC) && IS_REACHABLE(CONFIG_EXTCON)
+struct qti_micro_usb {
+	struct extcon_dev *extcon;
+	struct typec_port *port;
+	struct typec_partner *partner;
+	unsigned int cable;
+};
+
+static void qti_micro_usb_release(void *data)
+{
+	struct qti_micro_usb *usb = data;
+
+	typec_unregister_partner(usb->partner);
+	typec_unregister_port(usb->port);
+}
+
+static int qti_micro_usb_init(struct battery_chg_dev *bcdev)
+{
+	static const unsigned int cables[] = {
+		EXTCON_USB, EXTCON_USB_HOST, EXTCON_NONE,
+	};
+	static const struct typec_capability caps = {
+		.type = TYPEC_PORT_DRP,
+		.data = TYPEC_PORT_DRD,
+		.revision = 0x0130,
+		.prefer_role = TYPEC_NO_PREFERRED_ROLE,
+	};
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+	struct device *dev = bcdev->dev;
+	struct qti_micro_usb *usb;
+	int ret;
+
+	/* UCSI owns the Type-C port on Waipio. */
+	ret = read_property_id(bcdev, pst, USB_CONNECTOR_TYPE);
+	if (ret || pst->prop[USB_CONNECTOR_TYPE] != USB_CONNECTOR_TYPE_MICRO_USB)
+		return ret;
+
+	usb = devm_kzalloc(dev, sizeof(*usb), GFP_KERNEL);
+	if (!usb)
+		return -ENOMEM;
+
+	usb->extcon = devm_extcon_dev_allocate(dev, cables);
+	if (IS_ERR(usb->extcon))
+		return PTR_ERR(usb->extcon);
+	ret = devm_extcon_dev_register(dev, usb->extcon);
+	if (ret)
+		return ret;
+	ret = extcon_set_property_capability(usb->extcon, EXTCON_USB, EXTCON_PROP_USB_SS);
+	if (ret)
+		return ret;
+	ret = extcon_set_property_capability(usb->extcon, EXTCON_USB_HOST, EXTCON_PROP_USB_SS);
+	if (ret)
+		return ret;
+
+	usb->port = typec_register_port(dev, &caps);
+	if (IS_ERR(usb->port))
+		return PTR_ERR(usb->port);
+	ret = devm_add_action_or_reset(dev, qti_micro_usb_release, usb);
+	if (ret)
+		return ret;
+
+	/* Notifications can queue usb_type_work while probe is running. */
+	smp_store_release(&bcdev->micro_usb, usb);
+	return 0;
+}
+
+static void qti_micro_usb_update(struct battery_chg_dev *bcdev, u32 adapter)
+{
+	struct qti_micro_usb *usb = smp_load_acquire(&bcdev->micro_usb);
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+	struct typec_partner_desc desc = {};
+	struct typec_partner *partner;
+	unsigned int cable = EXTCON_NONE;
+	int ret;
+
+	if (!usb || read_property_id(bcdev, pst, USB_SCOPE))
+		return;
+
+	switch (pst->prop[USB_SCOPE]) {
+	case POWER_SUPPLY_SCOPE_DEVICE:
+		if (adapter == POWER_SUPPLY_USB_TYPE_SDP ||
+		    adapter == POWER_SUPPLY_USB_TYPE_CDP)
+			cable = EXTCON_USB;
+		break;
+	case POWER_SUPPLY_SCOPE_SYSTEM:
+		cable = EXTCON_USB_HOST;
+		break;
+	}
+
+	if (cable == usb->cable)
+		return;
+	if (usb->cable != EXTCON_NONE) {
+		ret = extcon_set_state_sync(usb->extcon, usb->cable, false);
+		if (ret)
+			return;
+		typec_unregister_partner(usb->partner);
+		usb->partner = NULL;
+		usb->cable = EXTCON_NONE;
+	}
+	if (cable == EXTCON_NONE)
+		return;
+
+	typec_set_data_role(usb->port, cable == EXTCON_USB_HOST ? TYPEC_HOST : TYPEC_DEVICE);
+	typec_set_pwr_role(usb->port, cable == EXTCON_USB_HOST ? TYPEC_SOURCE : TYPEC_SINK);
+	partner = typec_register_partner(usb->port, &desc);
+	if (IS_ERR(partner)) {
+		dev_warn(bcdev->dev, "Failed to register USB partner: %pe\n", partner);
+		return;
+	}
+	ret = extcon_set_state_sync(usb->extcon, cable, true);
+	if (ret) {
+		typec_unregister_partner(partner);
+		return;
+	}
+	usb->partner = partner;
+	usb->cable = cable;
+}
+#else
+static int qti_micro_usb_init(struct battery_chg_dev *bcdev)
+{
+	return 0;
+}
+
+static void qti_micro_usb_update(struct battery_chg_dev *bcdev, u32 adapter) {}
+#endif
+
 static void battery_chg_update_usb_type_work(struct work_struct *work)
 {
 	struct battery_chg_dev *bcdev = container_of(work,
@@ -666,6 +795,7 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 		return;
 	}
 
+	qti_micro_usb_update(bcdev, pst->prop[USB_ADAP_TYPE]);
 	if (pst->prop[USB_ADAP_TYPE] == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
 		usb_psy_desc.type = POWER_SUPPLY_TYPE_USB;
 		pr_debug("Unknown USB adapter type\n");
@@ -1192,6 +1322,7 @@ static int usb_psy_prop_is_writeable(struct power_supply *psy,
 }
 
 static enum power_supply_property usb_props[] = {
+	POWER_SUPPLY_PROP_SCOPE,
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
@@ -3208,6 +3339,9 @@ static int battery_chg_probe(struct platform_device *pdev)
 	}
 
 	bcdev->wls_fw_update_time_ms = WLS_FW_UPDATE_TIME_MS;
+	rc = qti_micro_usb_init(bcdev);
+	if (rc)
+		dev_warn(dev, "Micro-USB detection unavailable: %d\n", rc);
 	battery_chg_add_debugfs(bcdev);
 	bcdev->notify_en = false;
 	battery_chg_notify_enable(bcdev);
