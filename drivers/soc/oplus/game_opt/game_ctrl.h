@@ -29,7 +29,6 @@ extern struct proc_dir_entry *early_detect_dir;
 extern struct proc_dir_entry *critical_heavy_boost_dir;
 extern struct proc_dir_entry *multi_task_dir;
 
-extern pid_t process_pids[PROCESS_PID_COUNT];
 extern pid_t game_pid;
 
 extern atomic_t have_valid_game_pid;
@@ -59,6 +58,7 @@ void add_tasks_to_frame_group(pid_t *tracked_pids, int tracked_pid_num);
 void cl_notify_frame_produce(void);
 void fl_notify_frame_produce(void);
 
+bool game_group_wakeup(struct task_struct *task);
 void ttwu_multi_rt_info_hook(struct task_struct *task);
 
 /*----------------------------- rt info start -----------------------------*/
@@ -167,11 +167,5 @@ enum multi_rt_ctrl_cmd_id {
 	_IOWR(MULTI_RT_INFO_MAGIC, MULTI_RT_PIDS, struct multi_rt_ctrl_info)
 
 /*----------------------------- multi rt info end -----------------------------*/
-
-/*----------------------------- game task tool start ----------------------------*/
-struct task_struct* get_task_struct_by_pid(pid_t pid);
-struct game_task_struct* get_game_task_struct_by_pid(pid_t pid);
-struct game_task_struct* get_game_task_struct_and_task_struct_by_pid(pid_t pid);
-/*----------------------------- game task tool end ----------------------------*/
 
 #endif /*__GAME_CTRL_H__*/

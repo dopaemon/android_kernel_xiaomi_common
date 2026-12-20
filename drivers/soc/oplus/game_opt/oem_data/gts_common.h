@@ -50,31 +50,10 @@ struct thread_wake_info {
 	bool ui_wakeup_assist;
 };
 
-struct multi_task_util_info {
-	atomic_t is_tracked;
-	struct task_runtime_info *child_threads;
-	struct thread_wake_info *ui_assist_threads;
-	int ui_assist_nums;
-	struct task_struct* process_leaders;
-	int child_num;
-	u64 window_start;
-	atomic_t have_valid_process_pids;
-};
-
 struct render_related_thread {
 	pid_t pid;
 	struct task_struct *task;
 	u32 wake_count;
-};
-
-struct multi_rt_info {
-	pid_t *related_threads_sorted;
-	struct render_related_thread *related_threads;
-	int rt_num;
-	int total_num;
-	int rt_num_sorted;
-	int total_num_sorted;
-	atomic_t have_valid_render_pids;
 };
 
 enum THREAD_TYPE
@@ -111,12 +90,6 @@ struct game_task_struct
 
 	/* load tracking */
 	struct task_demand demand;
-
-	/* multi task util info*/
-	struct multi_task_util_info mtu_info;
-
-	/* multi task util info*/
-	struct multi_rt_info mrt_info;
 
 	struct thread_type thread_type;
 } ____cacheline_aligned;
@@ -169,19 +142,6 @@ static inline void init_game_task_struct(void *ptr)
 	gts->demand.curr_demand = 0;
 	gts->demand.last_update_time = 0;
 	gts->demand.last_rollover_time = 0;
-	gts->mtu_info.child_threads = NULL;
-	gts->mtu_info.child_num = 0;
-	gts->mtu_info.ui_assist_threads = NULL;
-	gts->mtu_info.ui_assist_nums = 0;
-	atomic_set(&gts->mtu_info.is_tracked, 0);
-	atomic_set(&gts->mtu_info.have_valid_process_pids, 0);
-	gts->mrt_info.related_threads_sorted = NULL;
-	gts->mrt_info.related_threads = NULL;
-	gts->mrt_info.rt_num = 0;
-	gts->mrt_info.total_num = 0;
-	gts->mrt_info.rt_num_sorted = 0;
-	gts->mrt_info.total_num_sorted = 0;
-	atomic_set(&gts->mrt_info.have_valid_render_pids, 0);
 	gts->thread_type.is_sf_app = THREAD_TYPE_UNKNOWN;
 	gts->thread_type.is_thread = THREAD_TYPE_UNKNOWN;
 	gts->thread_type.is_unitymain = THREAD_TYPE_UNKNOWN;

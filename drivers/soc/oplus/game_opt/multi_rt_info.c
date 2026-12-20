@@ -1,610 +1,386 @@
-#include <trace/events/sched.h>
-#include <trace/hooks/sched.h>
-#include <linux/fs.h>
+// SPDX-License-Identifier: GPL-2.0-only
+/* Oplus multi-process render-thread wakeup statistics. */
+#include <linux/atomic.h>
+#include <linux/mutex.h>
+#include <linux/pid.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/slab.h>
 #include <linux/sort.h>
-#include <linux/types.h>
-#include <linux/errno.h>
-#include <linux/spinlock.h>
-#include <linux/atomic.h>
+#include <linux/uaccess.h>
 
 #include "game_ctrl.h"
 
-#include "frame_detect/frame_detect.h"
+struct render_stat {
+	struct pid *tid;
+	u32 wakes;
+};
 
-static int rt_group_num = 0;
-pid_t rt_process_tgid[PROCESS_PID_COUNT];
+struct render_group {
+	struct pid *leader;
+	raw_spinlock_t lock;
+	unsigned int nr_render;
+	unsigned int nr_threads;
+	struct render_stat threads[MAX_TID_COUNT];
+};
 
-static DEFINE_RAW_SPINLOCK(multi_rt_info_lock);
-static DEFINE_RWLOCK(multi_rt_info_sorted_rwlock);
+struct render_set {
+	unsigned int count;
+	struct render_group *groups[RT_PROCESS_GROUP_COUNT];
+};
 
-static inline bool same_rt_thread_group(struct task_struct *waker,
-	struct task_struct *wakee, struct task_struct *tg_task)
+static DEFINE_MUTEX(render_lock);
+static struct render_set __rcu *render_groups;
+
+static void free_render_group(struct render_group *group)
 {
-	return (waker->tgid == tg_task->tgid) && (wakee->tgid == tg_task->tgid);
+	unsigned int i;
+
+	for (i = 0; i < group->nr_threads; i++)
+		put_pid(group->threads[i].tid);
+	put_pid(group->leader);
+	kfree(group);
 }
 
-static inline bool sf_app_wakeup_game_thread(struct task_struct *waker,
-		struct task_struct *wakee, struct task_struct *tg_task)
+static void free_render_set(struct render_set *set)
 {
-	return (wakee->tgid == tg_task->tgid) && !strcmp(waker->comm, "app") &&
-		(waker->group_leader != NULL) && !strcmp(waker->group_leader->comm, "surfaceflinger");
+	unsigned int i;
+
+	if (!set)
+		return;
+	for (i = 0; i < set->count; i++)
+		free_render_group(set->groups[i]);
+	kfree(set);
 }
 
-static struct render_related_thread *find_related_thread(struct task_struct *task, struct game_task_struct *tg_g_task)
+static int render_index(struct render_group *group, struct pid *tid)
 {
 	int i;
-	for (i = 0; i < tg_g_task->mrt_info.total_num; i++) {
-		if ((tg_g_task->mrt_info.related_threads[i].task == task) && (tg_g_task->mrt_info.related_threads[i].pid == task->pid))
-			return &tg_g_task->mrt_info.related_threads[i];
-	}
-	return NULL;
+
+	for (i = 0; i < group->nr_threads; i++)
+		if (group->threads[i].tid == tid)
+			return i;
+	return -1;
 }
 
-static bool is_render_thread(struct render_related_thread * thread, struct game_task_struct *tg_g_task)
+static void note_wakeup(struct render_group *group, int index, struct pid *tid)
+{
+	if (index < 0) {
+		if (group->nr_threads == ARRAY_SIZE(group->threads))
+			return;
+		index = group->nr_threads++;
+		group->threads[index].tid = get_pid(tid);
+		group->threads[index].wakes = 0;
+	}
+	group->threads[index].wakes++;
+}
+
+static int group_index(const struct render_set *set, struct pid *leader)
 {
 	int i;
-	for (i = 0; i < tg_g_task->mrt_info.rt_num; i++) {
-		if (tg_g_task->mrt_info.related_threads[i].pid == thread->pid)
-			return true;
-	}
-	return false;
-}
 
-static bool is_sepcific_thread(struct task_struct *task)
-{
-	return !strcmp(task->comm, "UnityMain");
-}
-
-static bool add_related_threads(struct render_related_thread **task,
-								struct task_struct *target_task,
-								struct game_task_struct *tg_g_task)
-{
-	if (tg_g_task->mrt_info.total_num >= MAX_TID_COUNT) {
-		return false;
-	}
-	*task = &tg_g_task->mrt_info.related_threads[tg_g_task->mrt_info.total_num];
-	(*task)->pid = target_task->pid;
-	(*task)->task = target_task;
-	(*task)->wake_count = 1;
-	tg_g_task->mrt_info.total_num++;
-	return true;
+	for (i = 0; i < set->count; i++)
+		if (set->groups[i]->leader == leader)
+			return i;
+	return -1;
 }
 
 void ttwu_multi_rt_info_hook(struct task_struct *task)
 {
-	struct render_related_thread *wakee;
-	struct render_related_thread *waker;
-	struct task_struct *tg_task = NULL;
-	struct game_task_struct *tg_g_task = NULL;
+	struct render_set *set;
+	struct render_group *group;
 	unsigned long flags;
+	int index, waker, wakee;
 
-	if (task == NULL || atomic_read(&enable_multi_task_util) == 0) {
+	if (!atomic_read(&enable_multi_task_util) || !game_group_wakeup(task))
 		return;
-	}
 
-	rcu_read_lock();
-	tg_task = rcu_dereference(task->group_leader);
-	if (!ts_to_gts(tg_task, &tg_g_task)) {
-		rcu_read_unlock();
+	guard(rcu)();
+	set = rcu_dereference(render_groups);
+	if (!set)
 		return;
-	}
-	rcu_read_unlock();
-
-	if (atomic_read(&tg_g_task->mtu_info.is_tracked) == 0 ||
-		atomic_read(&tg_g_task->mrt_info.have_valid_render_pids) == 0) {
+	index = group_index(set, task_tgid(task));
+	if (index < 0)
 		return;
-	}
-
-	if (!(same_rt_thread_group(current, task, tg_task) ||
-			sf_app_wakeup_game_thread(current, task, tg_task))) {
+	group = set->groups[index];
+	if (!raw_spin_trylock_irqsave(&group->lock, flags))
 		return;
-	}
 
-	if (raw_spin_trylock_irqsave(&multi_rt_info_lock, flags)) {
-		if (sf_app_wakeup_game_thread(current, task, tg_task)) {
-			wakee = find_related_thread(task, tg_g_task);
-			if (!wakee) {
-				if (!add_related_threads(&wakee, task, tg_g_task)) {
-					goto unlock;
-				}
-			} else {
-				wakee->wake_count++;
-			}
-			goto unlock;
+	wakee = render_index(group, task_pid(task));
+	if (same_thread_group(current, task)) {
+		waker = render_index(group, task_pid(current));
+		if (wakee >= 0) {
+			note_wakeup(group, waker, task_pid(current));
+			if (wakee < group->nr_render || !strcmp(current->comm, "UnityMain") ||
+			    !strcmp(task->comm, "UnityMain"))
+				note_wakeup(group, wakee, task_pid(task));
+		} else if (waker >= 0 && (waker < group->nr_render ||
+					  !strcmp(current->comm, "UnityMain"))) {
+			note_wakeup(group, wakee, task_pid(task));
+			note_wakeup(group, waker, task_pid(current));
 		}
+	} else if (!strcmp(current->comm, "app") &&
+		   !strcmp(current->group_leader->comm, "surfaceflinger")) {
+		note_wakeup(group, wakee, task_pid(task));
+	}
+	raw_spin_unlock_irqrestore(&group->lock, flags);
+}
 
-		if (!same_rt_thread_group(current, task, tg_task)) {
-			goto unlock;
+/* Process and thread IDs refer to the writer's namespace. */
+static int add_render_group(struct render_set *set, const s64 *ids, size_t n)
+{
+	struct render_group *group;
+	struct task_struct *task;
+	unsigned int i;
+
+	if (n < 2 || n > MAX_TID_COUNT + 1)
+		return -EINVAL;
+	if (set->count == ARRAY_SIZE(set->groups))
+		return -E2BIG;
+	group = kzalloc(sizeof(*group), GFP_KERNEL);
+	if (!group)
+		return -ENOMEM;
+	raw_spin_lock_init(&group->lock);
+	set->groups[set->count++] = group;
+	for (i = 0; i < n; i++) {
+		struct pid *pid;
+
+		if (ids[i] <= 0 || ids[i] >= PID_MAX_LIMIT)
+			return -EINVAL;
+		task = find_get_task_by_vpid(ids[i]);
+		if (!task)
+			return -ESRCH;
+		pid = get_task_pid(task, PIDTYPE_PID);
+		if (!pid || (task->flags & PF_KTHREAD) || (!i && !thread_group_leader(task)) ||
+		    (i && (task_tgid(task) != group->leader || render_index(group, pid) >= 0))) {
+			put_task_struct(task);
+			put_pid(pid);
+			return -EINVAL;
 		}
-
-		/* wakee is a render related thread */
-		wakee = find_related_thread(task, tg_g_task);
-		if (wakee) {
-			waker = find_related_thread(current, tg_g_task);
-			if (!waker) {
-				if (!add_related_threads(&waker, current, tg_g_task)) {
-					goto unlock;
-				}
-			} else {
-				waker->wake_count++;
+		put_task_struct(task);
+		if (!i) {
+			if (group_index(set, pid) >= 0) {
+				put_pid(pid);
+				return -EINVAL;
 			}
-
-			if (is_render_thread(wakee, tg_g_task) || is_sepcific_thread(current) || is_sepcific_thread(task))
-				wakee->wake_count++;
+			group->leader = pid;
 		} else {
-			/* waker is a sepcific render related thread */
-			waker = find_related_thread(current, tg_g_task);
-			if (waker && (is_render_thread(waker, tg_g_task) || is_sepcific_thread(current))) {
-				if (!add_related_threads(&wakee, task, tg_g_task)) {
-					goto unlock;
-				}
-				waker->wake_count++;
-			}
+			group->threads[group->nr_threads++].tid = pid;
 		}
-unlock:
-		raw_spin_unlock_irqrestore(&multi_rt_info_lock, flags);
 	}
+	group->nr_render = group->nr_threads;
+	return 0;
 }
 
 /*
- * Ascending order by wake_count
+ * A text write replaces every group. The ioctl replaces one group, so move
+ * the remaining pointers to the new set and free only the old target.
  */
-static int cmp_task_wake_count(const void *a, const void *b)
+static int install_render_set(struct render_set *next, bool single)
 {
-	struct render_related_thread *prev, *next;
+	struct render_set *old;
+	int index = -1;
+	unsigned int i;
 
-	prev = (struct render_related_thread *)a;
-	next = (struct render_related_thread *)b;
-	if (unlikely(!prev || !next))
-		return 0;
-
-	if (prev->wake_count > next->wake_count)
-		return -1;
-	else if (prev->wake_count < next->wake_count)
-		return 1;
-	else
-		return 0;
-}
-
-static void copy_and_reset_related_threads(int *result_num, int *gl_num,
-										   struct render_related_thread *results,
-										   struct game_task_struct *game_task)
-{
-	int i;
-	unsigned long flags;
-	raw_spin_lock_irqsave(&multi_rt_info_lock, flags);
-	for (i = 0; i < game_task->mrt_info.total_num; i++) {
-		results[i].pid = game_task->mrt_info.related_threads[i].pid;
-		results[i].task = game_task->mrt_info.related_threads[i].task;
-		results[i].wake_count = game_task->mrt_info.related_threads[i].wake_count;
+	mutex_lock(&render_lock);
+	old = rcu_dereference_protected(render_groups, lockdep_is_held(&render_lock));
+	if (single && old) {
+		index = group_index(old, next->groups[0]->leader);
+		if (index < 0 && old->count == ARRAY_SIZE(old->groups)) {
+			mutex_unlock(&render_lock);
+			return -E2BIG;
+		}
+		for (i = 0; i < old->count; i++) {
+			if (i != index)
+				next->groups[next->count++] = old->groups[i];
+		}
 	}
-	for (i = 0; i < game_task->mrt_info.rt_num; i++) {
-		game_task->mrt_info.related_threads[i].wake_count = 0;
+	rcu_assign_pointer(render_groups, next);
+	mutex_unlock(&render_lock);
+	synchronize_rcu();
+	if (single) {
+		if (index >= 0)
+			free_render_group(old->groups[index]);
+		kfree(old);
+	} else {
+		free_render_set(old);
 	}
-	*result_num = game_task->mrt_info.total_num;
-	*gl_num = game_task->mrt_info.rt_num;
-	game_task->mrt_info.total_num = game_task->mrt_info.rt_num;
-	game_task->mrt_info.total_num_sorted = game_task->mrt_info.total_num;
-	game_task->mrt_info.rt_num_sorted = game_task->mrt_info.rt_num;
-	raw_spin_unlock_irqrestore(&multi_rt_info_lock, flags);
-}
-
-static int multi_rt_info_show(struct seq_file *m, void *v)
-{
-	int i, j, result_num, gl_num;
-	struct render_related_thread *results;
-	struct game_task_struct *game_task = NULL;
-	char *page;
-	char task_name[TASK_COMM_LEN];
-	ssize_t len = 0;
-
- 	page = kzalloc(RESULT_PAGE_SIZE * RT_PROCESS_GROUP_COUNT, GFP_KERNEL);
-	if (!page) {
-		return -ENOMEM;
-	}
-	results = kmalloc(sizeof(struct render_related_thread) * MAX_TID_COUNT, GFP_KERNEL);
-	if (!results) {
-		kfree(page);
-		return -ENOMEM;
-	}
-
-	for (i = 0; i < rt_group_num; i++) {
-		game_task = get_game_task_struct_by_pid(rt_process_tgid[i]);
-		if (game_task == NULL) {
-			continue;
-		}
-		if (atomic_read(&game_task->mrt_info.have_valid_render_pids) == 0) {
-			continue;
-		}
-		copy_and_reset_related_threads(&result_num, &gl_num, results, game_task);
-
-		if (unlikely(gl_num > 1)) {
-			sort(&results[0], gl_num, sizeof(struct render_related_thread),
-				&cmp_task_wake_count, NULL);
-		}
-		if (result_num > gl_num) {
-			sort(&results[gl_num], result_num - gl_num, sizeof(struct render_related_thread),
-				&cmp_task_wake_count, NULL);
-		}
-
-		read_lock(&multi_rt_info_sorted_rwlock);
-		for (j = 0; j < result_num && j < MAX_TASK_NR; j++) {
-			if (get_task_name(results[j].pid, results[j].task, task_name)) {
-				len += snprintf(page + len, RESULT_PAGE_SIZE - len, "%d;%s;%u\n",
-					results[j].pid, task_name, results[j].wake_count);
-			}
-			game_task->mrt_info.related_threads_sorted[j] = results[j].pid;
-		}
-		if (i + 1 < rt_group_num) {
-			len += snprintf(page + len, RESULT_PAGE_SIZE - len, "\n");
-		}
-		read_unlock(&multi_rt_info_sorted_rwlock);
-	}
-
-	if (len > 0)
-		seq_puts(m, page);
-
-	kfree(results);
-	kfree(page);
-
 	return 0;
 }
 
-static int multi_rt_info_proc_open(struct inode *inode, struct file *filp)
+static ssize_t multi_rt_write(struct file *file, const char __user *buf,
+			      size_t count, loff_t *pos)
 {
-	return single_open(filp, multi_rt_info_show, inode);
-}
+	struct render_set *set;
+	char *input, *text, *list;
+	s64 *ids;
+	int ret = 0;
 
-static inline bool is_repetitive_pid(pid_t pid, struct game_task_struct *tg_g_task)
-{
-	int i;
-	bool result = false;
-	for (i = 0; i < tg_g_task->mrt_info.rt_num; i++) {
-		if (pid == tg_g_task->mrt_info.related_threads[i].pid) {
-			result = true;
-			break;
-		}
+	if (!count || count >= PAGE_SIZE)
+		return -EINVAL;
+	text = memdup_user_nul(buf, count);
+	if (IS_ERR(text))
+		return PTR_ERR(text);
+	if (memchr(text, 0, count)) {
+		kfree(text);
+		return -EINVAL;
 	}
-	return result;
-}
-
-static void remove_rt_process_pid(pid_t pid)
-{
-	int i, target_idx;
-	target_idx = -1;
-	for (i = 0; i < rt_group_num; i++) {
-		if (pid == rt_process_tgid[i]) {
-			target_idx = i;
-			break;
-		}
-	}
-	if (target_idx == -1) {
-		return;
-	}
-	for (i = target_idx; i < rt_group_num - 1; i++) {
-		rt_process_tgid[i] = rt_process_tgid[i + 1];
-	}
-	rt_process_tgid[rt_group_num - 1] = -1;
-	rt_group_num--;
-}
-
-static void add_rt_process_pid(pid_t pid)
-{
-	if (rt_group_num < 0 || rt_group_num >= RT_PROCESS_GROUP_COUNT) {
-		return;
-	}
-	rt_process_tgid[rt_group_num++] = pid;
-}
-
-static bool check_rt_process_pid_exist(pid_t pid)
-{
-	int i;
-	for (i = 0; i < rt_group_num; i++) {
-		if (pid == rt_process_tgid[i]) {
-			return true;
-		}
-	}
-	return false;
-}
-
-static void reset_multi_rt_info_by_pid(pid_t pid)
-{
-	int i;
-	struct game_task_struct *game_task = NULL;
-	struct task_struct *task = NULL;
-
-	if (!check_rt_process_pid_exist(pid)) {
-		return;
+	input = strim(text);
+	if (!strcmp(input, "0") || !strcmp(input, "-1")) {
+		kfree(text);
+		install_render_set(NULL, false);
+		return count;
 	}
 
-	game_task = get_game_task_struct_by_pid(pid);
-	task = get_task_struct_by_pid(pid);
+	set = kzalloc(sizeof(*set), GFP_KERNEL);
+	ids = kmalloc_array(MAX_TID_COUNT + 1, sizeof(*ids), GFP_KERNEL);
+	if (!set || !ids) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	while ((list = strsep(&input, "#"))) {
+		char *word;
+		size_t n = 0;
 
-	if (game_task != NULL) {
-		for (i = 0; i < game_task->mrt_info.rt_num; i++) {
-			if (game_task->mrt_info.related_threads[i].task) {
-				put_task_struct(game_task->mrt_info.related_threads[i].task);
+		while ((word = strsep(&list, " \t"))) {
+			if (!*word)
+				continue;
+			if (n == MAX_TID_COUNT + 1 || kstrtos64(word, 10, &ids[n++])) {
+				ret = -EINVAL;
+				goto out;
 			}
 		}
-		game_task->mrt_info.rt_num = 0;
-		game_task->mrt_info.total_num = 0;
-		game_task->mrt_info.rt_num_sorted = 0;
-		game_task->mrt_info.total_num_sorted = 0;
-		atomic_set(&game_task->mrt_info.have_valid_render_pids, 0);
-		if (game_task->mrt_info.related_threads != NULL) {
-			kfree(game_task->mrt_info.related_threads);
-			game_task->mrt_info.related_threads = NULL;
-		}
-		if (game_task->mrt_info.related_threads_sorted != NULL) {
-			kfree(game_task->mrt_info.related_threads_sorted);
-			game_task->mrt_info.related_threads_sorted = NULL;
-		}
+		ret = add_render_group(set, ids, n);
+		if (ret)
+			goto out;
 	}
-	if (task != NULL) {
-		put_task_struct(task);
-	}
-	remove_rt_process_pid(pid);
-}
-
-static void reset_multi_rt_info(void)
-{
-	int i;
-	for (i = 0; i < rt_group_num; i++) {
-		reset_multi_rt_info_by_pid(rt_process_tgid[i]);
-	}
-}
-
-static void set_multi_rt_info_pid(pid_t pid, struct game_task_struct *tg_g_task)
-{
-	struct task_struct *task = NULL;
-
-	if (tg_g_task == NULL || pid <= 0)
-		return;
-	if (is_repetitive_pid(pid, tg_g_task)) {
-		return;
-	}
-
-	rcu_read_lock();
-	task = find_task_by_vpid(pid);
-	if (task)
-		get_task_struct(task);
-	rcu_read_unlock();
-
-	if (!task)
-		return;
-
-	if (rt_group_num < 0 || rt_group_num >= RT_PROCESS_GROUP_COUNT) {
-		put_task_struct(task);
-		return;
-	}
-
-	if (rt_group_num == 0 || !check_rt_process_pid_exist(task->tgid)) {
-		add_rt_process_pid(task->tgid);
-	} else if (tg_g_task->task->tgid != task->tgid) {
-		put_task_struct(task);
-		return;
-	}
-
-	if (tg_g_task->mrt_info.rt_num < 0 || tg_g_task->mrt_info.rt_num >= MAX_TID_COUNT) {
-		put_task_struct(task);
-		return;
-	}
-
-	tg_g_task->mrt_info.related_threads = kmalloc(sizeof(struct render_related_thread) * MAX_TID_COUNT, GFP_KERNEL);
-	if (!tg_g_task->mrt_info.related_threads) {
-		put_task_struct(task);
-		return;
-	}
-	tg_g_task->mrt_info.related_threads_sorted = kmalloc(sizeof(pid_t) * MAX_TID_COUNT, GFP_KERNEL);
-	if (!tg_g_task->mrt_info.related_threads_sorted) {
-		kfree(tg_g_task->mrt_info.related_threads);
-		put_task_struct(task);
-		return;
-	}
-
-	tg_g_task->mrt_info.related_threads[tg_g_task->mrt_info.rt_num].pid = pid;
-	tg_g_task->mrt_info.related_threads[tg_g_task->mrt_info.rt_num].task = task;
-	tg_g_task->mrt_info.related_threads[tg_g_task->mrt_info.rt_num].wake_count = 0;
-	tg_g_task->mrt_info.rt_num++;
-}
-
-static bool set_multi_rt_info_status(struct game_task_struct *tg_g_task)
-{
-	if (tg_g_task->mrt_info.rt_num > 0) {
-		tg_g_task->mrt_info.total_num = tg_g_task->mrt_info.rt_num;
-		atomic_set(&tg_g_task->mrt_info.have_valid_render_pids, 1);
-		if (rt_group_num >= RT_PROCESS_GROUP_COUNT) {
-			return false;
-		}
-	}
-	return true;
-}
-
-/**
- * 1. use tgid to record the multi rt info, so use pid to find the related tgid
- * 2. for example: tgid1 pid pid pid#tgid2 pid pid pid
- */
-static ssize_t multi_rt_info_proc_write(struct file *file, const char __user *buf,
-	size_t count, loff_t *ppos)
-{
-	int ret;
-	bool is_tgid;
-	char page[1024] = {0};
-	char *iter, *line, *line_copy;
-	pid_t pid;
-	struct game_task_struct *game_task = NULL;
-	unsigned long flags;
-
-	ret = simple_write_to_buffer(page, sizeof(page) - 1, ppos, buf, count);
-	if (ret <= 0)
+	ret = install_render_set(set, false);
+out:
+	if (ret)
+		free_render_set(set);
+	kfree(ids);
+	kfree(text);
+	if (ret)
 		return ret;
-
-	raw_spin_lock_irqsave(&multi_rt_info_lock, flags);
-	reset_multi_rt_info();
-
-	line = page;
-	while ((line_copy = strsep(&line, "#")) && line_copy != NULL) {
-		iter = line_copy;
-		is_tgid = true;
-		game_task = NULL;
-		while (iter != NULL) {
-			ret = sscanf(iter, "%d", &pid);
-			if (ret != 1) {
-				break;
-			}
-			iter = strchr(iter + 1, ' ');
-			if (is_tgid) {
-				is_tgid = false;
-				game_task = get_game_task_struct_and_task_struct_by_pid(pid);
-				if (!game_task)
-					break;
-			} else {
-				set_multi_rt_info_pid(pid, game_task);
-			}
-		}
-		if (!game_task || !set_multi_rt_info_status(game_task)) {
-			break;
-		}
-	}
-	raw_spin_unlock_irqrestore(&multi_rt_info_lock, flags);
-
 	return count;
 }
 
-static const struct proc_ops multi_rt_info_proc_ops = {
-	.proc_open		= multi_rt_info_proc_open,
-	.proc_write		= multi_rt_info_proc_write,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
-};
-
-/**
- * data->data  ->   tgid1,pid1,pid2,pid3;
- * 					tgid2,pid4,pid5;
- */
-static void set_multi_rt_info_pids(struct multi_rt_ctrl_info *data)
-{
-	int i;
-	unsigned long flags;
-	struct game_task_struct *game_task = NULL;
-	if (data == NULL || data->size <= 1) {
-		return;
-	}
-
-	raw_spin_lock_irqsave(&multi_rt_info_lock, flags);
-
-	reset_multi_rt_info_by_pid(data->data[0]);
-	game_task = get_game_task_struct_and_task_struct_by_pid(data->data[0]);
-	if (game_task == NULL) {
-		goto unlock;
-	}
-
-	for (i = 1; i < data->size; i++) {
-		set_multi_rt_info_pid(data->data[i], game_task);
-	}
-	set_multi_rt_info_status(game_task);
-
-unlock:
-	raw_spin_unlock_irqrestore(&multi_rt_info_lock, flags);
-}
-
-static long multi_rt_info_ctrl_proc_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long multi_rt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct multi_rt_ctrl_info data;
-	void __user *uarg = (void __user *)arg;
-	long ret = 0;
-	if ((_IOC_TYPE(cmd) != MULTI_RT_INFO_MAGIC) || (_IOC_NR(cmd) >= MULTI_RT_MAX_ID)) {
-		return -EINVAL;
-	}
-	if (copy_from_user(&data, uarg, sizeof(data))) {
+	struct render_set *set;
+	int ret;
+
+	if (cmd != CMD_ID_MULTI_RT_PIDS)
+		return -ENOTTY;
+	if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
 		return -EFAULT;
-	}
-	switch (cmd) {
-	case CMD_ID_MULTI_RT_PIDS:
-		set_multi_rt_info_pids(&data);
-		break;
-	default:
-		ret = -EINVAL;
-		break;
-	}
+	if (data.size < 2 || data.size > ARRAY_SIZE(data.data))
+		return -EINVAL;
+
+	set = kzalloc(sizeof(*set), GFP_KERNEL);
+	if (!set)
+		return -ENOMEM;
+	ret = add_render_group(set, data.data, data.size);
+	if (!ret)
+		ret = install_render_set(set, true);
+	if (ret)
+		free_render_set(set);
 	return ret;
 }
 
-static int multi_rt_info_ctrl_proc_open(struct inode *inode, struct file *file)
+static int compare_wakes(const void *a, const void *b)
 {
+	const struct render_stat *left = a, *right = b;
+
+	return (right->wakes > left->wakes) - (right->wakes < left->wakes);
+}
+
+static int render_show(struct seq_file *m, void *unused)
+{
+	struct render_stat *snapshot;
+	struct render_set *set;
+	bool summary = !!m->private;
+	unsigned long flags;
+	unsigned int i, j, n, nr;
+
+	guard(mutex)(&render_lock);
+	set = rcu_dereference_protected(render_groups, lockdep_is_held(&render_lock));
+	if (!set)
+		return 0;
+	snapshot = kmalloc_array(MAX_TID_COUNT, sizeof(*snapshot), GFP_KERNEL);
+	if (!snapshot)
+		return -ENOMEM;
+	for (i = 0; i < set->count; i++) {
+		struct render_group *group = set->groups[i];
+
+		raw_spin_lock_irqsave(&group->lock, flags);
+		nr = group->nr_render;
+		n = group->nr_threads;
+		memcpy(snapshot, group->threads, n * sizeof(*snapshot));
+		if (!summary) {
+			for (j = 0; j < nr; j++)
+				group->threads[j].wakes = 0;
+			group->nr_threads = nr;
+		}
+		raw_spin_unlock_irqrestore(&group->lock, flags);
+
+		if (i)
+			seq_putc(m, '\n');
+		if (summary) {
+			seq_printf(m, "rt_num=%u total_num=%u\n", nr, n);
+		} else {
+			sort(snapshot, nr, sizeof(*snapshot), compare_wakes, NULL);
+			sort(snapshot + nr, n - nr, sizeof(*snapshot), compare_wakes, NULL);
+		}
+		for (j = 0; j < (summary ? nr : min_t(unsigned int, n, MAX_TASK_NR)); j++) {
+			struct task_struct *task;
+			char name[TASK_COMM_LEN];
+
+			task = get_pid_task(snapshot[j].tid, PIDTYPE_PID);
+			if (!task)
+				continue;
+			get_task_comm(name, task);
+			if (summary)
+				seq_printf(m, "tgid:%d pid:%d comm:%s\n", pid_vnr(group->leader),
+					   task_pid_vnr(task), name);
+			else
+				seq_printf(m, "%d;%s;%u\n", task_pid_vnr(task), name,
+					   snapshot[j].wakes);
+			put_task_struct(task);
+		}
+		/* Only dynamic wakeup records were transferred to this snapshot. */
+		if (!summary)
+			for (j = nr; j < n; j++)
+				put_pid(snapshot[j].tid);
+	}
+	kfree(snapshot);
 	return 0;
 }
 
-static const struct proc_ops multi_rt_info_ctrl_proc_ops = {
-	.proc_ioctl		= multi_rt_info_ctrl_proc_ioctl,
-	.proc_open		= multi_rt_info_ctrl_proc_open,
-	.proc_lseek		= default_llseek,
+static int render_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, render_show, NULL);
+}
+
+static const struct proc_ops render_ops = {
+	.proc_open = render_open,
+	.proc_write = multi_rt_write,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
-static int multi_rt_num_show(struct seq_file *m, void *v)
-{
-	char *page;
-	ssize_t len = 0;
-	int i, j;
-	unsigned long flags;
-	size_t max_len = RESULT_PAGE_SIZE * RT_PROCESS_GROUP_COUNT;
-	struct game_task_struct *game_task = NULL;
-
-	page = kmalloc(max_len, GFP_KERNEL);
-	if (!page) {
-		return -ENOMEM;
-	}
-
-	raw_spin_lock_irqsave(&multi_rt_info_lock, flags);
-	for (i = 0; i < rt_group_num; i++) {
-		game_task = get_game_task_struct_by_pid(rt_process_tgid[i]);
-		if (!game_task)
-			continue;
-		len += snprintf(page + len, max_len - len, "rt_num=%d total_num=%d\n",
-			game_task->mrt_info.rt_num, game_task->mrt_info.total_num);
-		for (j = 0; j < game_task->mrt_info.rt_num; j++) {
-			if (game_task->mrt_info.related_threads[j].task) {
-				len += snprintf(page + len, max_len - len, "tgid:%d pid:%d comm:%s\n",
-					game_task->mrt_info.related_threads[j].task->tgid,
-					game_task->mrt_info.related_threads[j].task->pid,
-					game_task->mrt_info.related_threads[j].task->comm);
-			}
-		}
-		if (i + 1 < rt_group_num) {
-			len += snprintf(page + len, max_len - len, "\n");
-		}
-	}
-	raw_spin_unlock_irqrestore(&multi_rt_info_lock, flags);
-
-	if (len > 0) {
-		seq_puts(m, page);
-	}
-
-	kfree(page);
-
-	return 0;
-}
-
-static int multi_rt_num_proc_open(struct inode *inode, struct file *filp)
-{
-	return single_open(filp, multi_rt_num_show, inode);
-}
-
-static const struct proc_ops multi_rt_num_proc_ops = {
-	.proc_open		= multi_rt_num_proc_open,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
+static const struct proc_ops render_ctrl_ops = {
+	.proc_ioctl = multi_rt_ioctl,
 };
 
 int multi_rt_info_init(void)
 {
-	proc_create_data("multi_rt_ctrl", 0664, multi_task_dir, &multi_rt_info_ctrl_proc_ops, NULL);
-	proc_create_data("multi_rt_info", 0664, multi_task_dir, &multi_rt_info_proc_ops, NULL);
-	proc_create_data("multi_rt_num", 0444, multi_task_dir, &multi_rt_num_proc_ops, NULL);
+	static bool summary = true;
 
+	proc_create("multi_rt_ctrl", 0664, multi_task_dir, &render_ctrl_ops);
+	proc_create("multi_rt_info", 0664, multi_task_dir, &render_ops);
+	proc_create_single_data("multi_rt_num", 0444, multi_task_dir, render_show, &summary);
 	return 0;
 }

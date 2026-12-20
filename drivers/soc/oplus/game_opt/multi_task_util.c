@@ -1,547 +1,405 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2022 Oplus. All rights reserved.
+ *
+ * Multi-process game runtime and UI wakeup tracking.
  */
-
 #include <linux/atomic.h>
-#include <linux/kernel.h>
-#include <linux/sort.h>
 #include <linux/fs.h>
-#include <linux/uaccess.h>
-#include <linux/syscore_ops.h>
-#include <linux/seq_file.h>
+#include <linux/mutex.h>
+#include <linux/pid.h>
 #include <linux/proc_fs.h>
-#include <linux/cpufreq.h>
-#include <linux/sched/cpufreq.h>
-#include <trace/hooks/sched.h>
+#include <linux/seq_file.h>
+#include <linux/slab.h>
+#include <linux/sort.h>
+#include <linux/uaccess.h>
+#include <trace/events/sched.h>
 
 #include "game_ctrl.h"
 
-static int process_num = 0;
-pid_t process_pids[PROCESS_PID_COUNT];
-
-atomic_t enable_multi_task_util = ATOMIC_INIT(false);
-
-static DEFINE_RAW_SPINLOCK(g_lock);
-
-static void reset_task_util_info(void)
-{
-	int i;
-	struct game_task_struct *game_task = NULL;
-	struct task_struct *task = NULL;
-	raw_spin_lock(&g_lock);
-	for (i = 0; i < process_num; i++) {
-		game_task = get_game_task_struct_by_pid(process_pids[i]);
-		task = get_task_struct_by_pid(process_pids[i]);
-		if (game_task != NULL) {
-			atomic_set(&game_task->mtu_info.is_tracked, 0);
-			atomic_set(&game_task->mtu_info.have_valid_process_pids, 0);
-			if (game_task->mtu_info.child_threads != NULL) {
-				kfree(game_task->mtu_info.child_threads);
-				game_task->mtu_info.child_threads = NULL;
-			}
-			game_task->mtu_info.child_num = 0;
-			if (game_task->mtu_info.ui_assist_threads != NULL) {
-				kfree(game_task->mtu_info.ui_assist_threads);
-				game_task->mtu_info.ui_assist_threads = NULL;
-			}
-			game_task->mtu_info.ui_assist_nums = 0;
-		}
-		if (task != NULL) {
-			put_task_struct(task);
-		}
-		process_pids[i] = 0;
-	}
-	process_num = 0;
-	raw_spin_unlock(&g_lock);
-}
-
-static void set_multi_task_util_enable(int value)
-{
-	bool enable;
-	if (value != 0 && value != 1)
-		return;
-
-	enable = value == 1;
-
-	if (atomic_read(&enable_multi_task_util) != enable) {
-		atomic_set(&enable_multi_task_util, enable);
-	}
-}
-
-static void set_multi_task_util_tgid(int pid)
-{
-	struct task_struct *leader = NULL;
-	struct game_task_struct *tg_g_task = NULL;
-	u64 now;
-	raw_spin_lock(&g_lock);
-	if (pid <= 0) {
-		goto unlock;
-	}
-	rcu_read_lock();
-	leader = find_task_by_vpid(pid);
-	if (!leader || leader->pid != leader->tgid) {
-		rcu_read_unlock();
-		goto unlock;
-	}
-	get_task_struct(leader);
-	if (!ts_to_gts(leader, &tg_g_task)) {
-		put_task_struct(leader);
-		rcu_read_unlock();
-		goto unlock;
-	}
-	rcu_read_unlock();
-
-	process_pids[process_num] = pid;
-	now = ktime_get_raw_ns();
-	tg_g_task->mtu_info.window_start = now;
-	atomic_set(&tg_g_task->mtu_info.have_valid_process_pids, 1);
-	tg_g_task->mtu_info.child_num = 0;
-	atomic_set(&tg_g_task->mtu_info.is_tracked, 1);
-
-	tg_g_task->mtu_info.child_threads = kmalloc(sizeof(struct task_runtime_info) * MAX_TID_COUNT, GFP_KERNEL);
-	if (!tg_g_task->mtu_info.child_threads) {
-		goto unlock;
-	}
-	tg_g_task->mtu_info.ui_assist_threads = kmalloc(sizeof(struct thread_wake_info) * MAX_UI_ASSIST_NUM, GFP_KERNEL);
-	if (!tg_g_task->mtu_info.ui_assist_threads) {
-		kfree(tg_g_task->mtu_info.child_threads);
-		tg_g_task->mtu_info.child_threads = NULL;
-		goto unlock;
-	}
-	++process_num;
-	if (process_num >= PROCESS_PID_COUNT) {
-		goto unlock;
-	}
-unlock:
-	raw_spin_unlock(&g_lock);
-}
-
-static long multi_task_util_ctrl_proc_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
-{
-	struct multi_task_ctrl_info data;
-	void __user *uarg = (void __user *)arg;
-	long ret = 0;
-	int i;
-	if ((_IOC_TYPE(cmd) != MULTI_TASK_INFO_MAGIC) || (_IOC_NR(cmd) >= MULTI_TASK_MAX_ID)) {
-		return -EINVAL;
-	}
-	if (copy_from_user(&data, uarg, sizeof(data))) {
-		return -EFAULT;
-	}
-	switch (cmd) {
-	case CMD_ID_MULTI_TASK_ENABLE:
-		set_multi_task_util_enable(data.data[0]);
-		break;
-	case CMD_ID_MULTI_TASK_TGID:
-		reset_task_util_info();
-		for (i = 0; i < data.size; i++) {
-			set_multi_task_util_tgid(data.data[i]);
-		}
-		break;
-	default:
-		ret = -EINVAL;
-		break;
-	}
-	return ret;
-}
-
-static int multi_task_util_ctrl_proc_open(struct inode *inode, struct file *file)
-{
-	return 0;
-}
-
-static const struct proc_ops multi_task_util_ctrl_proc_ops = {
-	.proc_ioctl		= multi_task_util_ctrl_proc_ioctl,
-	.proc_open		= multi_task_util_ctrl_proc_open,
-	.proc_lseek		= default_llseek,
+struct game_sample {
+	struct pid *tid;
+	u64 runtime;
+	u32 wakes;
+	bool waiting;
 };
 
-static ssize_t multi_task_util_enable_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
-{
-	char page[16] = {0};
-	int ret, value;
-
-	ret = simple_write_to_buffer(page, sizeof(page) - 1, ppos, buf, count);
-	if (ret <= 0)
-		return ret;
-
-	ret = sscanf(page, "%d", &value);
-	if (ret != 1)
-		return -EINVAL;
-
-	set_multi_task_util_enable(value);
-	return count;
-}
-
-static ssize_t multi_task_util_enable_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
-{
-	char page[16] = {0};
-	int len;
-	int value;
-	value = atomic_read(&enable_multi_task_util) ? 1 : 0;
-	len = snprintf(page, sizeof(page), "%d\n", value);
-	if (len > 0) {
-		len = simple_read_from_buffer(buf, count, ppos, page, len);
-	}
-	return len;
-}
-
-static const struct proc_ops multi_task_util_enable_proc_ops = {
-	.proc_write		= multi_task_util_enable_proc_write,
-	.proc_read		= multi_task_util_enable_proc_read,
-	.proc_lseek		= default_llseek,
+struct game_group {
+	struct pid *leader;
+	raw_spinlock_t lock;
+	u64 start;
+	unsigned int count;
+	struct game_sample sample[MAX_TID_COUNT];
 };
 
-static ssize_t task_pid_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
-{
-	char page[1024] = {0};
-	char *iter = page;
-	int ret, pid;
-
-	ret = simple_write_to_buffer(page, sizeof(page) - 1, ppos, buf, count);
-	if (ret <= 0)
-		return ret;
-
-	reset_task_util_info();
-
-	while (iter != NULL) {
-		ret = sscanf(iter, "%d", &pid);
-		if (ret != 1) {
-			return -EINVAL;
-		}
-		iter = strchr(iter + 1, ' ');
-		set_multi_task_util_tgid(pid);
-	}
-	ret = count;
-	return ret;
-}
-
-static ssize_t task_pid_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
-{
-	char page[1024] = {0};
-	int len, i, num;
-	struct game_task_struct *game_task;
-
-	raw_spin_lock(&g_lock);
-	len = 0;
-	num = 0;
-	for (i = 0; i < process_num; i++) {
-		game_task = get_game_task_struct_by_pid(process_pids[i]);
-		if (!game_task) {
-			continue;
-		}
-		len += snprintf(page + len, RESULT_PAGE_SIZE - len, "process_pid=%d child_num=%d\n",
-			process_pids[i], game_task->mtu_info.child_num);
-		++num;
-		if (num >= PROCESS_PID_COUNT) {
-			break;
-		}
-	}
-	raw_spin_unlock(&g_lock);
-
-	return simple_read_from_buffer(buf, count, ppos, page, len);
-}
-
-static const struct proc_ops task_pid_proc_ops = {
-	.proc_write		= task_pid_proc_write,
-	.proc_read		= task_pid_proc_read,
-	.proc_lseek		= default_llseek,
+struct game_set {
+	unsigned int count;
+	struct game_group *groups[PROCESS_PID_COUNT];
 };
 
-/*
- * Ascending order by wake_count
- */
-static int cmp_task_wake_count(const void *a, const void *b)
+/* Publish complete sets only. CPU hot paths never allocate or sleep. */
+static DEFINE_MUTEX(group_lock);
+static struct game_set __rcu *active_games;
+atomic_t enable_multi_task_util = ATOMIC_INIT(0);
+
+static struct game_group *find_group(struct pid *leader)
 {
-	struct thread_wake_info *prev, *next;
+	struct game_set *set = rcu_dereference(active_games);
+	unsigned int i;
 
-	prev = (struct thread_wake_info *)a;
-	next = (struct thread_wake_info *)b;
-	if (unlikely(!prev || !next))
-		return 0;
-
-	if (prev->wake_count > next->wake_count)
-		return -1;
-	else if (prev->wake_count < next->wake_count)
-		return 1;
-	else
-		return 0;
-}
-
-static struct thread_wake_info ui_results[MAX_UI_ASSIST_NUM * PROCESS_PID_COUNT];
-static char ui_page[512] = {0};
-#define MAX_UA_RESULT_NUM 5
-static int ui_assist_thread_show(struct seq_file *m, void *v)
-{
-	int i, j, num, result_num = 0;
-	char task_name[TASK_COMM_LEN];
-	ssize_t len = 0;
-	struct game_task_struct *game_task;
-
-	for (i = 0; i < process_num; i++) {
-		game_task = get_game_task_struct_by_pid(process_pids[i]);
-		if (!game_task)
-			continue;
-		if (atomic_read(&game_task->mtu_info.have_valid_process_pids) == 0)
-			continue;
-		raw_spin_lock(&g_lock);
-		for (j = 0; j < game_task->mtu_info.ui_assist_nums; j++) {
-			if (game_task->mtu_info.ui_assist_threads[j].wake_count > 0) {
-				ui_results[result_num].pid = game_task->mtu_info.ui_assist_threads[j].pid;
-				ui_results[result_num].wake_count = game_task->mtu_info.ui_assist_threads[j].wake_count;
-				ui_results[result_num].task = game_task->mtu_info.ui_assist_threads[j].task;
-				result_num++;
-			}
-		}
-		raw_spin_unlock(&g_lock);
-		if (result_num > 1) {
-			sort(&ui_results[0], result_num,
-				sizeof(struct thread_wake_info), &cmp_task_wake_count, NULL);
-		}
-		memset(ui_page, 0, sizeof(ui_page));
-
-		num = 0;
-		for (j = 0; j < result_num; j++) {
-			if (get_task_name(ui_results[j].pid, ui_results[j].task, task_name)) {
-				len += snprintf(ui_page + len, sizeof(ui_page) - len, "%d;%s;%u\n",
-					ui_results[j].pid, task_name, ui_results[j].wake_count);
-				++num;
-				if (num >= MAX_UA_RESULT_NUM) {
-					break;
-				}
-			}
-		}
-		if (i + 1 < process_num) {
-			len += snprintf(ui_page + len, RESULT_PAGE_SIZE - len, "\n");
-		}
+	if (!set)
+		return NULL;
+	for (i = 0; i < set->count; i++) {
+		if (set->groups[i]->leader == leader)
+			return set->groups[i];
 	}
-
-	if (len > 0)
-		seq_puts(m, ui_page);
-
-	return 0;
-}
-
-static int ui_assist_thread_proc_open(struct inode *inode, struct file *filp)
-{
-	return single_open(filp, ui_assist_thread_show, inode);
-}
-
-static const struct proc_ops ui_assist_thread_proc_ops = {
-	.proc_open		= ui_assist_thread_proc_open,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
-};
-
-/*
- * Ascending order by sum_exec_scale
- */
-static int cmp_task_sum_exec_scale(const void *a, const void *b)
-{
-	struct task_runtime_info *prev, *next;
-
-	prev = (struct task_runtime_info *)a;
-	next = (struct task_runtime_info *)b;
-	if (unlikely(!prev || !next))
-		return 0;
-
-	if (prev->sum_exec_scale > next->sum_exec_scale)
-		return -1;
-	else if (prev->sum_exec_scale < next->sum_exec_scale)
-		return 1;
-	else
-		return 0;
-}
-
-
-static int heavy_task_info_show(struct seq_file *m, void *v)
-{
-	char *page;
-	struct task_runtime_info *results;
-	int i, j, num, util, result_num;
-	char task_name[TASK_COMM_LEN];
-	ssize_t len = 0;
-	u64 now, window_size;
-	struct game_task_struct *game_task;
-
-	page = kzalloc(RESULT_PAGE_SIZE * PROCESS_PID_COUNT, GFP_KERNEL);
-	if (!page)
-		return -ENOMEM;
-	results = kmalloc(sizeof(struct task_runtime_info) * MAX_TID_COUNT, GFP_KERNEL);
-	if (!results) {
-		kfree(page);
-		return -ENOMEM;
-	}
-	now = ktime_get_raw_ns();
-
-	for (i = 0; i < process_num; i++) {
-		game_task = get_game_task_struct_by_pid(process_pids[i]);
-		if (!game_task)
-			continue;
-		if (atomic_read(&game_task->mtu_info.have_valid_process_pids) == 0)
-			continue;
-
-		raw_spin_lock(&g_lock);
-		for (j = 0; j < game_task->mtu_info.child_num; j++) {
-			results[j].pid = game_task->mtu_info.child_threads[j].pid;
-			results[j].task = game_task->mtu_info.child_threads[j].task;
-			results[j].sum_exec_scale = game_task->mtu_info.child_threads[j].sum_exec_scale;
-		}
-		result_num = game_task->mtu_info.child_num;
-		game_task->mtu_info.child_num = 0;
-		window_size = now - game_task->mtu_info.window_start;
-		game_task->mtu_info.window_start = now;
-		raw_spin_unlock(&g_lock);
-		sort(results, result_num, sizeof(struct task_runtime_info),
-			&cmp_task_sum_exec_scale, NULL);
-
-		num = 0;
-		for (j = 0; j < result_num; j++) {
-			util = game_runtime_util(results[j].sum_exec_scale, window_size);
-			if (util <= 0) {
-				break;
-			}
-			if (get_task_name(results[j].pid, results[j].task, task_name)) {
-				len += snprintf(page + len, RESULT_PAGE_SIZE - len, "%d;%s;%d\n",
-					results[j].pid, task_name, util);
-				if (++num >= MAX_TASK_NR) {
-					break;
-				}
-			}
-		}
-		if (i + 1 < process_num) {
-			len += snprintf(page + len, RESULT_PAGE_SIZE - len, "\n");
-		}
-	}
-
-	if (len > 0)
-		seq_puts(m, page);
-
-	kfree(results);
-	kfree(page);
-
-	return 0;
-}
-
-static int heavy_task_info_proc_open(struct inode *inode, struct file *filp)
-{
-	return single_open(filp, heavy_task_info_show, inode);
-}
-
-static const struct proc_ops heavy_task_info_proc_ops = {
-	.proc_open		= heavy_task_info_proc_open,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
-};
-
-#define DIV64_U64_ROUNDUP(X, Y) div64_u64((X) + (Y - 1), Y)
-static inline u64 scale_exec_time(u64 delta, struct rq *rq)
-{
-	u64 task_exec_scale;
-	unsigned int cur_freq, max_freq;
-	int cpu = cpu_of(rq);
-
-	cur_freq = get_cur_freq(cpu);
-	max_freq = get_max_freq(cpu);
-
-	if (unlikely(cur_freq <= 0) || unlikely(max_freq <= 0) || unlikely(cur_freq > max_freq))
-		return delta;
-
-	task_exec_scale = DIV64_U64_ROUNDUP(cur_freq *
-				arch_scale_cpu_capacity(cpu),
-				max_freq);
-
-	return (delta * task_exec_scale) >> 10;
-}
-
-static struct task_runtime_info *find_child_thread(struct task_struct *task, struct game_task_struct *tg_g_task)
-{
-	int i;
-
-	for (i = 0; i < tg_g_task->mtu_info.child_num; i++) {
-		if ((tg_g_task->mtu_info.child_threads[i].task == task) &&
-				(tg_g_task->mtu_info.child_threads[i].pid == task->pid))
-			return &tg_g_task->mtu_info.child_threads[i];
-	}
-
 	return NULL;
 }
 
-static inline void update_task_runtime(struct task_struct *task, u64 runtime)
+static void free_games(struct game_set *set)
 {
-	u64 exec_scale;
-	struct rq *rq = task_rq(task);
-	struct task_runtime_info *child_thread;
-	struct task_struct *tg_task = NULL;
-	struct game_task_struct *tg_g_task = NULL;
+	unsigned int i, j;
 
-	if (task == NULL || atomic_read(&enable_multi_task_util) == 0) {
+	if (!set)
 		return;
+	for (i = 0; i < set->count; i++) {
+		struct game_group *group = set->groups[i];
+
+		for (j = 0; j < group->count; j++)
+			put_pid(group->sample[j].tid);
+		put_pid(group->leader);
+		kfree(group);
+	}
+	kfree(set);
+}
+
+static int replace_groups(const s64 *ids, size_t count)
+{
+	struct game_set *next = NULL, *prev;
+	unsigned int i, j;
+	int ret = 0;
+
+	if (count > PROCESS_PID_COUNT)
+		return -E2BIG;
+	if (count) {
+		next = kzalloc(sizeof(*next), GFP_KERNEL);
+		if (!next)
+			return -ENOMEM;
 	}
 
-	rcu_read_lock();
-	tg_task = rcu_dereference(task->group_leader);
+	for (i = 0; i < count; i++) {
+		struct task_struct *task;
+		struct game_group *group;
 
-	if (!ts_to_gts(tg_task, &tg_g_task)) {
-		rcu_read_unlock();
-		return;
-	}
-	rcu_read_unlock();
-
-	if (atomic_read(&tg_g_task->mtu_info.is_tracked) == 0 ||
-		atomic_read(&tg_g_task->mtu_info.have_valid_process_pids) == 0) {
-		return;
-	}
-
-	/*
-	 * only stat runtime when lock is available,
-	 * if not available, skip.
-	 */
-	if (raw_spin_trylock(&g_lock)) {
-		exec_scale = scale_exec_time(runtime, rq);
-
-		child_thread = find_child_thread(task, tg_g_task);
-		if (!child_thread) {
-			if (tg_g_task->mtu_info.child_num >= MAX_TID_COUNT) {
-				goto unlock;
-			}
-			child_thread = &tg_g_task->mtu_info.child_threads[tg_g_task->mtu_info.child_num];
-			child_thread->pid = task->pid;
-			child_thread->task = task;
-			child_thread->sum_exec_scale = exec_scale;
-			tg_g_task->mtu_info.child_num++;
-		} else {
-			child_thread->sum_exec_scale += exec_scale;
+		if (ids[i] <= 0 || ids[i] >= PID_MAX_LIMIT) {
+			ret = -EINVAL;
+			goto fail;
 		}
-
-unlock:
-		raw_spin_unlock(&g_lock);
+		for (j = 0; j < i; j++) {
+			if (ids[j] == ids[i]) {
+				ret = -EINVAL;
+				goto fail;
+			}
+		}
+		group = kzalloc(sizeof(*group), GFP_KERNEL);
+		if (!group) {
+			ret = -ENOMEM;
+			goto fail;
+		}
+		next->groups[next->count++] = group;
+		task = find_get_task_by_vpid(ids[i]);
+		if (!task) {
+			ret = -ESRCH;
+			goto fail;
+		}
+		if (thread_group_leader(task) && !(task->flags & PF_KTHREAD))
+			group->leader = get_task_pid(task, PIDTYPE_TGID);
+		put_task_struct(task);
+		if (!group->leader) {
+			ret = -EINVAL;
+			goto fail;
+		}
+		raw_spin_lock_init(&group->lock);
+		group->start = ktime_get_ns();
 	}
+
+	mutex_lock(&group_lock);
+	prev = rcu_replace_pointer(active_games, next, lockdep_is_held(&group_lock));
+	mutex_unlock(&group_lock);
+	synchronize_rcu();
+	free_games(prev);
+	return 0;
+fail:
+	free_games(next);
+	return ret;
 }
 
-static void sched_stat_runtime_hook(void *unused, struct task_struct *p, u64 runtime, u64 vruntime)
+static struct game_sample *sample_for(struct game_group *group, struct task_struct *task)
 {
-	update_task_runtime(p, runtime);
+	struct game_sample *sample;
+	struct pid *tid = task_pid(task);
+	unsigned int i;
+
+	for (i = 0; i < group->count; i++)
+		if (group->sample[i].tid == tid)
+			return &group->sample[i];
+	if (group->count == ARRAY_SIZE(group->sample))
+		return NULL;
+	sample = &group->sample[group->count++];
+	sample->tid = get_pid(tid);
+	return sample;
 }
 
-static void register_task_util_vendor_hooks(void)
+static void game_stat_runtime(void *unused, struct task_struct *task, u64 delta, u64 vruntime)
 {
-	/* Register vender hook in kernel/sched/fair.c{rt.c|deadline.c} */
-	register_trace_sched_stat_runtime(sched_stat_runtime_hook, NULL);
+	struct game_group *group;
+	struct game_sample *sample;
+	unsigned long flags;
+	int cpu;
+
+	if (!atomic_read(&enable_multi_task_util))
+		return;
+	guard(rcu)();
+	group = find_group(task_tgid(task));
+	if (!group || !raw_spin_trylock_irqsave(&group->lock, flags))
+		return;
+
+	sample = sample_for(group, task);
+	if (sample) {
+		cpu = task_cpu(task);
+		delta = (delta * arch_scale_freq_capacity(cpu)) >> SCHED_CAPACITY_SHIFT;
+		sample->runtime += (delta * arch_scale_cpu_capacity(cpu)) >> SCHED_CAPACITY_SHIFT;
+	}
+	raw_spin_unlock_irqrestore(&group->lock, flags);
+}
+
+/* Record UI-to-helper wakeups followed by a wakeup in the other direction. */
+bool game_group_wakeup(struct task_struct *task)
+{
+	struct game_sample *sample;
+	struct game_group *group;
+	struct task_struct *helper;
+	unsigned long flags;
+	bool from_ui;
+
+	guard(rcu)();
+	group = find_group(task_tgid(task));
+	if (!group)
+		return false;
+	if (!same_thread_group(current, task))
+		return true;
+	from_ui = thread_group_leader(current);
+	if (from_ui == thread_group_leader(task))
+		return true;
+
+	helper = from_ui ? task : current;
+	if (!raw_spin_trylock_irqsave(&group->lock, flags))
+		return true;
+	sample = sample_for(group, helper);
+	if (sample) {
+		if (!from_ui && sample->waiting)
+			sample->wakes++;
+		sample->waiting = from_ui;
+	}
+	raw_spin_unlock_irqrestore(&group->lock, flags);
+	return true;
+}
+
+static int game_enable(int value)
+{
+	if (value != 0 && value != 1)
+		return -EINVAL;
+	atomic_set(&enable_multi_task_util, value);
+	return 0;
+}
+
+static long multi_ctrl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct multi_task_ctrl_info data;
+
+	if (cmd != CMD_ID_MULTI_TASK_ENABLE && cmd != CMD_ID_MULTI_TASK_TGID)
+		return -ENOTTY;
+	if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
+		return -EFAULT;
+	if (cmd == CMD_ID_MULTI_TASK_ENABLE) {
+		if (data.data[0] != 0 && data.data[0] != 1)
+			return -EINVAL;
+		return game_enable(data.data[0]);
+	}
+	return replace_groups(data.data, data.size);
+}
+
+static const struct proc_ops multi_ctrl_ops = {
+	.proc_ioctl = multi_ctrl_ioctl,
+};
+
+static ssize_t enable_write(struct file *file, const char __user *buf,
+			    size_t count, loff_t *pos)
+{
+	int value, ret;
+
+	ret = kstrtoint_from_user(buf, count, 10, &value);
+	if (!ret)
+		ret = game_enable(value);
+	if (ret)
+		return ret;
+	return count;
+}
+
+static ssize_t enable_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
+{
+	char text[4];
+	int len;
+
+	len = scnprintf(text, sizeof(text), "%d\n", atomic_read(&enable_multi_task_util));
+	return simple_read_from_buffer(buf, count, pos, text, len);
+}
+
+static const struct proc_ops enable_ops = {
+	.proc_write = enable_write,
+	.proc_read = enable_read,
+	.proc_lseek = default_llseek,
+};
+
+static ssize_t group_write(struct file *file, const char __user *buf,
+			   size_t count, loff_t *pos)
+{
+	s64 ids[PROCESS_PID_COUNT];
+	char text[160], *input, *token;
+	unsigned int n = 0;
+	int ret;
+
+	if (!count || count >= sizeof(text))
+		return -EINVAL;
+	if (copy_from_user(text, buf, count))
+		return -EFAULT;
+	if (memchr(text, 0, count))
+		return -EINVAL;
+	text[count] = 0;
+	input = strim(text);
+	while ((token = strsep(&input, " \t"))) {
+		if (!*token)
+			continue;
+		if (n == ARRAY_SIZE(ids))
+			return -E2BIG;
+		if (kstrtos64(token, 10, &ids[n++]))
+			return -EINVAL;
+	}
+	if (!n)
+		return -EINVAL;
+	if (n == 1 && ids[0] <= 0)
+		n = 0;
+	ret = replace_groups(ids, n);
+	if (ret)
+		return ret;
+	return count;
+}
+
+static int group_show(struct seq_file *m, void *unused)
+{
+	struct game_group *group;
+	struct game_set *set;
+	unsigned int i;
+
+	guard(mutex)(&group_lock);
+	set = rcu_dereference_protected(active_games, lockdep_is_held(&group_lock));
+	if (!set)
+		return 0;
+	for (i = 0; i < set->count; i++) {
+		group = set->groups[i];
+		seq_printf(m, "process_pid=%d child_num=%u\n", pid_vnr(group->leader),
+			   READ_ONCE(group->count));
+	}
+	return 0;
+}
+
+static int group_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, group_show, NULL);
+}
+
+static const struct proc_ops group_ops = {
+	.proc_open = group_open,
+	.proc_write = group_write,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
+static int compare_sample(const void *a, const void *b)
+{
+	const struct game_sample *left = a, *right = b;
+
+	return (right->runtime > left->runtime) - (right->runtime < left->runtime);
+}
+
+static int report_show(struct seq_file *m, void *unused)
+{
+	bool ui = !!m->private;
+	struct game_sample *results;
+	struct game_group *group;
+	struct game_set *set;
+	unsigned long flags;
+	unsigned int i, j, n;
+	u64 now, window;
+
+	guard(mutex)(&group_lock);
+	set = rcu_dereference_protected(active_games, lockdep_is_held(&group_lock));
+	if (!set)
+		return 0;
+	results = kmalloc_array(MAX_TID_COUNT, sizeof(*results), GFP_KERNEL);
+	if (!results)
+		return -ENOMEM;
+	for (i = 0; i < set->count; i++) {
+		group = set->groups[i];
+		raw_spin_lock_irqsave(&group->lock, flags);
+		now = ktime_get_ns();
+		window = now - group->start;
+		n = group->count;
+		memcpy(results, group->sample, n * sizeof(*results));
+		for (j = 0; j < n; j++) {
+			if (ui) {
+				results[j].runtime = results[j].wakes;
+				group->sample[j].wakes = 0;
+			} else {
+				group->sample[j].runtime = 0;
+			}
+		}
+		if (!ui)
+			group->start = now;
+		raw_spin_unlock_irqrestore(&group->lock, flags);
+		sort(results, n, sizeof(*results), compare_sample, NULL);
+		if (i)
+			seq_putc(m, '\n');
+		for (j = 0; j < min(n, ui ? 5U : MAX_TASK_NR); j++) {
+			struct task_struct *task;
+			char name[TASK_COMM_LEN];
+			unsigned int value;
+
+			value = ui ? results[j].wakes :
+				game_runtime_util(results[j].runtime, window);
+			if (!value)
+				break;
+			task = get_pid_task(results[j].tid, PIDTYPE_PID);
+			if (!task)
+				continue;
+			get_task_comm(name, task);
+			seq_printf(m, "%d;%s;%u\n", task_pid_vnr(task), name, value);
+			put_task_struct(task);
+		}
+	}
+	kfree(results);
+	return 0;
 }
 
 int multi_task_util_init(void)
 {
-	register_task_util_vendor_hooks();
+	static bool ui = true;
 
-	proc_create_data("multi_task_ctrl", 0664, multi_task_dir, &multi_task_util_ctrl_proc_ops, NULL);
-	proc_create_data("multi_task_util_enable", 0664, multi_task_dir, &multi_task_util_enable_proc_ops, NULL);
-	proc_create_data("multi_task_pid", 0664, multi_task_dir, &task_pid_proc_ops, NULL);
-	proc_create_data("multi_heavy_task_info", 0444, multi_task_dir, &heavy_task_info_proc_ops, NULL);
-	proc_create_data("multi_ui_assist_thread", 0444, multi_task_dir, &ui_assist_thread_proc_ops, NULL);
-
-	return 0;
+	proc_create("multi_task_ctrl", 0664, multi_task_dir, &multi_ctrl_ops);
+	proc_create("multi_task_util_enable", 0664, multi_task_dir, &enable_ops);
+	proc_create("multi_task_pid", 0664, multi_task_dir, &group_ops);
+	proc_create_single("multi_heavy_task_info", 0444, multi_task_dir, report_show);
+	proc_create_single_data("multi_ui_assist_thread", 0444, multi_task_dir, report_show, &ui);
+	return register_trace_sched_stat_runtime(game_stat_runtime, NULL);
 }
