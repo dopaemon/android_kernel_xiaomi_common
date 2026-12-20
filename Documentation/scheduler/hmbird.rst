@@ -168,6 +168,21 @@ heartbeat_enable and heartbeat
     refreshes the deadline. Disarm with 0 in heartbeat_enable. Monitoring
     for stalled tasks remains active independently.
 
+save_gov
+    Write 1 to snapshot CPUFreq governor names into hmbird_stats, or 0
+    to clear the snapshot. If no CPU has a governor the request returns
+    ENODEV. A snapshot never changes a policy. The active governor remains
+    under the control of LineageOS and the CPUFreq subsystem.
+
+hmbirdcore_debug, slim_stats, highres_tick_ctrl_dbg and slim_freq_gov/slim_gov_debug
+    Set these switches to 1 to include extra rows in hmbird_stats. The
+    rows show the five most recent policy transitions, per-CPU frame
+    accounting, per-CPU timer starts and governor inputs, respectively.
+    Transition records contain monotonic nanoseconds, the SCX exit kind
+    (zero indicates initialization), partial mode and heartbeat timeout.
+    Timer controls require CONFIG_SCHED_HRTICK. The switches default to 0
+    and do not write a log message on each scheduling event.
+
 hmbird_stats
     Read the mode, effective FPS, last SCX exit kind, heartbeat timeout,
     per-CPU capacity and recent utilization. For each level, queued counts

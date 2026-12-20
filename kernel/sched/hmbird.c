@@ -20,6 +20,7 @@
 #define HB_SLICE_NS	NSEC_PER_MSEC
 #define HB_BURST_MAX	4
 #define HB_HISTORY	5
+#define HB_SWITCHES	5
 #define HB_HEARTBEAT	(10 * HZ)
 
 /* Queue aging targets at 120 Hz and service shares for ordinary queues. */
@@ -102,6 +103,27 @@ static unsigned int hb_rescue;
 static unsigned int hb_app_only;
 static unsigned long hb_min_capacity;
 static unsigned int hb_last_exit;
+static unsigned int hb_debug;
+static unsigned int hb_load_stats;
+static unsigned int hb_tick_debug;
+static unsigned int hb_gov_debug;
+static unsigned int hb_save_gov;
+struct hb_governor {
+	char name[CPUFREQ_NAME_LEN];
+};
+
+static DEFINE_PER_CPU(struct hb_governor, hb_governors);
+
+struct hb_switch {
+	u64 time_ns;
+	unsigned int kind;
+	bool partial;
+	bool timeout;
+};
+
+/* The SCX enable mutex serializes the bounded transition log. */
+static struct hb_switch hb_switches[HB_SWITCHES];
+static unsigned int hb_switch_idx;
 static atomic_long_t hb_expires = ATOMIC_LONG_INIT(0);
 static unsigned int hb_heartbeat;
 static unsigned int hb_timeout;
@@ -650,6 +672,18 @@ static void hb_running(struct task_struct *p)
 #endif
 }
 
+static void hb_record_switch(unsigned int kind)
+{
+	struct hb_switch *entry = &hb_switches[hb_switch_idx];
+
+	lockdep_assert_held(&scx_ops_enable_mutex);
+	entry->kind = kind;
+	entry->partial = READ_ONCE(hb_partial);
+	entry->timeout = READ_ONCE(hb_timeout);
+	entry->time_ns = ktime_get_ns();
+	hb_switch_idx = (hb_switch_idx + 1) % HB_SWITCHES;
+}
+
 static s32 hb_init(void)
 {
 	int level, cpu;
@@ -673,6 +707,7 @@ static s32 hb_init(void)
 		hc->window_start = ktime_get_ns();
 	}
 	WRITE_ONCE(hb_timeout, 0);
+	hb_record_switch(SCX_EXIT_NONE);
 	if (!hb_partial)
 		scx_bpf_switch_all();
 	return 0;
@@ -680,6 +715,7 @@ static s32 hb_init(void)
 
 static void hb_exit(struct scx_exit_info *info)
 {
+	hb_record_switch(info->kind);
 	atomic_long_set(&hb_expires, 0);
 	if (hb_session) {
 		struct pid *game;
@@ -843,6 +879,7 @@ enum hb_knob {
 	HB_ENABLE, HB_PARTIAL, HB_GAME, HB_FPS, HB_TICK, HB_GOV, HB_MISFIT,
 	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE, HB_TRACK, HB_POLICY, HB_PRIME,
 	HB_WATCHDOG, HB_ISOLATE, HB_RESCUE, HB_APP_ONLY, HB_LOW, HB_HIGH,
+	HB_DEBUG, HB_LOAD_STATS, HB_TICK_DEBUG, HB_GOV_DEBUG, HB_SAVE_GOV,
 };
 
 struct hb_control {
@@ -863,6 +900,10 @@ static const struct hb_control hb_controls[] = {
 	{ "misfit_ds", HB_MISFIT, 1, 100 },
 	{ "cpu7_tl", HB_PRIME, 1, 100 },
 	{ "watchdog_enable", HB_WATCHDOG, 1, 1 },
+	{ "hmbirdcore_debug", HB_DEBUG, 0, 1 },
+	{ "slim_stats", HB_LOAD_STATS, 0, 1 },
+	{ "slim_freq_gov/slim_gov_debug", HB_GOV_DEBUG, 0, 1 },
+	{ "save_gov", HB_SAVE_GOV, 0, 1 },
 	{ "isolate_ctrl", HB_ISOLATE, 0, 1 },
 	{ "iso_free_rescue", HB_RESCUE, 0, 1 },
 	{ "slim_for_app", HB_APP_ONLY, 0, 1 },
@@ -878,6 +919,7 @@ static const struct hb_control hb_controls[] = {
 	{ "slim_walt/slim_walt_policy", HB_POLICY, HB_RECENT, HB_AVG },
 #ifdef CONFIG_SCHED_HRTICK
 	{ "scx_shadow_tick_enable", HB_TICK, 0, 1 },
+	{ "highres_tick_ctrl_dbg", HB_TICK_DEBUG, 0, 1 },
 #endif
 	{ "slim_walt/frame_per_sec", HB_FPS, 30, 240 },
 	{ "slim_freq_gov/scx_gov_ctrl", HB_GOV, 0, 1 },
@@ -914,6 +956,21 @@ static int hb_control_show(struct seq_file *m, void *unused)
 		break;
 	case HB_PULSE:
 		value = hb_heartbeat;
+		break;
+	case HB_DEBUG:
+		value = hb_debug;
+		break;
+	case HB_LOAD_STATS:
+		value = hb_load_stats;
+		break;
+	case HB_TICK_DEBUG:
+		value = hb_tick_debug;
+		break;
+	case HB_GOV_DEBUG:
+		value = hb_gov_debug;
+		break;
+	case HB_SAVE_GOV:
+		value = hb_save_gov;
 		break;
 	case HB_LOW:
 		value = hb_thresholds[ctl->load].low;
@@ -961,6 +1018,38 @@ static int hb_control_show(struct seq_file *m, void *unused)
 static int hb_control_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, hb_control_show, pde_data(inode));
+}
+
+/*
+ * Capture the governor names without switching the CPUFreq policy. Keep the
+ * policy lock outside scheduler and hotplug critical sections. An offline
+ * CPU or an inactive policy has no governor to save.
+ */
+static int hb_snapshot_governors(bool save)
+{
+	bool found = false;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct hb_governor *gov = per_cpu_ptr(&hb_governors, cpu);
+		struct cpufreq_policy *policy;
+
+		gov->name[0] = '\0';
+		if (!save)
+			continue;
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy)
+			continue;
+		down_read(&policy->rwsem);
+		if (!policy_is_inactive(policy) && policy->governor) {
+			strscpy(gov->name, policy->governor->name, sizeof(gov->name));
+			found = true;
+		}
+		up_read(&policy->rwsem);
+		cpufreq_cpu_put(policy);
+	}
+	hb_save_gov = found;
+	return save && !found ? -ENODEV : 0;
 }
 
 static ssize_t hb_control_write(struct file *file, const char __user *buf,
@@ -1024,6 +1113,21 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		atomic_long_set(&hb_expires, next);
 		break;
 	}
+	case HB_DEBUG:
+		WRITE_ONCE(hb_debug, value);
+		break;
+	case HB_LOAD_STATS:
+		WRITE_ONCE(hb_load_stats, value);
+		break;
+	case HB_TICK_DEBUG:
+		WRITE_ONCE(hb_tick_debug, value);
+		break;
+	case HB_GOV_DEBUG:
+		WRITE_ONCE(hb_gov_debug, value);
+		break;
+	case HB_SAVE_GOV:
+		ret = hb_snapshot_governors(value);
+		break;
 	case HB_LOW:
 		if (value >= hb_thresholds[ctl->load].high)
 			return -ERANGE;
@@ -1127,13 +1231,25 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 	u64 local = 0, rescue = 0, ticks = 0;
 	int cpu, i;
 
-	/* Serialize against queue creation and teardown, never against dispatch. */
+	/* Use the same order as control writes. Dispatch takes neither mutex. */
+	guard(mutex)(&hb_control_lock);
 	guard(mutex)(&scx_ops_enable_mutex);
 	seq_printf(m, "enabled %u\npartial %u\nfps %u\nlast_exit %u\n",
 		   hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED,
 		   READ_ONCE(hb_partial), hb_current_fps(), READ_ONCE(hb_last_exit));
 	seq_printf(m, "panel_hz %u\nfollow_panel %u\nheartbeat_timeout %u\n",
 		   READ_ONCE(hb_panel_rate), READ_ONCE(hb_follow_panel), READ_ONCE(hb_timeout));
+	if (hb_debug) {
+		for (i = 0; i < HB_SWITCHES; i++) {
+			struct hb_switch *entry;
+
+			entry = &hb_switches[(hb_switch_idx + i) % HB_SWITCHES];
+			if (entry->time_ns)
+				seq_printf(m, "switch %llu kind %u partial %u timeout %u\n",
+					   entry->time_ns, entry->kind,
+					   entry->partial, entry->timeout);
+		}
+	}
 	for_each_possible_cpu(cpu) {
 		struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
 
@@ -1148,6 +1264,19 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 			   cpu, (unsigned long)arch_scale_cpu_capacity(cpu),
 			   hmbird_cpu_util(cpu), cpu_online(cpu), READ_ONCE(hc->pressure),
 			   READ_ONCE(hc->selections));
+		if (hb_load_stats)
+			seq_printf(m, "load %d frames %llu busy_ns %llu window_ns %llu\n",
+				   cpu, READ_ONCE(hc->frames), READ_ONCE(hc->busy),
+				   READ_ONCE(hc->frame_ns));
+		if (hb_tick_debug)
+			seq_printf(m, "hrtick_cpu %d %llu\n", cpu, READ_ONCE(hc->ticks));
+		if (hb_gov_debug)
+			seq_printf(m, "governor %d raw %lu input %lu target %u\n",
+				   cpu, READ_ONCE(hc->util), hmbird_cpu_util(cpu),
+				   READ_ONCE(hb_prime_target));
+		if (hb_save_gov && per_cpu(hb_governors, cpu).name[0])
+			seq_printf(m, "saved_governor %d %s\n",
+				   cpu, per_cpu(hb_governors, cpu).name);
 	}
 	seq_printf(m, "local %llu\nrescue %llu\nhrtick %llu\n", local, rescue, ticks);
 	for (i = 0; i < HB_LEVELS; i++)
