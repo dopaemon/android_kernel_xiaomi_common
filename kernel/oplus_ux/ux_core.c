@@ -71,7 +71,8 @@ bool im_mali(const char *comm)
 	return comm && strstr(comm, "mali-cmar-backe") != NULL;
 }
 
-static bool task_in_cgroup_name(struct task_struct *p, const char *target)
+static inline bool task_in_cgroup_name(struct task_struct *p, const char *target,
+				      const char *alternate)
 {
 	struct cgroup_subsys_state *css;
 	const char *name;
@@ -90,7 +91,8 @@ static bool task_in_cgroup_name(struct task_struct *p, const char *target)
 #endif
 	if (css && css->cgroup && css->cgroup->kn) {
 		name = css->cgroup->kn->name;
-		if (name && !strcmp(name, target))
+		if (name && (!strcmp(name, target) ||
+			     (alternate && !strcmp(name, alternate))))
 			match = true;
 	}
 	rcu_read_unlock();
@@ -98,23 +100,32 @@ static bool task_in_cgroup_name(struct task_struct *p, const char *target)
 	return match;
 }
 
+static bool saved_top_task(struct task_struct *p)
+{
+	pid_t tgid = READ_ONCE(save_top_app_tgid);
+
+	return tgid > 0 && p->tgid == tgid;
+}
+
 bool ta_task(struct task_struct *p)
 {
-	if (!p)
-		return false;
-	if (save_top_app_tgid > 0 && p->tgid == save_top_app_tgid)
-		return true;
-	return task_in_cgroup_name(p, "top-app");
+	return p && (saved_top_task(p) || task_in_cgroup_name(p, "top-app", NULL));
+}
+
+bool oplus_fg_or_top_task(struct task_struct *p)
+{
+	return p && (saved_top_task(p) ||
+		     task_in_cgroup_name(p, "foreground", "top-app"));
 }
 
 bool fg_task(struct task_struct *p)
 {
-	return task_in_cgroup_name(p, "foreground");
+	return task_in_cgroup_name(p, "foreground", NULL);
 }
 
 bool bg_task(struct task_struct *p)
 {
-	return task_in_cgroup_name(p, "background");
+	return task_in_cgroup_name(p, "background", NULL);
 }
 
 void set_im_flag_with_bit(int im_flag, struct task_struct *task)

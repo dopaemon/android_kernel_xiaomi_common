@@ -53,7 +53,6 @@ struct ioprio_dist_stat {
 };
 
 struct ioprio_sd_info {
-	spinlock_t lock;
 	struct ioprio_dist_stat lowpri_stat;
 	struct ioprio_dist_stat rt_stat;
 	struct ioprio_dist_stat hipri_stat;
@@ -71,6 +70,7 @@ static const char * const ioprio_type_name[] = {
 	[IOPRIO_TYPE_WRITE] = "WRITE",
 };
 
+static DEFINE_SPINLOCK(ioprio_stat_lock);
 static struct ioprio_sd_info global_ioprio_sd_info;
 static struct ioprio_ux_policy global_ioprio_ux_policy = {
 	.max_ux_read_sectors  = OPLUS_DEFAULT_UX_READ_THRESHOLD,
@@ -127,10 +127,7 @@ static void update_ioprio_dist_stat(struct bio *bio, bool is_ux)
 {
 	unsigned long flags;
 
-	if (likely(!READ_ONCE(oplus_ioprio_stat_enabled)))
-		return;
-
-	spin_lock_irqsave(&global_ioprio_sd_info.lock, flags);
+	spin_lock_irqsave(&ioprio_stat_lock, flags);
 	if (bio->bi_opf & REQ_BACKGROUND)
 		__update_ioprio_dist_stat(&global_ioprio_sd_info.lowpri_stat, bio);
 	if (IOPRIO_PRIO_CLASS(bio->bi_ioprio) == IOPRIO_CLASS_RT)
@@ -139,40 +136,19 @@ static void update_ioprio_dist_stat(struct bio *bio, bool is_ux)
 		__update_ioprio_dist_stat(&global_ioprio_sd_info.hipri_stat, bio);
 	else if (is_ux)
 		__update_ioprio_dist_stat(&global_ioprio_sd_info.ux_stat, bio);
-	spin_unlock_irqrestore(&global_ioprio_sd_info.lock, flags);
+	spin_unlock_irqrestore(&ioprio_stat_lock, flags);
 }
 
-static void ioprio_set_bio_by_ux(struct bio *bio, bool is_ux)
+static inline bool is_ux_submitter(void)
 {
-	enum ioprio_io_type type = bio_to_ioprio_type(bio);
-	unsigned int sectors = bio_sectors(bio);
-	bool is_hipri = !!(bio->bi_opf & (REQ_META | REQ_PRIO));
-	bool is_rt = (IOPRIO_PRIO_CLASS(get_current_ioprio()) == IOPRIO_CLASS_RT);
-
-	if (type == IOPRIO_TYPE_NONE)
-		return;
-	if (!is_ux && !is_hipri && !is_rt)
-		return;
-	if (IOPRIO_PRIO_CLASS(bio->bi_ioprio) == IOPRIO_CLASS_RT)
-		return;
-
-	switch (type) {
-	case IOPRIO_TYPE_READ:
-		if (is_hipri || sectors <= READ_ONCE(global_ioprio_ux_policy.max_ux_read_sectors))
-			bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, 4);
-		break;
-	case IOPRIO_TYPE_WRITE:
-		if (is_hipri || sectors <= READ_ONCE(global_ioprio_ux_policy.max_ux_write_sectors))
-			bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, 4);
-		break;
-	default:
-		break;
-	}
+	return test_task_ux(current) || oplus_fg_or_top_task(current);
 }
 
 static void cb_android_vh_check_set_ioprio(void *ignore, struct bio *bio)
 {
-	bool is_ux;
+	enum ioprio_io_type type;
+	bool stats, hipri, ux = false;
+	unsigned int limit;
 
 	if (!READ_ONCE(oplus_ioprio_feature_enabled))
 		return;
@@ -181,9 +157,33 @@ static void cb_android_vh_check_set_ioprio(void *ignore, struct bio *bio)
 	if (strncmp(bio->bi_bdev->bd_disk->disk_name, "sd", 2))
 		return;
 
-	is_ux = test_task_ux(current) || fg_task(current) || ta_task(current);
-	update_ioprio_dist_stat(bio, is_ux);
-	ioprio_set_bio_by_ux(bio, is_ux);
+	/* Optional statistics describe the original, unboosted request. */
+	stats = READ_ONCE(oplus_ioprio_stat_enabled);
+	hipri = bio->bi_opf & (REQ_META | REQ_PRIO);
+	if (unlikely(stats)) {
+		ux = !hipri && is_ux_submitter();
+		update_ioprio_dist_stat(bio, ux);
+	}
+
+	type = bio_to_ioprio_type(bio);
+	if (type == IOPRIO_TYPE_NONE ||
+	    IOPRIO_PRIO_CLASS(bio->bi_ioprio) == IOPRIO_CLASS_RT)
+		return;
+	/* Preserve the sequential write ordering required by bio_set_ioprio(). */
+	if (type == IOPRIO_TYPE_WRITE && bio_zone_is_seq(bio))
+		return;
+
+	if (!hipri) {
+		limit = type == IOPRIO_TYPE_READ ?
+			READ_ONCE(global_ioprio_ux_policy.max_ux_read_sectors) :
+			READ_ONCE(global_ioprio_ux_policy.max_ux_write_sectors);
+		if (bio_sectors(bio) > limit)
+			return;
+		if (IOPRIO_PRIO_CLASS(get_current_ioprio()) != IOPRIO_CLASS_RT &&
+		    !(stats ? ux : is_ux_submitter()))
+			return;
+	}
+	bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, 4);
 }
 
 static void __ioprio_print_stat(struct ioprio_dist_stat *stat, struct seq_file *m)
@@ -212,14 +212,25 @@ static void __ioprio_print_stat(struct ioprio_dist_stat *stat, struct seq_file *
 #define IOPRIO_PRINT_SIGN "==================================="
 static int ioprio_ux_status_show(struct seq_file *m, void *data)
 {
+	struct ioprio_sd_info *snapshot;
+	unsigned long flags;
+
+	snapshot = kmalloc(sizeof(*snapshot), GFP_KERNEL);
+	if (!snapshot)
+		return -ENOMEM;
+	spin_lock_irqsave(&ioprio_stat_lock, flags);
+	*snapshot = global_ioprio_sd_info;
+	spin_unlock_irqrestore(&ioprio_stat_lock, flags);
+
 	seq_puts(m, IOPRIO_PRINT_SIGN "LOWPRI STAT" IOPRIO_PRINT_SIGN "\n");
-	__ioprio_print_stat(&global_ioprio_sd_info.lowpri_stat, m);
+	__ioprio_print_stat(&snapshot->lowpri_stat, m);
 	seq_puts(m, IOPRIO_PRINT_SIGN "RT STAT" IOPRIO_PRINT_SIGN "\n");
-	__ioprio_print_stat(&global_ioprio_sd_info.rt_stat, m);
+	__ioprio_print_stat(&snapshot->rt_stat, m);
 	seq_puts(m, IOPRIO_PRINT_SIGN "HIPRI STAT" IOPRIO_PRINT_SIGN "\n");
-	__ioprio_print_stat(&global_ioprio_sd_info.hipri_stat, m);
+	__ioprio_print_stat(&snapshot->hipri_stat, m);
 	seq_puts(m, IOPRIO_PRINT_SIGN "UX STAT" IOPRIO_PRINT_SIGN "\n");
-	__ioprio_print_stat(&global_ioprio_sd_info.ux_stat, m);
+	__ioprio_print_stat(&snapshot->ux_stat, m);
+	kfree(snapshot);
 	return 0;
 }
 
@@ -302,8 +313,6 @@ static const struct proc_ops ioprio_stat_enable_fops = {
 static int __init oplus_io_priority_init(void)
 {
 	int ret;
-
-	spin_lock_init(&global_ioprio_sd_info.lock);
 
 	ioprio_proc_dir = proc_mkdir(IOPRIO_PROC_DIR_NAME, NULL);
 	if (!ioprio_proc_dir)

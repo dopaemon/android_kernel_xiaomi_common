@@ -356,6 +356,7 @@ bool im_mali(const char *comm);
 
 bool ta_task(struct task_struct *p);
 bool fg_task(struct task_struct *p);
+bool oplus_fg_or_top_task(struct task_struct *p);
 bool bg_task(struct task_struct *p);
 
 int oplus_ux_sysfs_init(void);
@@ -390,6 +391,7 @@ static inline void unset_inherit_ux(struct task_struct *task, int type) {}
 static inline void oplus_set_ux_state_lock(struct task_struct *t, int ux_state, int inherit_type, bool need_lock_rq) {}
 static inline bool ta_task(struct task_struct *p) { return false; }
 static inline bool fg_task(struct task_struct *p) { return false; }
+static inline bool oplus_fg_or_top_task(struct task_struct *p) { return false; }
 static inline bool bg_task(struct task_struct *p) { return false; }
 
 #endif /* CONFIG_OPLUS_FEATURE_SCHED_ASSIST */

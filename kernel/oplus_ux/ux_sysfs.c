@@ -634,7 +634,7 @@ static ssize_t proc_sched_impt_task_write(struct file *file, const char __user *
 
 	mutex_lock(&impt_thd_mutex);
 	if (!strncmp(in_str[0], "fg", 2)) {
-		save_top_app_tgid = pid;
+		WRITE_ONCE(save_top_app_tgid, pid);
 		top_app_type = !strncmp(in_str[0], "fgLauncher", 10) ? 1 : 0;
 	} else if (!strncmp(in_str[0], "au", 2)) {
 		save_audio_tgid = pid;
