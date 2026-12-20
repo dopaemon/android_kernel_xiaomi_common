@@ -7,6 +7,7 @@
 
 #define INCLUDE_VERMAGIC
 
+#include <linux/bootconfig.h>
 #include <linux/export.h>
 #include <linux/extable.h>
 #include <linux/moduleloader.h>
@@ -2592,17 +2593,77 @@ int __weak module_frob_arch_sections(Elf_Ehdr *hdr,
 	return 0;
 }
 
-/* module_blacklist is a comma-separated list of module names */
+#ifdef CONFIG_ANDROID_MODULE_BLACKLIST
+/*
+ * An explicit non-normal mode always wins, including an unrecognized mode.
+ * Only the supplemental list is conditional. module_blacklist= applies on
+ * every boot, even when both lists are supplied.
+ */
+static char *normal_module_blacklist = CONFIG_DEBLOAT_VENDOR_MODULES;
+static bool android_normal_boot __initdata;
+static bool android_other_boot __initdata;
+
+static void __init parse_android_mode(const char *value)
+{
+	if (!strcmp(value, "normal") || !strcmp(value, "reboot"))
+		android_normal_boot = true;
+	else
+		android_other_boot = true;
+}
+
+static int __init android_boot_mode(char *value)
+{
+	parse_android_mode(value);
+	return 1;
+}
+__setup("androidboot.mode=", android_boot_mode);
+
+static void __init parse_android_force(const char *value)
+{
+	bool force;
+
+	if (!kstrtobool(value, &force) && force)
+		android_normal_boot = true;
+}
+
+static int __init android_force_normal(char *value)
+{
+	parse_android_force(value);
+	return 1;
+}
+__setup("androidboot.force_normal_boot=", android_force_normal);
+
+static int __init android_module_blacklist_init(void)
+{
+#ifdef CONFIG_BOOT_CONFIG
+	const char *mode = xbc_find_value("androidboot.mode", NULL);
+	const char *force = xbc_find_value("androidboot.force_normal_boot", NULL);
+
+	if (mode)
+		parse_android_mode(mode);
+	if (force)
+		parse_android_force(force);
+#endif
+	if (!android_normal_boot || android_other_boot)
+		normal_module_blacklist = NULL;
+	return 0;
+}
+early_initcall(android_module_blacklist_init);
+core_param(normal_module_blacklist, normal_module_blacklist, charp, 0400);
+#endif
+
 static char *module_blacklist;
-static bool blacklisted(const char *module_name)
+core_param(module_blacklist, module_blacklist, charp, 0400);
+
+static bool module_name_listed(const char *names, const char *module_name)
 {
 	const char *p;
 	size_t len;
 
-	if (!module_blacklist)
+	if (!names)
 		return false;
 
-	for (p = module_blacklist; *p; p += len) {
+	for (p = names; *p; p += len) {
 		len = strcspn(p, ",");
 		if (strlen(module_name) == len && !memcmp(module_name, p, len))
 			return true;
@@ -2611,7 +2672,15 @@ static bool blacklisted(const char *module_name)
 	}
 	return false;
 }
-core_param(module_blacklist, module_blacklist, charp, 0400);
+
+static bool blacklisted(const char *module_name)
+{
+#ifdef CONFIG_ANDROID_MODULE_BLACKLIST
+	if (module_name_listed(normal_module_blacklist, module_name))
+		return true;
+#endif
+	return module_name_listed(module_blacklist, module_name);
+}
 
 static struct module *layout_and_allocate(struct load_info *info, int flags)
 {

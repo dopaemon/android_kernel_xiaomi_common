@@ -3510,6 +3510,15 @@
 	module_blacklist=  [KNL] Do not load a comma-separated list of
 			modules.  Useful for debugging problem modules.
 
+	normal_module_blacklist= [KNL,ANDROID]
+			With CONFIG_ANDROID_MODULE_BLACKLIST, set a supplemental
+			comma-separated list of exact module names. It applies
+			when androidboot.mode is normal or reboot, or when
+			androidboot.force_normal_boot is true with no conflicting
+			mode. An explicit other mode takes precedence in either
+			the command line or bootconfig. The ordinary module_blacklist
+			continues to apply independently on all boots.
+
 	mousedev.tap_time=
 			[MOUSE] Maximum time between finger touching and
 			leaving touchpad surface for touch to be considered

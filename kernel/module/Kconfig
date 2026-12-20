@@ -22,6 +22,24 @@ menuconfig MODULES
 
 if MODULES
 
+config ANDROID_MODULE_BLACKLIST
+	bool "Additional module denylist for normal Android boots"
+	depends on ANDROID_VENDOR_HOOKS
+	help
+	  Accept a separate list of module names for normal Android boots.
+	  Recovery, charger and unidentified modes ignore this list and
+	  continue to honor the standard module_blacklist parameter.
+	  Set a list at build time or on the kernel command line.
+
+config DEBLOAT_VENDOR_MODULES
+	string "Default normal-boot module denylist"
+	depends on ANDROID_MODULE_BLACKLIST
+	default ""
+	help
+	  Comma-separated exact kernel module names, without a .ko suffix.
+	  The normal_module_blacklist kernel option overrides this default.
+	  Leave this empty to allow all vendor modules by default.
+
 config MODULE_DEBUGFS
 	bool
 
