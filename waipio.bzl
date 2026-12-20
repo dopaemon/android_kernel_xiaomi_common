@@ -353,6 +353,7 @@ def define_waipio():
         "fs/nfs/nfsv4.ko",
         "fs/nfs_common/grace.ko",
         "fs/nfsd/nfsd.ko",
+        "fs/spadfs/spadfs.ko",
         "kernel/msm_sysstats.ko",
         "kernel/sched/walt/sched-walt.ko",
         "kernel/trace/qcom_ipc_logging.ko",
