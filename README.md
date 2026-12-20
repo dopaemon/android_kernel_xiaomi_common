@@ -7,10 +7,13 @@
  |____/ \___/|_|  \__,_|\____\___/|_|  \___|
 ```
 
-# Master Branch
-* [**Rebase 5.10.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase)
-* [**Rebase 6.6.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase-6.6)
-* [**Other Branch**](https://github.com/dopaemon/android_kernel_xiaomi_common/branches)
+# Infomation
+
+| **Branch** | **Status** |
+| --- | --- |
+| [**Rebase 5.10.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase) | (OutDate) |
+| [**Rebase 6.6.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase-6.6) | (Current) |
+| [**Other Branch**](https://github.com/dopaemon/android_kernel_xiaomi_common/branches) | |
 
 # Downloads
 * [**Release Github**](https://github.com/dopaemon/android_kernel_xiaomi_common/releases)
