@@ -101,6 +101,19 @@ static void *z_erofs_lz4_handle_overlap(const struct z_erofs_decompress_req *rq,
 			return inpage;
 		}
 		kunmap_local(inpage);
+		/* Reuse the direct map if it covers the whole input. */
+		if (!PageHighMem(rq->in[0])) {
+			src = page_address(rq->in[0]);
+			for (i = 1; i < rq->inpages; ++i) {
+				if (PageHighMem(rq->in[i]) ||
+				    page_address(rq->in[i]) != src + i * PAGE_SIZE)
+					break;
+			}
+			if (i == rq->inpages) {
+				*maptype = 3;
+				return src;
+			}
+		}
 		src = erofs_vm_map_ram(rq->in, rq->inpages);
 		if (!src)
 			return ERR_PTR(-ENOMEM);

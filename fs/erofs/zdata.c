@@ -700,8 +700,8 @@ static int z_erofs_attach_page(struct z_erofs_frontend *fe,
 
 	if (exclusive) {
 		/* Inplace I/O is limited to one page for uncompressed data */
-		if (pcl->algorithmformat < Z_EROFS_COMPRESSION_MAX ||
-		    fe->icur <= 1) {
+		if (fe->icur && (pcl->algorithmformat < Z_EROFS_COMPRESSION_MAX ||
+				 fe->icur == 1)) {
 			/* Try to prioritize inplace I/O here */
 			spin_lock(&pcl->lockref.lock);
 			while (fe->icur > 0) {
@@ -1412,7 +1412,7 @@ static void z_erofs_decompressqueue_work(struct work_struct *work)
 	DBG_BUGON(bgq->head == Z_EROFS_PCLUSTER_TAIL);
 	z_erofs_decompress_queue(bgq, &pagepool);
 	erofs_release_pages(&pagepool);
-	kvfree(bgq);
+	kfree(bgq);
 }
 
 #ifdef CONFIG_EROFS_FS_PCPU_KTHREAD
@@ -1574,7 +1574,7 @@ static struct z_erofs_decompressqueue *jobqueue_init(struct super_block *sb,
 	struct z_erofs_decompressqueue *q;
 
 	if (fg && !*fg) {
-		q = kvzalloc(sizeof(*q), GFP_KERNEL | __GFP_NOWARN);
+		q = kzalloc(sizeof(*q), GFP_NOWAIT | __GFP_NOWARN);
 		if (!q) {
 			*fg = true;
 			goto fg_out;
@@ -1660,8 +1660,8 @@ static void z_erofs_submit_queue(struct z_erofs_frontend *f,
 	struct super_block *sb = f->inode->i_sb;
 	struct address_space *mc = MNGD_MAPPING(EROFS_SB(sb));
 	struct z_erofs_pcluster **qtail[NR_JOBQUEUES];
-	struct z_erofs_decompressqueue *q[NR_JOBQUEUES];
-	struct z_erofs_pcluster *pcl, *next;
+	struct z_erofs_decompressqueue *submit = NULL;
+	struct z_erofs_pcluster *pcl, *next, *submit_head = f->head;
 	/* bio is NULL initially, so no need to initialize last_{index,bdev} */
 	erofs_off_t last_pa;
 	unsigned int nr_bios = 0;
@@ -1670,14 +1670,10 @@ static void z_erofs_submit_queue(struct z_erofs_frontend *f,
 	int memstall = 0;
 
 	/* No need to read from device for pclusters in the bypass queue. */
-	q[JQ_BYPASS] = jobqueue_init(sb, fgq + JQ_BYPASS, NULL);
-	q[JQ_SUBMIT] = jobqueue_init(sb, fgq + JQ_SUBMIT, force_fg);
-
-	qtail[JQ_BYPASS] = &q[JQ_BYPASS]->head;
-	qtail[JQ_SUBMIT] = &q[JQ_SUBMIT]->head;
-
-	/* by default, all need io submission */
-	q[JQ_SUBMIT]->head = next = f->head;
+	jobqueue_init(sb, fgq + JQ_BYPASS, NULL);
+	qtail[JQ_BYPASS] = &fgq[JQ_BYPASS].head;
+	qtail[JQ_SUBMIT] = &submit_head;
+	next = f->head;
 
 	do {
 		struct erofs_map_dev mdev;
@@ -1732,6 +1728,9 @@ drain_io:
 			}
 
 			if (!bio) {
+				/* Cached and inline pclusters need no submit queue. */
+				if (!submit)
+					submit = jobqueue_init(sb, fgq + JQ_SUBMIT, force_fg);
 				if (erofs_is_fileio_mode(EROFS_SB(sb)))
 					bio = erofs_fileio_bio_alloc(&mdev);
 				else
@@ -1740,7 +1739,7 @@ drain_io:
 				bio->bi_end_io = z_erofs_endio;
 				bio->bi_iter.bi_sector =
 						(mdev.m_dif->fsoff + cur) >> 9;
-				bio->bi_private = q[JQ_SUBMIT];
+				bio->bi_private = submit;
 				if (readahead)
 					bio->bi_opf |= REQ_RAHEAD;
 				++nr_bios;
@@ -1764,18 +1763,16 @@ drain_io:
 	if (memstall)
 		psi_memstall_leave(&pflags);
 
-	/*
-	 * although background is preferred, no one is pending for submission.
-	 * don't issue decompression but drop it directly instead.
-	 */
-	if (!*force_fg && !nr_bios) {
-		kvfree(q[JQ_SUBMIT]);
+	if (!submit) {
+		*force_fg = false;
 		return;
 	}
-	z_erofs_decompress_kickoff(q[JQ_SUBMIT], nr_bios);
+	/* End I/O cannot kick off decompression until we add nr_bios. */
+	submit->head = submit_head;
+	z_erofs_decompress_kickoff(submit, nr_bios);
 }
 
-static int z_erofs_runqueue(struct z_erofs_frontend *f, unsigned int rabytes)
+static int z_erofs_runqueue(struct z_erofs_frontend *f, size_t rabytes)
 {
 	struct z_erofs_decompressqueue io[NR_JOBQUEUES];
 	struct erofs_sb_info *sbi = EROFS_I_SB(f->inode);
@@ -1804,22 +1801,47 @@ static int z_erofs_runqueue(struct z_erofs_frontend *f, unsigned int rabytes)
 }
 
 /*
- * Since partial uptodate is still unimplemented for now, we have to use
- * approximate readmore strategies as a start.
+ * A random LZ4 read must decode the prefix of its pcluster.  On a cold
+ * miss, avoid caching more speculative output than the compressed input
+ * when the file is sparsely cached.  Use at least the LZ4 history window
+ * as the locality estimate so small clusters keep their decoded prefix
+ * as the file warms up.  Also keep it on compressed cache hits.
+ */
+static bool z_erofs_skip_prefix(struct z_erofs_frontend *f, struct file *file)
+{
+	struct erofs_map_blocks *map = &f->map;
+	struct erofs_sb_info *sbi = EROFS_I_SB(f->inode);
+	struct address_space *mapping = f->sharedinode->i_mapping;
+	erofs_off_t start = round_up(map->m_la, PAGE_SIZE);
+	erofs_off_t end = map->m_la + map->m_llen;
+
+	if (!file || !(READ_ONCE(file->f_mode) & FMODE_RANDOM) ||
+	    !(map->m_flags & EROFS_MAP_MAPPED) ||
+	    map->m_algorithmformat != Z_EROFS_COMPRESSION_LZ4 ||
+	    f->mode != Z_EROFS_PCLUSTER_FOLLOWED ||
+	    i_blocksize(f->inode) != PAGE_SIZE ||
+	    READ_ONCE(sbi->opt.cache_strategy) != EROFS_ZIP_CACHE_READAROUND ||
+	    end <= start + map->m_plen)
+		return false;
+
+	return (max_t(u64, end - start, SZ_64K) >> PAGE_SHIFT) *
+		READ_ONCE(mapping->nrpages) < (i_size_read(f->inode) >> PAGE_SHIFT);
+}
+
+/*
+ * Before scanning, request_len gives the size of the original read.
+ * After scanning, a zero length asks for the remaining leading pages.
  */
 static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
-		struct readahead_control *rac, bool backmost)
+		struct readahead_control *rac, size_t request_len)
 {
 	struct inode *inode = f->inode;
 	struct erofs_map_blocks *map = &f->map;
 	erofs_off_t cur, end, headoffset = f->headoffset;
 	int err;
 
-	if (backmost) {
-		if (rac)
-			end = headoffset + readahead_length(rac) - 1;
-		else
-			end = headoffset + PAGE_SIZE - 1;
+	if (request_len) {
+		end = headoffset + request_len - 1;
 		map->m_la = end;
 		err = z_erofs_map_blocks_iter(inode, map,
 					      EROFS_GET_BLOCKS_READMORE);
@@ -1829,10 +1851,11 @@ static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
 		/* expand ra for the trailing edge if readahead */
 		if (rac) {
 			cur = round_up(map->m_la + map->m_llen, PAGE_SIZE);
-			readahead_expand(rac, headoffset, cur - headoffset);
+			if (cur > end + 1)
+				readahead_expand(rac, headoffset, cur - headoffset);
 			return;
 		}
-		end = round_up(end, PAGE_SIZE);
+		end = headoffset + request_len;
 	} else {
 		end = round_up(map->m_la, PAGE_SIZE);
 		if (!(map->m_flags & EROFS_MAP_MAPPED) || !map->m_llen)
@@ -1846,6 +1869,8 @@ static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
 
 		folio = erofs_grab_folio_nowait(f->sharedinode->i_mapping, index);
 		if (!IS_ERR_OR_NULL(folio)) {
+			/* The entire folio is covered by one scan or cache hit. */
+			index = folio->index;
 			if (folio_test_uptodate(folio))
 				folio_unlock(folio);
 			else
@@ -1853,7 +1878,7 @@ static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
 			folio_put(folio);
 		}
 
-		if (cur < PAGE_SIZE)
+		if (!index)
 			break;
 		cur = ((loff_t)index << PAGE_SHIFT) - 1;
 	}
@@ -1868,9 +1893,10 @@ static int z_erofs_read_folio(struct file *file, struct folio *folio)
 	int err;
 
 	trace_erofs_read_folio(realinode, folio, false);
-	z_erofs_pcluster_readmore(&f, NULL, true);
+	z_erofs_pcluster_readmore(&f, NULL, folio_size(folio));
 	err = z_erofs_scan_folio(&f, folio, false);
-	z_erofs_pcluster_readmore(&f, NULL, false);
+	if (!z_erofs_skip_prefix(&f, file))
+		z_erofs_pcluster_readmore(&f, NULL, 0);
 	z_erofs_pcluster_end(&f);
 
 	/* if some pclusters are ready, need submit them anyway */
@@ -1893,12 +1919,14 @@ static void z_erofs_readahead(struct readahead_control *rac)
 	bool need_iput;
 	struct inode *realinode = erofs_real_inode(sharedinode, &need_iput);
 	Z_EROFS_DEFINE_FRONTEND(f, realinode, sharedinode, readahead_pos(rac));
-	unsigned int nrpages = readahead_count(rac);
 	struct folio *head = NULL, *folio;
+	size_t rabytes;
 	int err;
 
-	trace_erofs_readahead(realinode, readahead_index(rac), nrpages, false);
-	z_erofs_pcluster_readmore(&f, rac, true);
+	trace_erofs_readahead(realinode, readahead_index(rac),
+			      readahead_count(rac), false);
+	z_erofs_pcluster_readmore(&f, rac, readahead_length(rac));
+	rabytes = readahead_length(rac);
 
 	/* Linux 6.6 only provides a forward readahead iterator. */
 	while ((folio = readahead_folio(rac))) {
@@ -1915,10 +1943,11 @@ static void z_erofs_readahead(struct readahead_control *rac)
 			erofs_err(realinode->i_sb, "readahead error at folio %lu @ nid %llu: %d",
 				  folio->index, EROFS_I(realinode)->nid, err);
 	}
-	z_erofs_pcluster_readmore(&f, rac, false);
+	if (!z_erofs_skip_prefix(&f, rac->file))
+		z_erofs_pcluster_readmore(&f, rac, 0);
 	z_erofs_pcluster_end(&f);
 
-	(void)z_erofs_runqueue(&f, nrpages << PAGE_SHIFT);
+	(void)z_erofs_runqueue(&f, rabytes);
 	erofs_put_metabuf(&f.map.buf);
 	erofs_release_pages(&f.pagepool);
 
