@@ -424,10 +424,13 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
         r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
     final ids = r.data['DC_CHOICES'];
     final index = r.data['DC_IFINDEX'];
+    final pin = r.data['DC_PIN'];
+    final count = r.data['DC_WAKE_COUNT'];
     if (index != null && !RegExp(r'^[1-9][0-9]*$').hasMatch(index)) {
       throw const ExploreFailure('changed_target');
     }
-    if ((path.contains('/block/') && path.contains('/queue/')) ||
+    if (r.data.containsKey('DC_DISKSEQ') ||
+        (path.contains('/block/') && path.contains('/queue/')) ||
         path.startsWith('/sys/devices/virtual/bdi/') && path.contains(':')) {
       final seq = r.data['DC_DISKSEQ'];
       if (seq == null || !RegExp(r'^[1-9][0-9]*$').hasMatch(seq)) {
@@ -446,13 +449,40 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
               (path.endsWith('/scheduler') && active != value))) {
         throw const ExploreFailure('incomplete');
       }
-      return NodeReading(value, const [], null, seq, schedulers, active);
+      return NodeReading(
+        value,
+        diskSeq: seq,
+        schedulers: schedulers,
+        active: active,
+        wakeCount: count,
+      );
     }
-    if (ids == null) return NodeReading(value, const [], index);
-    final reading = NodeReading(value, [
-      for (final id in ids.split(',')) int.tryParse(id) ?? -1,
-    ], index);
-    if (!reading.allows(value)) throw const ExploreFailure('mask_changed');
+    final ordered = r.data['DC_ORDERED'] == '1';
+    if (ids == null) {
+      return NodeReading(
+        value,
+        ifindex: index,
+        orderedQueue: ordered,
+        wakeCount: count,
+        pin: pin,
+      );
+    }
+    final global = int.tryParse(r.data['DC_GLOBAL_MASK'] ?? '', radix: 16);
+    if (path.endsWith('/cpumask') &&
+        (global == null || global <= 0 || global > 0xffffffff)) {
+      throw const ExploreFailure('mask_changed');
+    }
+    final reading = NodeReading(
+      value,
+      choices: [for (final id in ids.split(',')) int.tryParse(id) ?? -1],
+      ifindex: index,
+      globalMask: global,
+      pin: pin,
+      orderedQueue: ordered,
+    );
+    if (!reading.allows(global == null ? value : '0')) {
+      throw const ExploreFailure('mask_changed');
+    }
     return reading;
   }
 

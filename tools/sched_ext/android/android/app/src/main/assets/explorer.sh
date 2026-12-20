@@ -49,7 +49,7 @@ family() {
                 rps_*) [ -f "$parent/ifindex" ] || return 1 ;;
             esac
             template="/sys/devices/**/net/@/queues/$kind-#/$leaf" ;;
-        /sys/devices/virtual/workqueue/*/nice|/sys/devices/virtual/workqueue/*/max_active|\
+        /sys/devices/virtual/workqueue/*/cpumask|/sys/devices/virtual/workqueue/*/nice|/sys/devices/virtual/workqueue/*/max_active|\
         /sys/devices/virtual/workqueue/*/affinity_scope|/sys/devices/virtual/workqueue/*/affinity_strict|/sys/fs/ext4/*/*)
             parent=${1%/*}
             instance=${parent##*/}
@@ -90,10 +90,15 @@ family() {
                 *) return 1 ;;
             esac
             template="/sys/devices/virtual/bdi/@/${1##*/}" ;;
-        /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
+        /sys/devices/*/power/wakeup|/sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             parent=${1%/power/*}
             [ -f "$parent/uevent" ] || return 1
+            case "$1" in */wakeup) [ -f "$parent/power/wakeup_count" ] || return 1 ;; esac
             template="/sys/devices/**/power/${1##*/}" ;;
+        /sys/devices/*/pmdown_time)
+            parent=${1%/*}
+            [ -f "$parent/uevent" ] && [ -f "$parent/dapm_widget" ] || return 1
+            template="/sys/devices/**/pmdown_time" ;;
         /proc/sys/net/ipv[46]/conf/*/*|/proc/sys/net/ipv[46]/neigh/*/*|/sys/devices/virtual/net/*/*)
             parent=${1%/*}
             instance=${parent##*/}
@@ -165,11 +170,14 @@ control_paths() {
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/hold_time' \
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_min' \
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_max' \
-        -o -path '*/power/control' -o -path '*/power/async' ')' -print0 |
+        -o -path '*/pmdown_time' -o -path '*/power/wakeup' -o -path '*/power/control' -o -path '*/power/async' ')' -print0 |
     while IFS= read -r -d '' item; do
         in_scope "$item" && family "$item" || continue
         # A driver may create this file but return EIO on every access.
         case "$item" in
+            */power/wakeup)
+                IFS= read -r state < "$item" || continue
+                case "$state" in enabled|disabled) ;; *) continue ;; esac ;;
             */power/autosuspend_delay_ms) IFS= read -r delay < "$item" || continue ;;
         esac
         emit_path "$item"
@@ -308,9 +316,9 @@ authorize() {
     case "$1" in *'#'*|*'/@/'*) fail invalid ;; esac
     template=$1
     case "$1" in
-        /sys/devices/*/net/*/queues/*)
+        /sys/devices/*/pmdown_time|/sys/devices/*/net/*/queues/*)
             family "$1" || fail invalid ;;
-        /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
+        /sys/devices/*/power/wakeup|/sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             family "$1" || fail invalid ;;
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
@@ -503,7 +511,27 @@ mask_choices() {
 }
 check_mask() {
     case "$path" in */rps_cpus|*/rps_default_mask) rps=1 ;; *) rps=0 ;; esac
-    choices=$(mask_choices | awk -F, -v rps="$rps" -v old="$1" -v new="$2" '
+    global_mask=
+    case "$path" in
+        /sys/devices/virtual/workqueue/*/cpumask)
+            global_mask=$(cat /sys/devices/virtual/workqueue/cpumask) || fail unavailable
+            case "$global_mask" in ''|*[!0-9a-f]*) fail unavailable ;; esac
+            [ "${#global_mask}" -le 8 ] || fail unavailable
+            echo "DC_GLOBAL_MASK=$global_mask" ;;
+    esac
+    choices=$(mask_choices | awk -F, -v global="$global_mask" -v rps="$rps" -v old="$1" -v new="$2" '
+        function bit(hex, id,   k, n, shift) {
+            k=length(hex)-int(id/4)
+            if (k<1) return 0
+            n=index("0123456789abcdef",substr(hex,k,1))-1
+            for (shift=0;shift<id%4;shift++) n=int(n/2)
+            return n%2
+        }
+        function intersects(hex,   id) {
+            for (id=0;id<32;id++)
+                if (allowed[id] && bit(global,id) && bit(hex,id)) return 1
+            return 0
+        }
         function valid_bits(hex, i, j, n) {
             for (i=length(hex); i>0; i--) {
                 n=index("0123456789abcdef",substr(hex,i,1))-1
@@ -522,12 +550,21 @@ check_mask() {
             for (j=lo;j<=hi;j++) allowed[j]=(!rps || NR==1)
         } }
         END {
-            if (!NR || !valid_bits(old) || !valid_bits(new)) exit 1
+            if (length(global) && length(new) && !intersects(new)) exit 1
+            if (!NR || (!length(global) && !valid_bits(old)) || !valid_bits(new)) exit 1
             for (i=0;i<32;i++) if (allowed[i]) list=list (length(list) ? "," : "") i
             if (!length(list)) exit 1
             print list
         }') || fail mask_changed
     echo "DC_CHOICES=$choices"
+    if [ -n "$global_mask" ]; then
+        mask_pin="work=$global_mask:$choices"
+        if [ -n "$2" ]; then
+            [ "$3" = "$mask_pin" ] || fail mask_changed
+        else
+            echo "DC_PIN=$mask_pin"
+        fi
+    fi
 }
 
 # A recreated netdev can have the same name, queue IDs and initial value.
@@ -550,11 +587,35 @@ disk_identity() {
     [ "$observed_seq" = "$disk_seq" ] || fail changed_target
 }
 
+# Use both kernfs identity and the USB address where the device has one.
+# USB port names alone can be reused when a different device is connected.
+power_identity() {
+    identity=$(stat -c '%d:%i' "$path") || return 1
+    ancestor=${path%/*}
+    while [ "$ancestor" != /sys/devices ] && [ -n "$ancestor" ]; do
+        if [ -f "$ancestor/busnum" ] && [ -f "$ancestor/devnum" ]; then
+            bus=$(cat "$ancestor/busnum") && num=$(cat "$ancestor/devnum") || return 1
+            case "$bus:$num" in *[!0-9:]*|:*|*:) return 1 ;; esac
+            identity=$identity:$bus:$num
+            break
+        fi
+        ancestor=${ancestor%/*}
+    done
+    echo "power=$identity"
+}
+
 control() {
     authorize "$2"
     disk_dir= bdi_dir=
     case "$path" in
         /sys/devices/*/block/*/queue/*) disk_dir=${path%/queue/*} ;;
+        /sys/devices/*/block/*/power/*)
+            parent=${path%/power/*}
+            if [ -f "$parent/diskseq" ]; then
+                disk_dir=$parent
+            elif [ -f "$parent/partition" ]; then
+                disk_dir=${parent%/*}
+            fi ;;
         /sys/devices/virtual/bdi/*:*/*)
             bdi_dir=${path%/*}
             bdi_dir=${bdi_dir%/power}
@@ -578,6 +639,16 @@ control() {
             dir=${path%/*}
             net_dir=/sys/class/net/${dir##*/} ;;
     esac
+    power_pin= mask_pin=
+    if [ -z "$net_dir$disk_dir" ]; then
+        case "$path" in
+            /sys/devices/*/power/*|/sys/devices/*/pmdown_time)
+                power_pin=$(power_identity) || fail changed_target
+                if [ "$1" = write ]; then
+                    [ "$#" = 5 ] && [ "$5" = "$power_pin" ] || fail changed_target
+                fi ;;
+        esac
+    fi
     if [ -n "$net_dir" ]; then
         [ "$path" = "$2" ] || fail changed_target
         if [ "$1" = write ]; then
@@ -589,10 +660,24 @@ control() {
     else
         case "$1:$#" in
             read:3) [ "$path" = "$3" ] || fail changed_target ;;
-            write:5) [ -n "$disk_dir" ] || [ "$path" = "$5" ] || fail changed_target ;;
+            write:5)
+                case "$path" in
+                    /sys/devices/virtual/workqueue/*/cpumask) ;; # verified by check_mask
+                    *) [ -n "$disk_dir$power_pin" ] || [ "$path" = "$5" ] || fail changed_target ;;
+                esac ;;
             write:4) [ "$path" = "$2" ] || fail changed_target ;;
         esac
     fi
+    case "$path" in
+        /sys/devices/virtual/workqueue/*/cpumask|/sys/devices/virtual/workqueue/*/affinity_*|/sys/devices/virtual/workqueue/*/nice)
+            dir=${path%/*}
+            limit=$(cat "$dir/max_active") || fail unavailable
+            case "$limit" in ''|*[!0-9]*) fail invalid ;; esac
+            if [ "$limit" -le 1 ] || [ "$(cat "$dir/per_cpu")" != 0 ]; then
+                [ "$1" != write ] || fail ordered_queue
+                echo DC_ORDERED=1
+            fi ;;
+    esac
     if [ "$1" = write ]; then
         case "$path" in
             /sys/devices/*/block/*/queue/nr_requests)
@@ -606,7 +691,17 @@ control() {
             echo "DC_VALUE=$value"
             fail stale
         fi
-        if [ "$spec" = mask32 ]; then check_mask "$4" "$3"; fi
+        case "$path" in
+            */power/wakeup)
+                wake_path=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]') || fail invalid
+                case "$wake_path" in
+                    *pwrkey*|*powerkey*|*power-key*|*gpio_keys*|*gpio-keys*|*alarmtimer*|*rtc*|*pon_hlos*|*pl031*)
+                        [ "$3" != disabled ] || fail wake_guard ;;
+                esac ;;
+            /sys/devices/virtual/workqueue/*/cpumask)
+                [ "$3" != "$4" ] || fail invalid ;;
+        esac
+        if [ "$spec" = mask32 ]; then check_mask "$4" "$3" "$5"; fi
         case "$path" in
             */byte_queue_limits/limit_min|*/byte_queue_limits/limit_max)
                 if [ "${path##*/}" = limit_min ]; then other=limit_max; else other=limit_min; fi
@@ -664,6 +759,12 @@ control() {
                 case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
         esac
         [ -z "$disk_dir" ] || disk_identity
+        if [ -n "$power_pin" ]; then
+            [ "$(power_identity)" = "$power_pin" ] || fail changed_target
+        fi
+        if [ -n "$mask_pin" ]; then
+            [ "$(cat /sys/devices/virtual/workqueue/cpumask)" = "$global_mask" ] || fail mask_changed
+        fi
         [ -z "$net_dir" ] || net_identity "$pinned"
         if ! printf '%s\n' "$3" > "$path"; then
             if [ "$spec" = mask32 ]; then
@@ -675,6 +776,11 @@ control() {
         fi
     fi
     current
+    case "$path" in
+        */power/wakeup)
+            count=$(head -c 32 "${path%/*}/wakeup_count") || count=
+            case "$count" in ''|*[!0-9]*) ;; *) echo "DC_WAKE_COUNT=$count" ;; esac ;;
+    esac
     if [ "$spec" = mask32 ] && [ "$1" = read ]; then check_mask "$value" ""; fi
     if [ -n "$disk_dir" ]; then
         if [ "$1" = read ]; then
@@ -699,6 +805,10 @@ control() {
     if [ -n "$net_dir" ]; then
         net_identity "$pinned"
         echo "DC_IFINDEX=$pinned"
+    fi
+    if [ -n "$power_pin" ]; then
+        [ "$(power_identity)" = "$power_pin" ] || fail changed_target
+        echo "DC_PIN=$power_pin"
     fi
     echo "DC_VALUE=$value"
     if [ "$1" = write ] && [ "$value" != "$3" ]; then fail verify; fi

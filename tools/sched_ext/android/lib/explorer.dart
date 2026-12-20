@@ -662,6 +662,8 @@ class _ExplorerState extends State<KernelExplorer> {
                       final rule = row.rule;
                       final label = row.preciseRatio != null
                           ? '${row.detail} → ${row.controlPath.split("/").last}'
+                          : row.powerDevice != null
+                          ? '${row.powerDevice} · ${rule!.name(c.vi)}'
                           : row.diskName != null
                           ? '${row.diskName} · ${rule!.name(c.vi)}'
                           : row.queueLabel != null
@@ -785,6 +787,13 @@ class _ExplorerState extends State<KernelExplorer> {
       return l(
         'Tệp chỉ ghi. App không thể đối chiếu giá trị cũ.',
         'Write-only file. The app cannot compare the previous value.',
+      );
+    }
+    if (row.name == '/sys/power/pm_freeze_timeout' ||
+        row.name.endsWith('/dm/rq_based_seq_io_merge_deadline')) {
+      return l(
+        'Kernel này nhận lệnh ghi nhưng giữ nguyên giá trị.',
+        'This kernel accepts writes here but keeps the value unchanged.',
       );
     }
     if (row.name.endsWith('/power/autosuspend_delay_ms')) {
@@ -1059,6 +1068,14 @@ String problem(Console c, String code) {
       'Cache này chưa bật gỡ lỗi SLUB. Không thực hiện kiểm tra.',
       'SLUB debugging is off for this cache. Validation was not run.',
     ),
+    'wake_guard' => l(
+      'Giữ nguồn đánh thức cho phím và báo thức.',
+      'Keep wakeup available for keys and alarms.',
+    ),
+    'ordered_queue' => l(
+      'Hàng đợi này có thể yêu cầu xử lý tuần tự hoặc theo từng CPU. Chỉ có thể xem.',
+      'This queue may require ordered or per-CPU processing. Read only.',
+    ),
     'bfq_idle' => l(
       'Đặt slice_idle_us của ổ này từ 8.000 µs trước khi bật bảo đảm BFQ.',
       'Set this disk’s slice_idle_us to at least 8,000 µs before enabling strict BFQ guarantees.',
@@ -1143,9 +1160,17 @@ class _NodeState extends State<_NodeSheet> {
   bool get scheduler => rule.path.endsWith('/queue/scheduler');
   bool get depthLocked =>
       rule.path.endsWith('/queue/nr_requests') && reading?.active != 'none';
+  bool acceptsOriginal(String value) => rule.workMask
+      ? rule.accepts(value) &&
+            reading?.orderedQueue != true &&
+            reading?.allows('0') == true &&
+            reading?.globalMask != null
+      : accepts(value);
   bool accepts(String value) =>
       rule.accepts(value) &&
       (!rule.mask || reading?.allows(value) == true) &&
+      (!rule.workMask || reading?.intersectsGlobal(value) == true) &&
+      reading?.orderedQueue != true &&
       (!scheduler || reading?.schedulers.contains(value) == true) &&
       !depthLocked &&
       (widget.row.diskName == null || reading?.diskSeq != null);
@@ -1182,7 +1207,9 @@ class _NodeState extends State<_NodeSheet> {
       );
       if (mounted) {
         reading = value;
-        input.text = value.value;
+        input.text = rule.workMask && rule.accepts(value.value)
+            ? value.onlineValue
+            : value.value;
       }
     } catch (e) {
       changedTarget = e.toString() == 'changed_target';
@@ -1194,7 +1221,8 @@ class _NodeState extends State<_NodeSheet> {
   Future<void> apply() async {
     final old = before!;
     final next = input.text.trim();
-    if (old == next || !accepts(next) || !accepts(old)) return;
+    if (old == next || !accepts(next) || !acceptsOriginal(old)) return;
+    if (widget.row.protectedWake && next == 'disabled') return;
     FocusScope.of(context).unfocus();
     final note = rule.path == '/sys/kernel/mm/uksm/cpu_governor'
         ? l(
@@ -1216,6 +1244,27 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Đổi giới hạn có thể làm mất thông báo chẩn đoán hoặc tạo quá nhiều nhật ký. Thiết lập chỉ áp dụng cho phân vùng này.',
             'This limit can hide diagnostics or flood the log. Only this volume is affected.',
+          )
+        : rule.workMask
+        ? l(
+            'Áp dụng cho hàng đợi này. Công việc đang chạy có thể tiếp tục trên CPU cũ. Chọn quá ít CPU có thể làm tăng độ trễ.',
+            'Applies to this workqueue. Running work may stay on the old CPUs. Choosing too few CPUs can increase latency.',
+          )
+        : rule.audioDelay
+        ? l(
+            'Độ trễ ngắn có thể gây tiếng bật khi chuyển bài. Một số driver âm thanh có thể bỏ qua thiết lập này.',
+            'Short delays may cause clicks between tracks. Some audio drivers ignore this setting.',
+          )
+        : rule.wakeup
+        ? l(
+            'Tắt có thể làm mất sự kiện đánh thức hoặc chậm thông báo. Bật có thể làm máy thức thường xuyên hơn.',
+            'Disabling can prevent wake events or delay notifications. Enabling may wake the device more often.',
+          )
+        : rule.path.startsWith('/sys/power/pm_') &&
+              !rule.path.endsWith('/pm_async')
+        ? l(
+            'Nhật ký chi tiết có thể làm tăng chi phí khi ngủ và thức.',
+            'Detailed logging may add overhead during suspend and resume.',
           )
         : rule.mask
         ? l(
@@ -1339,11 +1388,13 @@ class _NodeState extends State<_NodeSheet> {
         widget.row.controlPath,
         next,
         old,
-        target: reading!.diskSeq != null
-            ? 'diskseq=${reading!.diskSeq}:$diskPath'
-            : reading!.ifindex == null
-            ? widget.row.target
-            : 'ifindex=${reading!.ifindex}',
+        target:
+            reading!.pin ??
+            (reading!.diskSeq != null
+                ? 'diskseq=${reading!.diskSeq}:$diskPath'
+                : reading!.ifindex == null
+                ? widget.row.target
+                : 'ifindex=${reading!.ifindex}'),
       );
       owner.feedback?.call('', '$name · ${formatHex ? '0x' : ''}$value $unit');
       if (mounted && route.isCurrent) Navigator.pop(context);
@@ -1366,7 +1417,8 @@ class _NodeState extends State<_NodeSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final editable = before != null && accepts(before!) && widget.row.writable;
+    final editable =
+        before != null && acceptsOriginal(before!) && widget.row.writable;
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -1414,7 +1466,44 @@ class _NodeState extends State<_NodeSheet> {
                     'Editing the exact ratio for this device. 10,000 ppm equals 1%. The byte count varies with available memory.',
                   ),
                 ),
-              if (depthLocked)
+              if (rule.wakeup)
+                Note(
+                  reading!.wakeCount == null
+                      ? l(
+                          'Không có số đếm trong lúc kiểm tra trước khi ngủ.',
+                          'Suspend-check count unavailable.',
+                        )
+                      : '${l("Sự kiện khi kiểm tra trước khi ngủ", "Events during suspend checks")} · ${reading!.wakeCount}',
+                ),
+              if (rule.workMask &&
+                  rule.accepts(before!) &&
+                  reading!.allows('0') &&
+                  before != reading!.onlineValue)
+                Note(
+                  l(
+                    'Yêu cầu cũ có CPU ngoại tuyến. Chỉ CPU đang hoạt động được giữ khi áp dụng.',
+                    'The old request includes offline CPUs. Applying keeps only online CPUs.',
+                  ),
+                ),
+              if (rule.workMask && !reading!.intersectsGlobal(before!))
+                Note(
+                  l(
+                    'Mặt nạ cũ không giao với giới hạn chung nên kernel dùng giới hạn chung.',
+                    'The current request has no overlap. The kernel falls back to the global limit.',
+                  ),
+                ),
+              if (rule.audioDelay)
+                Note(
+                  l(
+                    'Đặt 0 để tắt nguồn ngay khi ngừng phát. Không ảnh hưởng khi ghi âm.',
+                    'Set 0 for immediate power-down after playback. Recording is unaffected.',
+                  ),
+                ),
+              if (reading?.orderedQueue == true)
+                Note(problem(c, 'ordered_queue'))
+              else if (widget.row.protectedWake && before == 'enabled')
+                Note(problem(c, 'wake_guard'))
+              else if (depthLocked)
                 Note('${reading?.active ?? ""} · ${problem(c, "scheduler")}')
               else if (!editable)
                 Note(
@@ -1477,7 +1566,13 @@ class _NodeState extends State<_NodeSheet> {
                       'RFS needs both the system table and the receive queue table. Set 0 to disable this table.',
                     ),
                   ),
-                if (scheduler)
+                if (rule.wakeup)
+                  _WakeChoices(
+                    vi: c.vi,
+                    value: input.text,
+                    onChanged: (text) => setState(() => input.text = text),
+                  )
+                else if (scheduler)
                   _SchedulerChoices(
                     rule: rule,
                     reading: reading!,
@@ -1490,6 +1585,7 @@ class _NodeState extends State<_NodeSheet> {
                     rule: rule,
                     vi: c.vi,
                     choices: reading!.choices,
+                    globalMask: reading!.globalMask,
                     value: input.text,
                     onChanged: (text) => setState(() => input.text = text),
                   )
@@ -1664,12 +1760,14 @@ class _MaskFields extends StatelessWidget {
     required this.rule,
     required this.vi,
     required this.choices,
+    required this.globalMask,
     required this.value,
     required this.onChanged,
   });
   final ControlRule rule;
   final bool vi;
   final List<int> choices;
+  final int? globalMask;
   final String value;
   final ValueChanged<String> onChanged;
 
@@ -1677,7 +1775,12 @@ class _MaskFields extends StatelessWidget {
   Widget build(BuildContext context) {
     final bits = int.parse(value, radix: 16);
     final rx = rule.rxQueues;
-    final help = rule.path.endsWith('/rps_default_mask')
+    final active = bits & (globalMask ?? 0);
+    final help = rule.workMask
+        ? (vi
+              ? 'Chọn CPU cho hàng đợi này. Kernel còn áp dụng giới hạn CPU chung.'
+              : 'Select CPUs for this workqueue. The global CPU limit also applies.')
+        : rule.path.endsWith('/rps_default_mask')
         ? (vi
               ? 'Áp dụng cho hàng đợi nhận tạo sau khi thay đổi.'
               : 'Applies to receive queues created after this change.')
@@ -1696,6 +1799,10 @@ class _MaskFields extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Note(help),
+        if (rule.workMask && globalMask != null)
+          Note(
+            '${vi ? "Giới hạn chung" : "Global limit"} · ${choices.where((id) => globalMask! & (1 << id) != 0).map((id) => "CPU $id").join(", ")}',
+          ),
         LayoutBuilder(
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -1733,7 +1840,13 @@ class _MaskFields extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          bits == 0
+          rule.workMask
+              ? active == 0
+                    ? (vi
+                          ? 'Chọn ít nhất một CPU trong giới hạn chung.'
+                          : 'Select at least one CPU within the global limit.')
+                    : '${vi ? "CPU trong giới hạn chung" : "CPUs within global limit"} · ${choices.where((id) => active & (1 << id) != 0).join(", ")}'
+              : bits == 0
               ? (vi
                     ? 'Không chọn · Tắt ánh xạ này'
                     : 'None selected · Mapping off')
@@ -1839,4 +1952,51 @@ class _SchedulerChoices extends StatelessWidget {
         ),
     ],
   );
+}
+
+class _WakeChoices extends StatelessWidget {
+  const _WakeChoices({
+    required this.vi,
+    required this.value,
+    required this.onChanged,
+  });
+  final bool vi;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = value == 'enabled';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Note(
+          vi
+              ? 'Thiết bị này có thể đánh thức máy khi hệ thống đang ngủ.'
+              : 'This device can wake the system from suspend.',
+        ),
+        Material(
+          color: context.page,
+          borderRadius: BorderRadius.circular(16),
+          child: SwitchListTile(
+            value: enabled,
+            secondary: Icon(
+              enabled
+                  ? Icons.notifications_active_outlined
+                  : Icons.notifications_off_outlined,
+              color: enabled ? context.accent : context.dim,
+            ),
+            title: Text(
+              vi ? 'Cho phép đánh thức' : 'Allow wakeup',
+              style: strong(16),
+            ),
+            subtitle: Text(
+              enabled ? (vi ? 'Bật' : 'Enabled') : (vi ? 'Tắt' : 'Disabled'),
+            ),
+            onChanged: (v) => onChanged(v ? 'enabled' : 'disabled'),
+          ),
+        ),
+      ],
+    );
+  }
 }

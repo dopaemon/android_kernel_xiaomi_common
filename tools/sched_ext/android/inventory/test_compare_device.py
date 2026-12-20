@@ -78,6 +78,19 @@ class ComparisonTests(unittest.TestCase):
         ])
         self.assertEqual(summary['by_status'], {'advanced-rule': 3, 'metadata-only': 3})
 
+    def test_device_power_control_evidence(self):
+        dev = '/sys/devices/platform/test'
+        wq = '/sys/devices/virtual/workqueue/gpu'
+        valid = [dev + '/power/wakeup', dev + '/audio/pmdown_time', wq + '/cpumask']
+        missing = [dev + '/other/power/wakeup', dev + '/other/pmdown_time', wq + '_1/cpumask']
+        siblings = [dev + '/uevent', dev + '/power/wakeup_count', dev + '/audio/dapm_widget',
+                    dev + '/audio/uevent', dev + '/other/uevent', wq + '/per_cpu',
+                    wq + '/max_active', wq + '_1/per_cpu']
+        _, rows = compare([sample('sys', *((p, '644') for p in valid + missing),
+                                  *((p, '444') for p in siblings))])
+        self.assertEqual({r[0] for r in rows if r[2] == 'advanced-rule'}, set(valid))
+        self.assertEqual({r[0] for r in rows if r[2] == 'metadata-only'}, set(missing))
+
     def test_autosuspend_needs_readability_probe(self):
         delay = ('/sys/devices/platform/test/power/autosuspend_delay_ms', '644')
         sys = sample('sys', delay, ('/sys/devices/platform/test/uevent', '644'))

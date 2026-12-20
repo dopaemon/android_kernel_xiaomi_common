@@ -91,7 +91,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,989 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,998 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
@@ -129,3 +129,9 @@ The counts in `metadata_groups` cover only these rows. The category is a
 navigation aid and grants no read or write access. Replaying an older scan
 against a newer registry checks name and permission matches only. Aliases
 missing from the original scan cannot be inferred from an unverified path.
+
+Device wakeup rows require a device uevent and its power/wakeup_count.
+ASoC power-down delays require a uevent and dapm_widget on the same runtime.
+The workqueue CPU mask requires per_cpu and max_active. The live editor
+checks their values before applying changes. Matches in an offline capture
+only identify candidates for these checks.

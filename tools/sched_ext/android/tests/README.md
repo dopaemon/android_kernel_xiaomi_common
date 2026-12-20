@@ -95,3 +95,8 @@ mic và màn hình cảm ứng cần được kiểm tra riêng trên thiết b�
 Phép thử riêng ổ UFS kiểm tra tăng đọc trước từ 128 lên 8.192 KiB và giảm
 về 512 rồi 128 KiB, đồng thời theo dõi ổ còn lại. Trên thiết bị có dữ liệu
 quét cũ, có thể chạy lại bài thử đối chiếu mà không cần kết nối ADB.
+
+Mốc `QA_POWER_PASS` kiểm tra bật, tắt và khôi phục nhật ký quản lý nguồn,
+nguồn đánh thức PL011 và mặt nạ CPU của nvme-wq trên máy khách ARM64.
+`QA_POWER_FIXTURE_PASS` dùng tệp tạm trên tmpfs cho liên kết ASoC và
+hàng đợi tuần tự. Không đưa máy vào trạng thái ngủ trong các phép thử này.

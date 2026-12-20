@@ -82,6 +82,7 @@ def make_initrd(args, work):
                             HERE / 'qa-netdev.c', '-o', netdev], check=True)
             add('qa-netdev', EXEC, netdev.read_bytes())
             add('qa-network', EXEC, (HERE / 'qa-network').read_bytes())
+            add('qa-power', EXEC, (HERE / 'qa-power').read_bytes())
             add('qa-block', EXEC, (HERE / 'qa-block').read_bytes())
             add('qa-walt', EXEC, (HERE / 'qa-walt').read_bytes())
             registry = asset('assets/controls.tsv')
@@ -138,7 +139,7 @@ def boot(args, initrd):
             expected.append('QA_RPS_ISOLATION_PASS')
         if args.ufs:
             expected.append('QA_UFS_PASS')
-        expected.extend(('QA_BLOCK_PASS', 'QA_NETWORK_PASS', 'QA_WALT_FIXTURE_PASS', 'QA_BQL_PASS', 'QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
+        expected.extend(('QA_POWER_PASS', 'QA_POWER_FIXTURE_PASS', 'QA_BLOCK_PASS', 'QA_NETWORK_PASS', 'QA_WALT_FIXTURE_PASS', 'QA_BQL_PASS', 'QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
                          'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
         expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
     if (process.returncode or any(item not in result for item in expected)

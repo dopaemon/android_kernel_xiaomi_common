@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **583 mẫu đường dẫn** thuộc 10 nhóm. Có 345 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 99 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **588 mẫu đường dẫn** thuộc 10 nhóm. Có 347 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 100 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -13,9 +13,9 @@
 | Lưu trữ | 170 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 129 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
-| Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
+| Pin | 3 | Nguồn đánh thức, độ trễ tắt âm thanh và công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 23 | FTS, LPASS, Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
-| Hệ thống | 32 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Hệ thống | 35 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 583 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 588 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,8 +142,8 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 583 mẫu cho thấy 479 mẫu có đường dẫn tương ứng.
-95 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 588 mẫu cho thấy 484 mẫu có đường dẫn tương ứng.
+100 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
@@ -163,7 +163,7 @@ Với HZ=250, 1.250 jiffies tương ứng 5 giây. App chấp nhận 250–2.500
 jiffies và 5–20 thông báo. Giới hạn thấp có thể làm mất thông tin chẩn
 đoán. Giá trị cao có thể tạo quá nhiều nhật ký.
 
-Bốn điều khiển workqueue áp dụng cho từng hàng đợi có tệp `per_cpu`.
+Bốn điều khiển workqueue ban đầu áp dụng cho từng hàng đợi có tệp `per_cpu`.
 `max_active` giới hạn công việc chạy đồng thời. Nếu giá trị hiện tại là 1,
 app chỉ cho xem để tránh thay đổi thứ tự xử lý. Các mục `nice`,
 `affinity_scope` và `affinity_strict` phụ thuộc vào loại hàng đợi.
@@ -249,3 +249,25 @@ của bộ lập lịch trước. App so sánh đường dẫn và `diskseq` tr�
   Với thiết bị khối, app kiểm tra liên kết BDI và đối chiếu `diskseq`
   của ổ gốc để từ chối ghi khi ổ đã thay đổi.
   Giá trị byte phụ thuộc [ngưỡng ghi hiện tại](../../../mm/page-writeback.c#L695).
+
+## Nguồn đánh thức và CPU của workqueue
+
+- **Đánh thức thiết bị** dùng `power/wakeup`. App kiểm tra tệp `uevent`
+  và `power/wakeup_count` cùng thiết bị. Bộ đếm chỉ tăng trong giai đoạn kiểm tra sự kiện trước khi ngủ.
+  Số 0 không có nghĩa là thiết bị chưa phát sự kiện. Tắt có thể làm chậm thông báo hoặc khiến thiết bị
+  không đánh thức được máy. App chặn tắt ở các đường dẫn nhận diện là
+  phím nguồn, phím GPIO, RTC hoặc báo thức. Tên driver khác có thể
+  không khớp. Xem [mã quản lý nguồn](../../../drivers/base/power/sysfs.c#L324).
+- **Âm thanh** dùng `pmdown_time` cho từng liên kết phát ASoC có
+  `dapm_widget` và `uevent`. App cho phép 0–5.000 ms. Giá trị 0 yêu cầu
+  tắt ngay khi dừng phát. Độ trễ ngắn có thể gây tiếng bật giữa hai bài.
+  [Driver](../../../sound/soc/soc-pcm.c#L310) có thể bỏ qua thiết lập.
+- **CPU của workqueue** dùng mặt nạ yêu cầu và hiển thị phần giao với
+  giới hạn chung. App chỉ chấp nhận lựa chọn có ít nhất một CPU đang
+  hoạt động trong giới hạn đó. Bộ xử lý có thể tiếp tục công việc cũ
+  trên CPU trước khi đổi. App khóa mục này khi hàng đợi gắn từng CPU
+  hoặc giới hạn đồng thời là 1. Xem [workqueue.c](../../../kernel/workqueue.c#L3932).
+- **Nhật ký ngủ và thức** gồm `pm_print_times` và `pm_debug_messages`.
+  Bật có thể làm tăng số bản ghi và thời gian xử lý. Kernel bỏ qua
+  lệnh ghi vào [pm_freeze_timeout](../../../kernel/power/main.c#L976)
+  và [rq_based_seq_io_merge_deadline](../../../drivers/md/dm-rq.c#L427).

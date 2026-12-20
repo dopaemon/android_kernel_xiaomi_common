@@ -71,7 +71,7 @@ class Demo extends Console {
                 : path.endsWith('/tcp_rmem')
                 ? '4096 131072 6291456'
                 : '1'),
-        choices,
+        choices: choices,
       );
   @override
   Future<String> changeNode(
@@ -480,6 +480,7 @@ void main() {
       const queue = '/sys/devices/virtual/workqueue/qcom,cam_virtual_cdm';
       const valid = [
         '$queue/affinity_scope',
+        '$queue/cpumask',
         '$queue/max_active',
         '/sys/fs/ext4/dm-2/mb_stats',
         '/sys/fs/ext4/sda17/inode_readahead_blks',
@@ -488,7 +489,6 @@ void main() {
         '/sys/fs/ext4/features/mb_stats',
         '/sys/fs/ext4/a/b/mb_stats',
         '/sys/devices/virtual/workqueue/unknown/nice',
-        '$queue/cpumask',
       ];
       final items = KernelIndex.parseLive((
         Dataset.sys,
@@ -587,9 +587,9 @@ void main() {
       [-1],
       [32],
     ]) {
-      expect(NodeReading('0', ids).allows('0'), false);
+      expect(NodeReading('0', choices: ids).allows('0'), false);
     }
-    const sparse = NodeReading('0', [0, 3, 31]);
+    const sparse = NodeReading('0', choices: [0, 3, 31]);
     expect(sparse.allows('80000009'), true);
     expect(sparse.allows('f'), false);
   });
@@ -1058,6 +1058,258 @@ void main() {
       expect(calls.last, ['write', fine, '100', '0', 'diskseq=19:$fine']);
     },
   );
+  test('device power nodes need the matching kernel siblings', () {
+    const dev = '/sys/devices/platform/sample';
+    final data = KernelIndex.parseLive((
+      Dataset.sys,
+      [
+        '$dev/uevent',
+        '$dev/power/wakeup_count',
+        '$dev/power/wakeup',
+        '$dev/audio/uevent',
+        '$dev/audio/dapm_widget',
+        '$dev/audio/pmdown_time',
+        '$dev/other/uevent',
+        '$dev/other/power/wakeup',
+        '$dev/other/pmdown_time',
+        '$dev/ghost/power/wakeup_count',
+        '$dev/ghost/power/wakeup',
+        '$dev/ghost/dapm_widget',
+        '$dev/ghost/pmdown_time',
+        '/sys/devices/virtual/workqueue/q/per_cpu',
+        '/sys/devices/virtual/workqueue/q/cpumask',
+      ].map((p) => '644\t$p').join('\n'),
+      catalog.rules,
+    ));
+    expect(
+      data.where((e) => e.hasEditor).map((e) => e.name),
+      unorderedEquals(['$dev/power/wakeup', '$dev/audio/pmdown_time']),
+    );
+    expect(
+      data.singleWhere((e) => e.rule?.audioDelay == true).powerDevice,
+      'audio',
+    );
+    expect(
+      data.singleWhere((e) => e.rule?.wakeup == true).powerDevice,
+      'sample',
+    );
+  });
+
+  for (final vi in [true, false]) {
+    for (final protect in [true, false]) {
+      testWidgets('wakeup switch and protected keys vi=$vi protected=$protect', (
+        tester,
+      ) async {
+        final path =
+            '/sys/devices/platform/${protect ? "soc:gpio_keys" : "device0"}/power/wakeup';
+        final c = await openNode(tester, path, 'enabled', vi);
+        if (protect) {
+          expect(find.byType(SwitchListTile), findsNothing);
+          expect(
+            find.textContaining(vi ? 'phím và báo thức' : 'keys and alarms'),
+            findsOneWidget,
+          );
+          expect(find.text('apply'), findsNothing);
+        } else {
+          await tester.tap(find.byType(SwitchListTile));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('apply'));
+          await tester.tap(find.text('apply'));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(vi ? 'chậm thông báo' : 'delay notifications'),
+            findsOneWidget,
+          );
+          expect(c.changes, isEmpty);
+          await tester.tap(find.text('apply').last);
+          await tester.pumpAndSettle();
+          expect(c.changes.single, [path, 'disabled', 'enabled']);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+    testWidgets('audio power-down shows playback scope vi=$vi', (tester) async {
+      await openNode(
+        tester,
+        '/sys/devices/platform/audio/playback/pmdown_time',
+        '5000',
+        vi,
+      );
+      expect(find.textContaining(vi ? 'ghi âm' : 'Recording'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  for (final ordered in [true, false]) {
+    testWidgets('workqueue rejects empty and disjoint masks ordered=$ordered', (
+      tester,
+    ) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      const path = '/sys/devices/virtual/workqueue/nvme-wq/cpumask';
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$path';
+      addTearDown(c.dispose);
+      final calls = <List<String>>[];
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_CHOICES': '0,1,2,3',
+            'DC_VALUE': '1',
+            'DC_GLOBAL_MASK': '3',
+            if (ordered) 'DC_ORDERED': '1',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(path));
+      await tester.pumpAndSettle();
+      if (ordered) {
+        expect(find.textContaining('tuần tự'), findsOneWidget);
+        expect(find.text('apply'), findsNothing);
+      } else {
+        for (final bit in [0, 2, 1]) {
+          await tester.tap(find.byKey(Key('mask-$bit')));
+          await tester.pumpAndSettle();
+          final button = tester.widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'apply').last,
+          );
+          expect(button.onPressed == null, bit != 1);
+        }
+        expect(
+          find.textContaining('CPU trong giới hạn chung · 1'),
+          findsOneWidget,
+        );
+      }
+      expect(calls, [
+        ['read', path],
+      ]);
+    });
+  }
+  for (final offline in [true, false]) {
+    testWidgets(
+      'workqueue original may be offline or disjoint offline=$offline',
+      (tester) async {
+        const channel = MethodChannel('dev.doracore.scx/control');
+        const path = '/sys/devices/virtual/workqueue/nvme-wq/cpumask';
+        final c = ChannelConsole()
+          ..root = true
+          ..fixture = '644\t$path';
+        addTearDown(c.dispose);
+        final calls = <List<String>>[];
+        final bridge =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final choices = offline ? '0,1,2' : '0,1,2,3';
+        final old = offline ? 'f' : '3';
+        final limit = offline ? '3' : 'c';
+        final pin = 'work=$limit:$choices';
+        bridge.setMockMethodCallHandler(channel, (call) async {
+          final args = List<String>.from(call.arguments['args'] as List);
+          calls.add(args);
+          if (args.first == 'write') {
+            return {'error': 'mask_changed', 'data': {}};
+          }
+          return {
+            'error': '',
+            'data': {
+              'DC_STATUS': 'ok',
+              'DC_CHOICES': choices,
+              'DC_VALUE': old,
+              'DC_GLOBAL_MASK': limit,
+              'DC_PIN': pin,
+            },
+          };
+        });
+        addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(path));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('0x$old'), findsOneWidget);
+        if (offline) {
+          expect(find.byKey(const Key('mask-3')), findsNothing);
+          expect(find.textContaining('CPU ngoại tuyến'), findsOneWidget);
+        } else {
+          expect(find.textContaining('không giao'), findsOneWidget);
+          await tester.tap(find.byKey(const Key('mask-2')));
+          await tester.pumpAndSettle();
+        }
+        await tester.ensureVisible(find.text('apply'));
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply').last);
+        await tester.pumpAndSettle();
+        expect(calls.last, ['write', path, '7', old, pin]);
+        expect(find.text('Đọc lại'), findsOneWidget);
+      },
+    );
+  }
+  for (final vi in [true, false]) {
+    for (final count in [null, '0']) {
+      testWidgets('suspend check counter vi=$vi count=$count', (tester) async {
+        const channel = MethodChannel('dev.doracore.scx/control');
+        const path = '/sys/devices/platform/usb1/1-1/power/wakeup';
+        final c = ChannelConsole()
+          ..vi = vi
+          ..root = true
+          ..fixture = '644\t$path';
+        addTearDown(c.dispose);
+        final calls = <List<String>>[];
+        final bridge =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        bridge.setMockMethodCallHandler(channel, (call) async {
+          final args = List<String>.from(call.arguments['args'] as List);
+          calls.add(args);
+          if (args.first == 'write') {
+            return {'error': 'changed_target', 'data': {}};
+          }
+          return {
+            'error': '',
+            'data': {
+              'DC_STATUS': 'ok',
+              'DC_VALUE': 'enabled',
+              'DC_PIN': 'power=1:90:1:7',
+              'DC_WAKE_COUNT': ?count,
+            },
+          };
+        });
+        addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(path));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            count == null
+                ? (vi ? 'Không có số đếm' : 'count unavailable')
+                : (vi ? 'trước khi ngủ · 0' : 'suspend checks · 0'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byType(SwitchListTile));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply').last);
+        await tester.pumpAndSettle();
+        expect(calls.last, [
+          'write',
+          path,
+          'disabled',
+          'enabled',
+          'power=1:90:1:7',
+        ]);
+        expect(find.text(vi ? 'Quét lại' : 'Rescan'), findsOneWidget);
+      });
+    }
+  }
   test('QEMU editors match the complete controls scan by path and mode', () {
     final rows = catalog.datasets[Dataset.qemu]!;
     final scan = File('assets/qemu-controls.tsv').readAsLinesSync();
@@ -1177,13 +1429,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 2128);
+    expect(editable, 2137);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3433,
+      'metadata': 3424,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -1267,7 +1519,7 @@ void main() {
     expect(find.text('1668 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('2128 / 17779'), findsOneWidget);
+    expect(find.text('2137 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);

@@ -180,14 +180,19 @@ def compare(reports):
         if (key and key.startswith('/sys/devices/virtual/workqueue/@/')
                 and 'controls' not in sources and lookup.rsplit('/', 1)[0] + '/per_cpu' not in nodes):
             key = None
+        if (key == '/sys/devices/virtual/workqueue/@/cpumask' and 'controls' not in sources
+                and path.rsplit('/', 1)[0] + '/max_active' not in nodes):
+            key = None
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None
         if key and '/**/' in key and 'controls' not in sources:
             queue = '/net/@/queues/' in key
             bql = '/byte_queue_limits/' in key
             leaf = path.rsplit('/', 1)[-1]
-            parent = path.rsplit('/queues/' if queue else '/power/', 1)[0]
+            parent = path.rsplit('/' if leaf == 'pmdown_time' else '/queues/' if queue else '/power/', 1)[0]
             if (parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms')
+                    or (leaf == 'pmdown_time' and parent + '/dapm_widget' not in nodes)
+                    or (leaf == 'wakeup' and parent + '/power/wakeup_count' not in nodes)
                     or (queue and not bql and parent + '/ifindex' not in nodes)
                     or (queue and leaf.startswith('xps_') and parent + '/queues/tx-1/' + leaf not in nodes)
                     or (bql and path.rsplit('/', 1)[0] + '/inflight' not in nodes)):

@@ -581,3 +581,8 @@
 /sys/devices/virtual/block/loop#/queue/iosched/lat_target_write	storage	loop · ADIOS write deadline target	loop · ADIOS · Thời hạn ghi	1000000:4000000000	ns	block/adios.c:1929
 /sys/devices/virtual/block/loop#/queue/iosched/lat_target_discard	storage	loop · ADIOS discard deadline target	loop · ADIOS · Thời hạn discard	1000000:16000000000	ns	block/adios.c:1930
 /sys/module/block/parameters/events_dfl_poll_msecs	storage	Media event polling default	Chu kỳ mặc định kiểm tra thay đổi phương tiện lưu trữ	0|1000|2000|5000|10000|30000|60000	ms	block/disk-events.c:431
+/sys/devices/**/power/wakeup	battery	Allow device wakeup	Cho phép thiết bị đánh thức máy	enabled|disabled	-	drivers/base/power/sysfs.c:347
+/sys/devices/**/pmdown_time	battery	Audio · Playback power-down delay	Âm thanh · Độ trễ tắt nguồn sau phát	0:5000	ms	sound/soc/soc-core.c:92
+/sys/devices/virtual/workqueue/@/cpumask	system	Workqueue · Requested CPU affinity	Workqueue · CPU được yêu cầu	mask32	-	kernel/workqueue.c:6308
+/sys/power/pm_print_times	system	Log device suspend and resume times	Ghi thời gian ngủ và thức của thiết bị	0|1	-	kernel/power/main.c:622
+/sys/power/pm_debug_messages	system	Power management debug messages	Nhật ký gỡ lỗi quản lý điện năng	0|1	-	kernel/power/main.c:672

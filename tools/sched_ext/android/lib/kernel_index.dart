@@ -42,18 +42,34 @@ enum Dataset {
 /// A mask is editable only with a complete list of choices from this read.
 class NodeReading {
   const NodeReading(
-    this.value, [
+    this.value, {
     this.choices = const [],
     this.ifindex,
     this.diskSeq,
     this.schedulers = const [],
     this.active,
-  ]);
+    this.globalMask,
+    this.orderedQueue = false,
+    this.wakeCount,
+    this.pin,
+  });
+  final String? wakeCount, pin;
+  final int? globalMask;
+  final bool orderedQueue;
   final String? diskSeq, active;
   final List<String> schedulers;
   final String? ifindex;
   final String value;
   final List<int> choices;
+
+  int get onlineMask => choices.fold<int>(0, (bits, bit) => bits | (1 << bit));
+  String get onlineValue =>
+      (int.parse(value, radix: 16) & onlineMask).toRadixString(16);
+
+  bool intersectsGlobal(String value) {
+    final bits = int.tryParse(value, radix: 16);
+    return bits != null && bits & (globalMask ?? 0) != 0;
+  }
 
   bool allows(String hex) {
     if (choices.isEmpty ||
@@ -121,6 +137,10 @@ class ControlRule {
   }
 
   bool get mask => spec == 'mask32';
+  bool get workMask =>
+      mask && path.startsWith('/sys/devices/virtual/workqueue/');
+  bool get wakeup => path.endsWith('/power/wakeup');
+  bool get audioDelay => path.endsWith('/pmdown_time');
   bool get rxQueues => path.endsWith('/xps_rxqs');
   bool get vector => spec.contains(',');
   bool get numeric => !vector && spec.contains(':');
@@ -293,6 +313,26 @@ class EntryData {
   // Keep the original path in exports. Only the exact sibling is editable.
   final String? preciseRatio;
   String get controlPath => preciseRatio ?? alias ?? name;
+  String? get powerDevice {
+    if (name == rule?.path || rule == null) return null;
+    if (rule!.wakeup ||
+        rule!.path == '/sys/devices/**/power/control' ||
+        rule!.path == '/sys/devices/**/power/async' ||
+        rule!.path == '/sys/devices/**/power/autosuspend_delay_ms') {
+      return name.split('/power/').first.split('/').last;
+    }
+    if (rule!.audioDelay || rule!.workMask) {
+      return name.split('/').reversed.elementAt(1);
+    }
+    return null;
+  }
+
+  bool get protectedWake =>
+      rule?.wakeup == true &&
+      RegExp(
+        'pwrkey|powerkey|power-key|gpio_keys|gpio-keys|alarmtimer|rtc|pon_hlos|pl031',
+      ).hasMatch(name.toLowerCase());
+
   String? get diskName {
     if (rule == null ||
         !controlPath.contains('/queue/') ||
@@ -429,6 +469,7 @@ class KernelIndex {
     }
     final deviceParents = <String>{};
     final workqueues = <String>{};
+    final powerEvidence = <String>{};
     final byteQueues = <String>{};
     final netEvidence = <String>{};
     final fineRatios = <String>{};
@@ -451,6 +492,11 @@ class KernelIndex {
           byteQueues.add(
             line.substring(line.indexOf('\t') + 1, line.lastIndexOf('/')),
           );
+        }
+        if (line.endsWith('/power/wakeup_count') ||
+            line.endsWith('/dapm_widget') ||
+            line.endsWith('/max_active')) {
+          powerEvidence.add(line.substring(line.indexOf('\t') + 1));
         }
         if (line.endsWith('/per_cpu')) {
           workqueues.add(
@@ -535,9 +581,19 @@ class KernelIndex {
         final bql = rule.path.contains('/byte_queue_limits/');
         final parent = node.substring(
           0,
-          node.lastIndexOf(queue ? '/queues/' : '/power/'),
+          node.lastIndexOf(
+            queue
+                ? '/queues/'
+                : rule.audioDelay
+                ? '/'
+                : '/power/',
+          ),
         );
         if (!deviceParents.contains(parent) ||
+            (rule.audioDelay &&
+                !powerEvidence.contains('$parent/dapm_widget')) ||
+            (rule.wakeup &&
+                !powerEvidence.contains('$parent/power/wakeup_count')) ||
             (queue && !bql && !netEvidence.contains('$parent/ifindex')) ||
             (queue &&
                 name.startsWith('xps_') &&
@@ -552,7 +608,11 @@ class KernelIndex {
       if (dataset != Dataset.controls &&
           rule != null &&
           rule.path.startsWith('/sys/devices/virtual/workqueue/@/') &&
-          !workqueues.contains(node.substring(0, node.lastIndexOf('/')))) {
+          (!workqueues.contains(node.substring(0, node.lastIndexOf('/'))) ||
+              (rule.workMask &&
+                  !powerEvidence.contains(
+                    '${node.substring(0, node.lastIndexOf("/"))}/max_active',
+                  )))) {
         rule = null;
       }
       // The kernel creates autosuspend attributes even on devices whose

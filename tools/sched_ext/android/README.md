@@ -39,7 +39,7 @@ chức năng mở cùng trình duyệt với nhóm tương ứng.
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
 đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có bit ghi**
 lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
-quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 2.128
+quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 2.137
 mục trong ảnh chụp QEMU. Trong số này có 128 đường dẫn BDI dẫn đến
 trình chỉnh tỷ lệ chính xác trên cùng thiết bị. Nhấn **Tất cả nhóm** để xem số kết quả của
 từng nhóm theo từ khóa đang tìm. Chọn nhóm khác để giữ nguyên truy vấn.
@@ -49,10 +49,15 @@ Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 Chọn **/sys → Lệnh SLUB** trên máy đã cấp root để thu hồi slab trống hoặc
 kiểm tra một cache. Mỗi lệnh cần xác nhận riêng. Kernel có thể từ chối
 kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫn lệnh thuộc
-273 cache. **Chưa hỗ trợ** lọc 3.433 tệp có bit đọc và ghi nhưng chưa có
+273 cache. **Chưa hỗ trợ** lọc 3.424 tệp có bit đọc và ghi nhưng chưa có
 trình chỉnh hay thao tác tương ứng. Chọn **Tất cả nhóm** để lọc theo
 loại tệp. Số bên cạnh mỗi nhóm được tính theo từ khóa tìm kiếm hiện tại.
 Chạm vào một đường dẫn để xem quyền và lý do app chỉ hiển thị thông tin.
+
+**Nguồn điện.** Tìm `power/wakeup` để xem thiết bị có thể đánh thức máy.
+Tìm `pmdown_time` để chỉnh độ trễ tắt nguồn âm thanh sau khi dừng phát.
+Tìm `workqueue` rồi chọn `cpumask` để chọn CPU cho từng hàng đợi.
+Các thiết lập này cần root và xác nhận trước khi ghi.
 
 **Phân tải mạng.** Tìm RPS hoặc XPS trong Tinh chỉnh. Chọn đúng giao diện
 và hàng đợi, sau đó chạm vào CPU hoặc hàng đợi nhận để tạo mặt nạ.

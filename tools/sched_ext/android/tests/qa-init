@@ -330,6 +330,9 @@ if [ -f "$app/toolkit.sh" ]; then
     /qa-netdev
     . /qa-network
     echo QA_NETWORK_PASS
+    stage_set device-power
+    ( . /qa-power )
+    echo QA_POWER_PASS
     stage_set slab-actions
     cache=/sys/kernel/slab/kmalloc-512
     explore probe "$cache/shrink" >/tmp/qa-dump

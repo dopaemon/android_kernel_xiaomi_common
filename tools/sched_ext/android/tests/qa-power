@@ -1,0 +1,113 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Only the disposable guest's PL011 is toggled. Never suspend the guest.
+[ -f /qa-init ] && [ -f /qa-power ] || exit 1
+pm_pin() {
+    explore read "$1" >/tmp/qa-dump
+    token=$($b sed -n 's/^DC_PIN=//p' /tmp/qa-dump)
+    test -n "$token"
+}
+pm_restore() {
+    explore read "$1" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    case "$1" in
+        /sys/power/*) set -- "$1" "$2" "$3" ;;
+        *) pm_pin "$1"; set -- "$1" "$2" "$3" "$token" ;;
+    esac
+    explore write "$1" "$3" "$2" ${4:+"$4"} >/tmp/qa-dump
+    expect_line "DC_VALUE=$3"
+    explore write "$1" "$2" "$3" ${4:+"$4"} >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    echo "QA_POWER_RESTORED $1"
+}
+for leaf in pm_print_times pm_debug_messages; do
+    pm_restore "/sys/power/$leaf" 0 1
+done
+if explore read /sys/power/pm_freeze_timeout >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=invalid
+wake=/sys/devices/platform/9000000.pl011/tty/ttyAMA0/power/wakeup
+pm_restore "$wake" disabled enabled
+rtc=/sys/devices/platform/9010000.pl031/power/wakeup
+pm_pin "$rtc"
+if explore write "$rtc" disabled enabled "$token" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=wake_guard
+test "$($b cat "$rtc")" = enabled
+queue=/sys/devices/virtual/workqueue/nvme-wq
+explore read "$queue/cpumask" >/tmp/qa-dump
+orig=$($b sed -n 's/^DC_VALUE=//p' /tmp/qa-dump)
+if explore write "$queue/cpumask" 0 "$orig" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=mask_changed
+if [ "$orig" != 1 ]; then pm_restore "$queue/cpumask" "$orig" 1; fi
+# Isolated files exercise audio runtimes absent on QEMU, and ordered queues.
+$b mount -t tmpfs tmpfs /sys
+trap '$b umount /sys' EXIT
+audio=/sys/devices/platform/test/sound/playback
+$b mkdir -p "$audio" "$queue" /sys/devices/system/cpu
+echo 5000 > "$audio/pmdown_time"
+: > "$audio/uevent"
+if explore read "$audio/pmdown_time" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=invalid
+: > "$audio/dapm_widget"
+pm_restore "$audio/pmdown_time" 5000 0
+pm_pin "$audio/pmdown_time"
+if explore write "$audio/pmdown_time" 5001 5000 "$token" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=invalid
+echo 0-3 > /sys/devices/system/cpu/online
+echo 3 > /sys/devices/virtual/workqueue/cpumask
+echo 1 > "$queue/max_active"
+echo 0 > "$queue/per_cpu"
+echo f > "$queue/cpumask"
+if explore write "$queue/cpumask" 1 f >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=ordered_queue
+echo 16 > "$queue/max_active"
+if explore write "$queue/cpumask" c f >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=mask_changed
+test "$($b cat "$queue/cpumask")" = f
+pm_restore "$queue/cpumask" f 3
+# A requested mask can include offline CPUs, or have no intersection.
+echo 0-2 > /sys/devices/system/cpu/online
+pm_pin "$queue/cpumask"
+expect_line DC_VALUE=f
+explore write "$queue/cpumask" 1 f "$token" >/tmp/qa-dump
+expect_line DC_VALUE=1
+echo 0-3 > /sys/devices/system/cpu/online
+echo 3 > "$queue/cpumask"
+echo c > /sys/devices/virtual/workqueue/cpumask
+pm_pin "$queue/cpumask"
+expect_line DC_VALUE=3
+explore write "$queue/cpumask" f 3 "$token" >/tmp/qa-dump
+expect_line DC_VALUE=f
+pm_pin "$queue/cpumask"
+echo 3 > /sys/devices/virtual/workqueue/cpumask
+if explore write "$queue/cpumask" 5 f "$token" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=mask_changed
+test "$($b cat "$queue/cpumask")" = f
+echo QA_WORK_MASK_PASS
+# Keep the same path and original value while changing the backing device.
+dev=/sys/devices/platform/usb1/1-1
+$b mkdir -p "$dev/power"
+: > "$dev/uevent"
+: > "$dev/power/wakeup_count"
+echo enabled > "$dev/power/wakeup"
+echo 1 > "$dev/busnum"
+echo 7 > "$dev/devnum"
+pm_pin "$dev/power/wakeup"
+echo 8 > "$dev/devnum"
+if explore write "$dev/power/wakeup" disabled enabled "$token" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=changed_target
+test "$($b cat "$dev/power/wakeup")" = enabled
+disk=/sys/devices/platform/test/block/sda
+part=$disk/sda1
+$b mkdir -p "$part/power"
+: > "$part/uevent"
+echo 1 > "$part/partition"
+echo 37 > "$disk/diskseq"
+echo auto > "$part/power/control"
+explore read "$part/power/control" >/tmp/qa-dump
+expect_line DC_DISKSEQ=37
+echo 38 > "$disk/diskseq"
+if explore write "$part/power/control" on auto "diskseq=37:$part/power/control" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=changed_target
+test "$($b cat "$part/power/control")" = auto
+echo QA_PM_SWAP_PASS
+echo QA_POWER_FIXTURE_PASS
