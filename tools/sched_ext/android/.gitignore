@@ -6,3 +6,15 @@ local.properties
 *.jks
 *.keystore
 !/prebuilts/arm64-v8a/scx_simple
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub/
+.pub-cache/
+coverage/
+*.symbols
+*.map.json
+android/.kotlin/
+android/app/.cxx/
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+android/key.properties

@@ -1,0 +1,17 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+def flutterBuild = rootProject.layout.projectDirectory.dir('../build')
+rootProject.layout.buildDirectory.set(flutterBuild)
+subprojects {
+    layout.buildDirectory.set(flutterBuild.dir(name))
+    evaluationDependsOn(':app')
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

@@ -2,7 +2,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
 
 // Static ARM64 loader and BPF from tools/sched_ext at dbd4cbb5081e84ec1c55e7051e010f9071f709f7.
 // Built on Alpine with bpftool 7.5, libbpf 1.5 and the matching DoraCore vmlinux.
@@ -10,7 +13,7 @@ plugins { id 'com.android.application' }
 //     USE_SYSTEM_LIBBPF=1 LDFLAGS="-static -lelf -lzstd -lz -lpthread" -j2 scx_simple
 def bundledSha256 = '47a37cd494f81f9b8615e45132dee80b7aaa12da27b8c01fa7293993c0eb140d'
 def overridePath = providers.gradleProperty('scxLoader')
-def loaderFile = rootProject.file(overridePath.getOrElse('prebuilts/arm64-v8a/scx_simple'))
+def loaderFile = rootProject.layout.projectDirectory.dir('..').file(overridePath.getOrElse('prebuilts/arm64-v8a/scx_simple')).asFile
 def loaderDir = layout.buildDirectory.dir('generated/scxLibs')
 def prepareLoader = tasks.register('prepareLoader') {
     def destination = loaderDir.map { it.file('arm64-v8a/libscx_simple.so') }
@@ -34,14 +37,18 @@ def prepareLoader = tasks.register('prepareLoader') {
 
 android {
     namespace = 'dev.doracore.scx'
-    compileSdk = 36
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
     defaultConfig {
         applicationId = 'dev.doracore.scx'
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = '2.2.0'
-        ndk { abiFilters += ['arm64-v8a'] }
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        ndk {
+            abiFilters.clear()
+            abiFilters.add('arm64-v8a')
+        }
     }
     sourceSets.main.jniLibs.srcDir(loaderDir.get().asFile)
     packaging {
@@ -65,7 +72,7 @@ def bootAssets = layout.buildDirectory.dir('generated/bootAssets')
 def bootModule = tasks.register('bootModule', Zip) {
     archiveFileName = 'DoraCore-Toolkit-Boot.zip'
     destinationDirectory = bootAssets
-    from(rootProject.file('boot')) {
+    from(rootProject.file('../boot')) {
         include 'module.prop', 'skip_mount', '*.sh'
         filesMatching('*.sh') { permissions { unix('0755') } }
     }
@@ -76,3 +83,7 @@ def bootModule = tasks.register('bootModule', Zip) {
 }
 android.sourceSets.main.assets.srcDir(bootAssets.get().asFile)
 tasks.named('preBuild') { dependsOn bootModule }
+
+flutter {
+    source = '../..'
+}

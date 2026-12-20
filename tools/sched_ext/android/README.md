@@ -1,8 +1,13 @@
 # DoraCore Toolkit cho Android ARM64
 
-Ứng dụng dùng giao diện Android gốc, hỗ trợ tiếng Việt và tiếng Anh cùng hai
-giao diện sáng và tối. Bản 2.2.0 giữ mã gói `dev.doracore.scx`. Có thể cài
-đè bản SCX 1.0 nếu hai APK dùng cùng khóa ký.
+Giao diện Flutter có hai chế độ sáng và tối, hỗ trợ tiếng Việt và tiếng Anh.
+Mở **Tùy chỉnh** bằng nút bánh răng để đổi ngôn ngữ và giao diện.
+Bản 3.0.0 giữ mã gói `dev.doracore.scx`. Có thể cài đè bản SCX 1.0 hoặc
+Toolkit 2.2.0 nếu các APK dùng cùng khóa ký.
+
+Màn hình **Tổng quan** cập nhật RAM đang dùng, mức pin và nhiệt độ pin khi
+app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Chữ Game Turbo là tên
+giao diện. Mở app không tự thay đổi xung nhịp hay bộ lập lịch.
 
 ## Cài đặt
 
@@ -28,7 +33,7 @@ giao diện sáng và tối. Bản 2.2.0 giữ mã gói `dev.doracore.scx`. Có 
 ## BORE và SCX
 
 Kernel mặc định dùng BORE. Muốn dùng SCX, chọn một chế độ rồi nhấn **Áp dụng**.
-Vtime chia thời gian theo trọng số, FIFO xếp theo thứ tự đến, còn **Từng tác vụ**
+Vtime chia thời gian theo trọng số, FIFO xếp theo thứ tự đến, còn **Partial**
 chỉ quản lý tác vụ SCHED_EXT. Đây là ba chế độ của cùng loader `scx_simple`.
 Chọn **BORE** (hoặc **Mặc định** nếu đã tắt BORE trong CPU) rồi nhấn **Tắt SCX**
 để trả quyền lập lịch về kernel. App và module Boot đều không tự khởi chạy SCX.
@@ -62,28 +67,40 @@ ZIP vào vị trí bạn chọn. Module gốc được ưu tiên nếu cả hai 
 
 ## Build và kiểm tra
 
-Dùng JDK 17, Android SDK 36 và Gradle Wrapper 9.3.1. Chạy từ thư mục này.
+Bản này đã được thử với Flutter 3.47.1, Dart 3.13.1, Android SDK 36 và
+Gradle Wrapper 9.3.1. Chạy các lệnh từ thư mục `tools/sched_ext/android`.
 
 ```sh
-./gradlew :app:assembleDebug :app:assembleRelease :app:lintRelease
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64
 ```
 
-APK nằm trong `app/build/outputs/apk/`. Ký bản release bằng khóa riêng trước
-khi cài. Gói Boot được tạo ở `app/build/generated/bootAssets/DoraCore-Toolkit-Boot.zip`
-và đóng kèm trong APK. Xem [bộ thử QEMU](tests/README.md) để chạy backend từ
-APK đã ký trên một kernel ARM64.
+Ký tệp `build/app/outputs/apk/release/app-release-unsigned.apk` bằng khóa
+riêng trước khi cài. Gói Boot nằm ở
+`build/app/generated/bootAssets/DoraCore-Toolkit-Boot.zip` và trong APK.
+Xem [bộ thử QEMU](tests/README.md) để chạy bộ điều khiển từ APK đã ký
+trên kernel ARM64. Thư mục `test/` chứa các bài thử Flutter về căn lề, bố cục,
+quyền root, luồng cập nhật và điều khiển SCX.
 
 Gradle kiểm tra SHA-256 của `prebuilts/arm64-v8a/scx_simple` rồi đóng gói
 thành `lib/arm64-v8a/libscx_simple.so`. Mã nguồn loader và BPF nằm trong
 [tools/sched_ext](../) ở commit `dbd4cbb5081e`. Lệnh biên dịch được ghi trong
-[app/build.gradle](app/build.gradle). Để dùng loader tĩnh ARM64 tự build với
+[android/app/build.gradle](android/app/build.gradle). Để dùng loader tĩnh ARM64 tự build với
 BTF của kernel đích, chạy lệnh sau.
 
 ```sh
-./gradlew -PscxLoader=/path/to/scx_simple :app:assembleDebug
+ORG_GRADLE_PROJECT_scxLoader=/path/to/scx_simple flutter build apk --debug --target-platform android-arm64
 ```
 
-Giao diện chuyển các chức năng WebUI từ dự án của dopaemon sang Android.
+## Nguồn
+
+Giao diện Flutter dùng Exo 2 và Tomorrow theo giấy phép SIL Open Font License
+trong `assets/fonts/`, biểu tượng Lucide và hình rồng tạo riêng cho ứng dụng.
+Mã Android trong `android/app/src/main/java` xử lý lệnh root, xuất ZIP và đọc
+thông tin thiết bị qua kênh `dev.doracore.scx/control`.
 Nội dung trợ giúp và chuỗi dịch xuất phát từ `webroot/app.js`. Phần điều khiển
 và khởi động được điều chỉnh từ `dc.sh`, `post-fs-data.sh` và `service.sh`
 tại commit `a0e403f708414f3c1fb8d4562bdc3384d5d148c1` của dự án trên.

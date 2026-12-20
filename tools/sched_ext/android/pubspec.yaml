@@ -1,0 +1,31 @@
+name: doracore_toolkit
+description: Android console for DoraCore kernel controls and sched_ext.
+publish_to: none
+version: 3.0.0+3
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+dependencies:
+  lucide_icons_flutter: 4.0.5
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/drake.webp
+    - assets/fonts/exo2-OFL.txt
+    - assets/fonts/tomorrow-OFL.txt
+  fonts:
+    - family: Exo
+      fonts:
+        - asset: assets/fonts/Exo2.ttf
+    - family: Tomorrow
+      fonts:
+        - asset: assets/fonts/Tomorrow-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Tomorrow-BlackItalic.ttf
+          weight: 900
+          style: italic
