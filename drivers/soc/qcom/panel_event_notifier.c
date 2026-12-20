@@ -7,6 +7,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/module.h>
+#include <linux/sched/hmbird.h>
 #include <linux/soc/qcom/panel_event_notifier.h>
 
 struct panel_event_notifier_entry {
@@ -135,6 +136,12 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 		pr_err("Invalid panel notifier tag\n");
 		return;
 	}
+
+	if (tag == PANEL_EVENT_NOTIFICATION_PRIMARY &&
+	    (notification->notif_type == DRM_PANEL_EVENT_FPS_CHANGE ||
+	     notification->notif_type == DRM_PANEL_EVENT_UNBLANK) &&
+	    !notification->notif_data.early_trigger)
+		hmbird_panel_refresh(notification->notif_data.new_fps);
 
 	for (i = 0; i < PANEL_EVENT_NOTIFIER_CLIENT_MAX; i++) {
 		mutex_lock(&panel_event_notifier_entries_lock);

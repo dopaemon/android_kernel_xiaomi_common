@@ -11,6 +11,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kthread.h>
+#include <linux/sched/hmbird.h>
 #include <trace/events/power.h>
 
 #include "walt.h"
@@ -657,6 +658,7 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 		return;
 
 	wg_cpu->util = cpu_util_freq_walt(wg_cpu->cpu, &wg_cpu->walt_load, &wg_cpu->reasons);
+	wg_cpu->util = max(wg_cpu->util, hmbird_cpu_util(wg_cpu->cpu));
 	wg_cpu->flags = flags;
 	raw_spin_lock(&wg_policy->update_lock);
 
