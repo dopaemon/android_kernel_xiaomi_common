@@ -165,7 +165,11 @@ static bool contention(void)
 			ok = false;
 	}
 	munmap(p, sizeof(*p));
-	return ok && !number(GAME) && !set_value(GAME, 0);
+	if (number(GAME))
+		ok = false;
+	if (set_value(GAME, 0))
+		ok = false;
+	return ok;
 }
 
 static void start_policy(int partial)
@@ -182,6 +186,50 @@ static void stop_policy(void)
 	if (set_value(ENABLE, 0) || number(ENABLE) != 0)
 		ksft_exit_fail_msg("HMBIRD did not stop\n");
 	owned = false;
+}
+
+/* The open descriptor, not the numeric TGID, owns a game session. */
+static bool session_close(void)
+{
+	char text[32];
+	int fd, len;
+	bool ok;
+
+	if (set_value(PARTIAL, 1))
+		return false;
+	fd = open(HB "session", O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	len = snprintf(text, sizeof(text), "%d\n", getpid());
+	ok = write(fd, text, len) == len && number(ENABLE) == 1 &&
+	     !number(PARTIAL) && number(GAME) == getpid() &&
+	     number(HB "heartbeat_enable") == 1 &&
+	     set_value(HB "heartbeat_enable", 0) == -EBUSY &&
+	     set_value(GAME, 0) == -EBUSY && write(fd, text, len) == len;
+	close(fd);
+	return ok && !number(ENABLE) && !number(GAME) && number(PARTIAL) == 1;
+}
+
+static bool stale_session(void)
+{
+	char text[32];
+	int fd, len;
+	bool ok;
+
+	fd = open(HB "session", O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	len = snprintf(text, sizeof(text), "%d\n", getpid());
+	if (write(fd, text, len) != len || set_value(ENABLE, 0)) {
+		close(fd);
+		return false;
+	}
+	start_policy(0);
+	ok = write(fd, text, len) == -1 && errno == ENODEV;
+	close(fd);
+	ok = ok && number(ENABLE) == 1;
+	stop_policy();
+	return ok;
 }
 
 int main(void)
@@ -201,7 +249,7 @@ int main(void)
 		ksft_exit_skip("A scheduler or game profile is already in use\n");
 	fclose(file);
 	atexit(restore);
-	ksft_set_plan(7);
+	ksft_set_plan(9);
 	ksft_test_result(set_value(ENABLE, 2) == -ERANGE &&
 			 set_value(HB "slim_walt/frame_per_sec", 0) == -ERANGE &&
 			 set_value(HB "misfit_ds", 101) == -ERANGE,
@@ -222,5 +270,7 @@ int main(void)
 			 "Policy survived and accepts a heartbeat\n");
 	stop_policy();
 	ksft_test_result(!on_scx() && !number(ENABLE), "Back to the original scheduler\n");
+	ksft_test_result(session_close(), "Close restores mode and clears the session\n");
+	ksft_test_result(stale_session(), "Stale session leaves the next policy alone\n");
 	ksft_finished();
 }
