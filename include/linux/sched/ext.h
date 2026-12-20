@@ -697,6 +697,11 @@ struct sched_ext_entity {
 	 * events are reported through /sys/kernel/debug/sched_ext::nr_rejected.
 	 */
 	bool			disallow;	/* reject switching into SCX */
+#ifdef CONFIG_SCHED_HMBIRD
+	/* Fit in the existing alignment gap on 64-bit systems. */
+	u16			hb_demand;
+	u32			hb_stamp;
+#endif
 
 	/* cold fields */
 	struct list_head	tasks_node;

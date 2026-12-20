@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * HMBIRD policy for the Android 6.6 sched_ext backport.
+ *
+ * The Oplus HMBIRD interface defines ten latency levels, a 1 ms base
+ * slice and separate periodic and non-periodic service. Use SCX ownership,
+ * task sidecars, queue migration and watchdog recovery on this kernel.
+ * No vendor task or runqueue slots are allocated by this policy.
+ */
+#include <linux/oplus_ux.h>
+#include <linux/pid.h>
+#include <linux/proc_fs.h>
+#include <linux/sched/hmbird.h>
+#include <linux/seq_file.h>
+#include <linux/uidgid.h>
+
+#define HB_LEVELS	10
+#define HB_NORMAL	5
+#define HB_BASE_ID	0x48420000ULL
+#define HB_SLICE_NS	NSEC_PER_MSEC
+#define HB_BURST_MAX	4
+#define HB_HEARTBEAT	(10 * HZ)
+
+/* Queue aging targets at 120 Hz and service shares for ordinary queues. */
+static const u8 hb_latency_ms[HB_LEVELS] = { 0, 1, 2, 4, 6, 8, 16, 32, 64, 128 };
+static const u8 hb_quota[HB_LEVELS - HB_NORMAL] = { 32, 20, 14, 8, 6 };
+
+struct hb_profile {
+	u64 id;
+	unsigned long expires;
+	int level;
+};
+
+struct hb_cpu {
+	u64 window_start;
+	u64 busy;
+	u64 last_update;
+	unsigned long util;
+	unsigned int normal_idx;
+	unsigned int credit;
+	unsigned int periodic;
+	u64 queued[HB_LEVELS];
+	u64 served[HB_LEVELS];
+	u64 local;
+	u64 rescue;
+	u64 ticks;
+	struct hb_profile profiles[32];
+};
+
+static DEFINE_PER_CPU(struct hb_cpu, hb_cpus);
+static struct scx_dispatch_q *hb_queues[HB_LEVELS];
+static DEFINE_MUTEX(hb_control_lock);
+static struct pid __rcu *hb_game;
+static unsigned int hb_fps = 120;
+static unsigned int hb_partial;
+static unsigned int hb_tick = 1;
+static unsigned int hb_gov = 1;
+static unsigned int hb_misfit = 90;
+static unsigned int hb_last_exit;
+static atomic_long_t hb_expires = ATOMIC_LONG_INIT(0);
+static unsigned int hb_heartbeat;
+static unsigned int hb_timeout;
+static unsigned int hb_panel_rate;
+static unsigned int hb_follow_panel = 1;
+
+/* Display notifiers can run under DRM locks. Never take scheduler locks. */
+void hmbird_panel_refresh(unsigned int hz)
+{
+	if (hz >= 30 && hz <= 240)
+		WRITE_ONCE(hb_panel_rate, hz);
+}
+EXPORT_SYMBOL_GPL(hmbird_panel_refresh);
+
+static unsigned int hb_current_fps(void)
+{
+	unsigned int panel = READ_ONCE(hb_panel_rate);
+
+	return panel && READ_ONCE(hb_follow_panel) ? panel : READ_ONCE(hb_fps);
+}
+
+static u64 hb_window_ns(void)
+{
+	return div_u64(NSEC_PER_SEC, hb_current_fps());
+}
+
+/* The existing SCX watchdog owns the work item and drains it on exit. */
+static bool hmbird_heartbeat_expired(void)
+{
+	unsigned long deadline = atomic_long_read(&hb_expires);
+
+	if (!deadline || time_before(jiffies, deadline))
+		return false;
+	if (atomic_long_cmpxchg(&hb_expires, deadline, 0) != deadline)
+		return false;
+	WRITE_ONCE(hb_timeout, 1);
+	return true;
+}
+
+static bool hb_game_task(struct task_struct *p)
+{
+	struct pid *game;
+	bool match;
+
+	rcu_read_lock();
+	game = rcu_dereference(hb_game);
+	match = game && task_tgid(p) == game;
+	rcu_read_unlock();
+	return match;
+}
+
+/* Match Android profiles, including nested uid_<uid>/pid_<pid> groups. */
+static int hb_find_profile(struct cgroup *group)
+{
+	char name[32];
+	int depth;
+
+	for (depth = 0; group && group->level && depth < 4; depth++) {
+		if (cgroup_name(group, name, sizeof(name)) > 0) {
+			if (!strcmp(name, "top-app"))
+				return 2;
+			if (!strcmp(name, "foreground") || !strcmp(name, "camera-daemon"))
+				return 5;
+			if (!strcmp(name, "system-background"))
+				return 7;
+			if (!strcmp(name, "background") || !strcmp(name, "restricted"))
+				return 9;
+		}
+		group = cgroup_parent(group);
+	}
+	return -1;
+}
+
+/*
+ * select_cpu and enqueue run with IRQs disabled. Cache the hierarchy walk
+ * by kernfs ID on this CPU, without retaining any cgroup pointers. Moving
+ * to another cgroup changes its ID. Renames expire within a quarter second.
+ */
+static int hb_group_level(struct cgroup *group)
+{
+	struct hb_cpu *hc = this_cpu_ptr(&hb_cpus);
+	struct hb_profile *profile;
+	u64 id;
+
+	if (!group || !group->level)
+		return -1;
+	id = cgroup_id(group);
+	profile = &hc->profiles[hash_64(id, ilog2(ARRAY_SIZE(hc->profiles)))];
+	if (profile->id != id || time_after_eq(jiffies, profile->expires)) {
+		profile->level = hb_find_profile(group);
+		profile->id = id;
+		profile->expires = jiffies + HZ / 4;
+	}
+	return profile->level;
+}
+
+static int hb_level(struct task_struct *p)
+{
+	unsigned long roles;
+	int level;
+
+	if (p->flags & PF_KTHREAD)
+		return 6;
+	if (p->policy == SCHED_IDLE)
+		return 9;
+	roles = oplus_get_im_flag(p);
+	if (hb_game_task(p))
+		return p->pid == p->tgid || (roles & BIT(IM_FLAG_RENDER_THREAD)) ? 1 : 2;
+
+	/* Only system processes may be identified by their display roles. */
+	if (uid_eq(task_uid(p), KUIDT_INIT(1000))) {
+		if ((roles & (BIT(IM_FLAG_SURFACEFLINGER) | BIT(IM_FLAG_HWC))) ||
+		    !strncmp(p->comm, "surfaceflinger", TASK_COMM_LEN))
+			return 0;
+		if ((roles & BIT(IM_FLAG_RENDERENGINE)) ||
+		    !strncmp(p->comm, "ndroid.systemui", TASK_COMM_LEN))
+			return 4;
+	}
+	if (test_task_ux(p))
+		return 3;
+	rcu_read_lock();
+	level = -1;
+#ifdef CONFIG_CPUSETS
+	level = hb_group_level(task_cgroup(p, cpuset_cgrp_id));
+#endif
+	if (level < 0)
+		level = hb_group_level(task_cgroup(p, cpu_cgrp_id));
+	rcu_read_unlock();
+	if (level >= 0)
+		return level;
+	if (p->policy == SCHED_EXT)
+		return 4;
+	if (p->static_prio < DEFAULT_PRIO)
+		return 6;
+	return p->static_prio > DEFAULT_PRIO ? 9 : 8;
+}
+
+/* The scheduler clock is monotonic across CPUs, including during pulls. */
+static u64 hb_deadline(int level)
+{
+	return div_u64((u64)hb_latency_ms[level] * 120 * NSEC_PER_MSEC,
+		       hb_current_fps());
+}
+
+unsigned long hmbird_cpu_util(int cpu)
+{
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+	u64 age, window;
+	unsigned long util;
+
+	if (!scx_enabled() || !hmbird_active() || !READ_ONCE(hb_gov))
+		return 0;
+
+	age = ktime_get_ns() - READ_ONCE(hc->last_update);
+	window = hb_window_ns();
+	if (age >= 4 * window)
+		return 0;
+	util = READ_ONCE(hc->util);
+	return util >> div64_u64(age, window);
+}
+EXPORT_SYMBOL_GPL(hmbird_cpu_util);
+
+/*
+ * A 32-bit clock in 1024 ns units keeps the last accounting stamp and
+ * scaled task demand in six bytes. Use modular subtraction across wraps.
+ * A sleeping task loses its old demand after a complete frame.
+ */
+static void hb_enable_task(struct task_struct *p, struct scx_enable_args *args)
+{
+	p->scx->hb_demand = min_t(unsigned long, p->se.avg.util_avg, SCHED_CAPACITY_SCALE);
+	p->scx->hb_stamp = ktime_get_ns() >> 10;
+}
+
+static unsigned long hb_task_demand(struct task_struct *p)
+{
+	u32 now = ktime_get_ns() >> 10;
+	u32 age = now - p->scx->hb_stamp;
+	u32 window = hb_window_ns() >> 10;
+
+	if (age >= window)
+		return 0;
+	return p->scx->hb_demand * (window - age) / window;
+}
+
+static void hb_account_task(struct task_struct *p, u64 now, u64 delta,
+			    u64 window, unsigned long capacity)
+{
+	u32 stamp = now >> 10;
+	u32 elapsed = stamp - p->scx->hb_stamp;
+	u32 period = window >> 10;
+	u32 served = min_t(u64, delta >> 10, period);
+	u32 retained = period - min(max(elapsed, served), period);
+
+	p->scx->hb_demand = (p->scx->hb_demand * retained + served * capacity) / period;
+	p->scx->hb_stamp = stamp;
+}
+
+/* Executed with the runqueue locked, without a separate polling timer. */
+static void hmbird_account_runtime(struct rq *rq, u64 delta)
+{
+	int cpu = cpu_of(rq);
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+	u64 now = ktime_get_ns();
+	u64 window = hb_window_ns();
+	u64 elapsed = now - hc->window_start;
+	unsigned long capacity = arch_scale_cpu_capacity(cpu);
+	unsigned long util;
+
+	hb_account_task(rq->curr, now, delta, window, capacity);
+	if (elapsed >= 2 * window) {
+		hc->busy = 0;
+		hc->window_start = now - min(delta, window);
+		elapsed = min(delta, window);
+	}
+	hc->busy = min(hc->busy + delta, window);
+	if (elapsed < window && now - hc->last_update < HB_SLICE_NS)
+		return;
+	util = div64_u64(hc->busy * capacity, max(window, elapsed));
+	if (elapsed >= window) {
+		hc->window_start = now;
+		hc->busy = 0;
+	} else {
+		util = max(util, hmbird_cpu_util(cpu));
+	}
+	WRITE_ONCE(hc->util, util);
+	WRITE_ONCE(hc->last_update, now);
+	if (READ_ONCE(hb_gov))
+		cpufreq_update_util(rq, 0);
+}
+
+/*
+ * Favor a fitting core in the lowest sufficient capacity class. For a
+ * frame-critical task prefer a fast idle core, allowing thermal pressure
+ * and a busy higher-priority class to change the effective ordering.
+ */
+static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
+{
+	unsigned long need, best_cap = 0;
+	unsigned int fit = READ_ONCE(hb_misfit);
+	int cpu, best = -1, fallback = -1;
+	int level;
+
+	if (p->nr_cpus_allowed == 1 || is_migration_disabled(p))
+		return prev;
+	level = hb_level(p);
+	need = max(hb_task_demand(p), uclamp_eff_value(p, UCLAMP_MIN));
+	if (level <= 2)
+		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE * 3 / 4);
+	if (level < HB_NORMAL)
+		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE / 2);
+	need = min_t(unsigned long, need, uclamp_eff_value(p, UCLAMP_MAX));
+
+	for_each_cpu_and(cpu, p->cpus_ptr, cpu_active_mask) {
+		struct rq *rq = cpu_rq(cpu);
+		unsigned long cap, used;
+		bool fits, best_fits;
+
+		if (!hmbird_cpu_allowed(p, cpu))
+			continue;
+		if (fallback < 0 || cpu == prev)
+			fallback = cpu;
+		if (!cpumask_test_cpu(cpu, idle_masks.cpu) || !available_idle_cpu(cpu))
+			continue;
+
+		cap = max_t(unsigned long, arch_scale_cpu_capacity(cpu), 1);
+		used = thermal_load_avg(rq) + cpu_util_rt(rq) + cpu_util_dl(rq) +
+		       cpu_util_irq(rq);
+		cap -= min(used, cap - 1);
+		fits = cap * fit >= need * 100;
+		best_fits = best_cap * fit >= need * 100;
+		if (best < 0 || (fits && !best_fits) ||
+		    (fits == best_fits && (fits ? cap < best_cap : cap > best_cap)) ||
+		    (cap == best_cap && cpu == prev)) {
+			best = cpu;
+			best_cap = cap;
+		}
+	}
+	if (best >= 0 && test_and_clear_cpu_idle(best)) {
+		p->scx->flags |= SCX_TASK_ENQ_LOCAL;
+		return best;
+	}
+	return fallback >= 0 ? fallback : prev;
+}
+
+static void hb_enqueue(struct task_struct *p, u64 flags)
+{
+	struct rq *rq = task_rq(p);
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu_of(rq));
+	int level = hb_level(p);
+	u64 slice = HB_SLICE_NS;
+
+	if (level >= HB_NORMAL) {
+		/* Bound the advantage of a positive nice weight, as in SCX. */
+		slice = clamp_t(u64, (u64)p->scx->weight * HB_SLICE_NS / 50,
+				HB_SLICE_NS, 4 * HB_SLICE_NS);
+	}
+	hc->queued[level]++;
+	/* Last runnable tasks must remain available on their own runqueue. */
+	if ((flags & SCX_ENQ_LAST) || is_migration_disabled(p) ||
+	    ((flags & SCX_ENQ_LOCAL) && !rq->scx->local_dsq.nr)) {
+		hc->local++;
+		scx_bpf_dispatch(p, SCX_DSQ_LOCAL, slice, flags);
+		return;
+	}
+
+	/* FIFO ordering per level. Stamp a soft deadline for starvation rescue. */
+	p->scx->dsq_vtime = ktime_get_ns() + hb_deadline(level);
+	scx_bpf_dispatch(p, HB_BASE_ID + level, slice, flags);
+	if (level < HB_NORMAL && (flags & SCX_ENQ_WAKEUP) &&
+	    rq->curr->sched_class == &ext_sched_class &&
+	    rq->curr->scx->slice > HB_SLICE_NS) {
+		rq->curr->scx->slice = 0;
+		resched_curr(rq);
+	}
+}
+
+/* Queue heads can disappear at any time. The SCX consumer revalidates them. */
+static int hb_expired(unsigned long candidates, u64 now)
+{
+	struct sched_ext_entity *head;
+	int level, oldest = -1;
+	u64 earliest = now;
+
+	for_each_set_bit(level, &candidates, HB_LEVELS) {
+		struct scx_dispatch_q *dsq = hb_queues[level];
+		u64 deadline;
+
+		raw_spin_lock(&dsq->lock);
+		head = list_first_entry_or_null(&dsq->fifo,
+						struct sched_ext_entity, dsq_node.fifo);
+		if (head) {
+			deadline = head->dsq_vtime;
+			if (time_before64(deadline, earliest)) {
+				earliest = deadline;
+				oldest = level;
+			}
+		}
+		raw_spin_unlock(&dsq->lock);
+	}
+	return oldest;
+}
+
+static void hb_dispatch(s32 cpu, struct task_struct *prev)
+{
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+	unsigned long ready = 0, regular;
+	int level, expired = -1;
+
+	for (level = 0; level < HB_LEVELS; level++) {
+		if (READ_ONCE(hb_queues[level]->nr))
+			ready |= BIT(level);
+	}
+	if (!ready)
+		return;
+
+	/* A bounded burst of periodic work cannot starve normal queues. */
+	if (!is_power_of_2(ready))
+		expired = hb_expired(ready, ktime_get_ns());
+	while (ready) {
+		regular = ready & GENMASK(HB_LEVELS - 1, HB_NORMAL);
+		if (regular && hc->periodic >= HB_BURST_MAX) {
+			level = hb_expired(regular, ktime_get_ns());
+			if (level < 0)
+				level = __ffs(regular);
+		} else if (expired >= 0) {
+			level = expired;
+		} else if (ready != regular) {
+			level = __ffs(ready);
+		} else {
+			int idx = hc->normal_idx;
+
+			if (!(regular & BIT(idx + HB_NORMAL)) || !hc->credit) {
+				do {
+					idx = (idx + 1) % ARRAY_SIZE(hb_quota);
+				} while (!(regular & BIT(idx + HB_NORMAL)));
+				hc->normal_idx = idx;
+				hc->credit = hb_quota[idx];
+			}
+			level = idx + HB_NORMAL;
+		}
+		ready &= ~BIT(level);
+		if (scx_bpf_consume(HB_BASE_ID + level)) {
+			hc->served[level]++;
+			if (level == expired)
+				hc->rescue++;
+			if (level < HB_NORMAL) {
+				hc->periodic = min(hc->periodic + 1, HB_BURST_MAX);
+			} else {
+				hc->periodic = 0;
+				if (level == hc->normal_idx + HB_NORMAL && hc->credit)
+					hc->credit--;
+			}
+			return;
+		}
+		if (level == expired)
+			expired = -1;
+	}
+}
+
+static void hb_running(struct task_struct *p)
+{
+#ifdef CONFIG_SCHED_HRTICK
+	struct rq *rq = task_rq(p);
+
+	/* One-shot expiry only when there is actual competition for this CPU. */
+	if (READ_ONCE(hb_tick) && rq->nr_running > 1 && hrtick_enabled(rq) &&
+	    p->scx->slice && p->scx->slice < TICK_NSEC) {
+		hrtick_start(rq, p->scx->slice);
+		per_cpu(hb_cpus, cpu_of(rq)).ticks++;
+	}
+#endif
+}
+
+static s32 hb_init(void)
+{
+	int level, cpu;
+
+	for (level = 0; level < HB_LEVELS; level++) {
+		struct scx_dispatch_q *dsq;
+
+		dsq = create_dsq(HB_BASE_ID + level, NUMA_NO_NODE);
+		if (IS_ERR(dsq))
+			return PTR_ERR(dsq);
+		hb_queues[level] = dsq;
+	}
+	for_each_possible_cpu(cpu) {
+		struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+
+		memset(hc, 0, sizeof(*hc));
+		hc->normal_idx = ARRAY_SIZE(hb_quota) - 1;
+		hc->window_start = ktime_get_ns();
+	}
+	WRITE_ONCE(hb_timeout, 0);
+	if (!hb_partial)
+		scx_bpf_switch_all();
+	return 0;
+}
+
+static void hb_exit(struct scx_exit_info *info)
+{
+	atomic_long_set(&hb_expires, 0);
+	WRITE_ONCE(hb_last_exit, info->kind);
+	memset(hb_queues, 0, sizeof(hb_queues));
+}
+
+static struct sched_ext_ops hmbird_ops = {
+	.select_cpu = hb_select_cpu,
+	.enqueue = hb_enqueue,
+	.dispatch = hb_dispatch,
+	.running = hb_running,
+	.enable = hb_enable_task,
+	.init = hb_init,
+	.exit = hb_exit,
+	.flags = SCX_OPS_ENQ_LAST,
+	.timeout_ms = 5000,
+	.name = "hmbird",
+};
+
+static int hb_set_game(unsigned int tgid)
+{
+	struct pid *next = NULL, *old;
+	struct task_struct *task;
+
+	if (tgid) {
+		next = find_get_pid(tgid);
+		if (!next)
+			return -ESRCH;
+		task = get_pid_task(next, PIDTYPE_TGID);
+		if (!task || (task->flags & PF_KTHREAD)) {
+			if (task)
+				put_task_struct(task);
+			put_pid(next);
+			return -EINVAL;
+		}
+		put_task_struct(task);
+	}
+	old = rcu_replace_pointer(hb_game, next, lockdep_is_held(&hb_control_lock));
+	if (old) {
+		synchronize_rcu();
+		put_pid(old);
+	}
+	return 0;
+}
+
+enum hb_knob {
+	HB_ENABLE, HB_PARTIAL, HB_GAME, HB_FPS, HB_TICK, HB_GOV, HB_MISFIT,
+	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE,
+};
+
+struct hb_control {
+	const char *name;
+	enum hb_knob knob;
+	unsigned int min;
+	unsigned int max;
+};
+
+static const struct hb_control hb_controls[] = {
+	{ "scx_enable", HB_ENABLE, 0, 1 },
+	{ "partial_ctrl", HB_PARTIAL, 0, 1 },
+	{ "game_pid", HB_GAME, 0, PID_MAX_LIMIT - 1 },
+	{ "heartbeat_enable", HB_HEARTBEAT_ENABLE, 0, 1 },
+	{ "heartbeat", HB_PULSE, 0, UINT_MAX },
+	{ "slim_walt/follow_panel", HB_PANEL, 0, 1 },
+	{ "misfit_ds", HB_MISFIT, 1, 100 },
+#ifdef CONFIG_SCHED_HRTICK
+	{ "scx_shadow_tick_enable", HB_TICK, 0, 1 },
+#endif
+	{ "slim_walt/frame_per_sec", HB_FPS, 30, 240 },
+	{ "slim_freq_gov/scx_gov_ctrl", HB_GOV, 0, 1 },
+};
+
+static int hb_control_show(struct seq_file *m, void *unused)
+{
+	const struct hb_control *ctl = m->private;
+	struct pid *game;
+	unsigned int value;
+
+	guard(mutex)(&hb_control_lock);
+	switch (ctl->knob) {
+	case HB_ENABLE:
+		value = hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED;
+		break;
+	case HB_PARTIAL:
+		value = hb_partial;
+		break;
+	case HB_GAME:
+		game = rcu_dereference_protected(hb_game, lockdep_is_held(&hb_control_lock));
+		rcu_read_lock();
+		value = game && pid_task(game, PIDTYPE_TGID) ? pid_vnr(game) : 0;
+		rcu_read_unlock();
+		break;
+	case HB_FPS:
+		value = hb_current_fps();
+		break;
+	case HB_PANEL:
+		value = hb_follow_panel;
+		break;
+	case HB_HEARTBEAT_ENABLE:
+		value = !!atomic_long_read(&hb_expires);
+		break;
+	case HB_PULSE:
+		value = hb_heartbeat;
+		break;
+	case HB_TICK:
+		value = hb_tick;
+		break;
+	case HB_GOV:
+		value = hb_gov;
+		break;
+	case HB_MISFIT:
+		value = hb_misfit;
+		break;
+	default:
+		return -EINVAL;
+	}
+	seq_printf(m, "%u\n", value);
+	return 0;
+}
+
+static int hb_control_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, hb_control_show, pde_data(inode));
+}
+
+static ssize_t hb_control_write(struct file *file, const char __user *buf,
+				size_t count, loff_t *ppos)
+{
+	const struct hb_control *ctl = pde_data(file_inode(file));
+	unsigned int value;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!count || count > 12)
+		return -EINVAL;
+	ret = kstrtouint_from_user(buf, count, 10, &value);
+	if (ret)
+		return ret;
+	if (value < ctl->min || value > ctl->max)
+		return -ERANGE;
+
+	guard(mutex)(&hb_control_lock);
+	switch (ctl->knob) {
+	case HB_ENABLE:
+		if (value) {
+			if (!hmbird_active() || scx_ops_enable_state() != SCX_OPS_ENABLED)
+				ret = scx_ops_enable(&hmbird_ops);
+		} else {
+			scx_unregister_owner(&hmbird_ops);
+		}
+		break;
+	case HB_PARTIAL:
+		if (hmbird_active() && value != hb_partial)
+			return -EBUSY;
+		hb_partial = value;
+		break;
+	case HB_GAME:
+		ret = hb_set_game(value);
+		break;
+	case HB_FPS:
+		WRITE_ONCE(hb_fps, value);
+		WRITE_ONCE(hb_follow_panel, 0);
+		break;
+	case HB_PANEL:
+		WRITE_ONCE(hb_follow_panel, value);
+		break;
+	case HB_HEARTBEAT_ENABLE:
+	case HB_PULSE: {
+		unsigned long next = (jiffies + HB_HEARTBEAT) ?: 1;
+
+		guard(mutex)(&scx_ops_enable_mutex);
+		if (!hmbird_active() || scx_ops_enable_state() != SCX_OPS_ENABLED)
+			return -ENODEV;
+		if (ctl->knob == HB_PULSE) {
+			if (!atomic_long_read(&hb_expires))
+				return -EINVAL;
+			hb_heartbeat = value;
+		} else if (!value) {
+			next = 0;
+		}
+		atomic_long_set(&hb_expires, next);
+		break;
+	}
+	case HB_TICK:
+		WRITE_ONCE(hb_tick, value);
+		break;
+	case HB_GOV:
+		WRITE_ONCE(hb_gov, value);
+		break;
+	case HB_MISFIT:
+		WRITE_ONCE(hb_misfit, value);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (ret)
+		return ret;
+	return count;
+}
+
+static const struct proc_ops hb_proc_ops = {
+	.proc_open = hb_control_open,
+	.proc_read = seq_read,
+	.proc_write = hb_control_write,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
+static int hb_stats_show(struct seq_file *m, void *unused)
+{
+	u64 queued[HB_LEVELS] = {}, served[HB_LEVELS] = {};
+	u64 local = 0, rescue = 0, ticks = 0;
+	int cpu, i;
+
+	/* Serialize against queue creation and teardown, never against dispatch. */
+	guard(mutex)(&scx_ops_enable_mutex);
+	seq_printf(m, "enabled %u\npartial %u\nfps %u\nlast_exit %u\n",
+		   hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED,
+		   READ_ONCE(hb_partial), hb_current_fps(), READ_ONCE(hb_last_exit));
+	seq_printf(m, "panel_hz %u\nfollow_panel %u\nheartbeat_timeout %u\n",
+		   READ_ONCE(hb_panel_rate), READ_ONCE(hb_follow_panel), READ_ONCE(hb_timeout));
+	for_each_possible_cpu(cpu) {
+		struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+
+		for (i = 0; i < HB_LEVELS; i++) {
+			queued[i] += READ_ONCE(hc->queued[i]);
+			served[i] += READ_ONCE(hc->served[i]);
+		}
+		local += READ_ONCE(hc->local);
+		rescue += READ_ONCE(hc->rescue);
+		ticks += READ_ONCE(hc->ticks);
+		seq_printf(m, "cpu %d capacity %lu util %lu online %u\n",
+			   cpu, (unsigned long)arch_scale_cpu_capacity(cpu),
+			   hmbird_cpu_util(cpu), cpu_online(cpu));
+	}
+	seq_printf(m, "local %llu\nrescue %llu\nhrtick %llu\n", local, rescue, ticks);
+	for (i = 0; i < HB_LEVELS; i++)
+		seq_printf(m, "level %d target_ns %llu queued %llu served %llu\n",
+			   i, hb_deadline(i), queued[i], served[i]);
+	return 0;
+}
+
+static int __init hb_proc_init(void)
+{
+	struct proc_dir_entry *dir;
+	int i;
+
+	dir = proc_mkdir("hmbird_sched", NULL);
+	if (!dir)
+		return -ENOMEM;
+	if (!proc_mkdir("slim_walt", dir) || !proc_mkdir("slim_freq_gov", dir))
+		goto fail;
+
+	for (i = 0; i < ARRAY_SIZE(hb_controls); i++) {
+		const struct hb_control *ctl = &hb_controls[i];
+
+		if (!proc_create_data(ctl->name, 0600, dir, &hb_proc_ops, (void *)ctl))
+			goto fail;
+	}
+	if (!proc_create_single("hmbird_stats", 0400, dir, hb_stats_show))
+		goto fail;
+	return 0;
+fail:
+	proc_remove(dir);
+	return -ENOMEM;
+}
+late_initcall(hb_proc_init);

@@ -2614,6 +2614,14 @@ static inline bool is_cpu_allowed(struct task_struct *p, int cpu)
 	return cpu_online(cpu);
 }
 
+#ifdef CONFIG_SCHED_HMBIRD
+/* Apply the same affinity, hotplug and vendor restrictions to SCX pulls. */
+bool hmbird_cpu_allowed(struct task_struct *p, int cpu)
+{
+	return cpu_active(cpu) && is_cpu_allowed(p, cpu);
+}
+#endif
+
 /*
  * This is how migration works:
  *
@@ -6865,7 +6873,8 @@ static void __sched notrace __schedule(unsigned int sched_mode)
 	if (skip_schedule)
 		return;
 
-	if (sched_feat(HRTICK) || sched_feat(HRTICK_DL))
+	if (sched_feat(HRTICK) || sched_feat(HRTICK_DL) ||
+	    (IS_ENABLED(CONFIG_SCHED_HMBIRD) && task_on_scx(prev)))
 		hrtick_clear(rq);
 
 	local_irq_disable();

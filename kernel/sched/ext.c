@@ -104,8 +104,19 @@ static bool scx_switching_all;
 DEFINE_STATIC_KEY_FALSE(__scx_switched_all);
 
 static struct sched_ext_ops scx_ops;
-/* Identity of the registered struct_ops map, protected by scx_ops_enable_mutex. */
+/* Identity of the active policy, serialized by scx_ops_enable_mutex. */
 static const struct sched_ext_ops *scx_ops_owner;
+#ifdef CONFIG_SCHED_HMBIRD
+static struct sched_ext_ops hmbird_ops;
+static void hmbird_account_runtime(struct rq *rq, u64 delta);
+static bool hmbird_heartbeat_expired(void);
+static void scx_ops_disable(enum scx_exit_kind kind);
+
+static inline bool hmbird_active(void)
+{
+	return READ_ONCE(scx_ops_owner) == &hmbird_ops;
+}
+#endif
 static atomic64_t scx_enable_seq = ATOMIC64_INIT(0);
 static bool scx_warned_zero_slice;
 
@@ -624,6 +635,10 @@ static void update_curr_scx(struct rq *rq)
 	curr->se.sum_exec_runtime += delta_exec;
 	account_group_exec_runtime(curr, delta_exec);
 	cgroup_account_cputime(curr, delta_exec);
+#ifdef CONFIG_SCHED_HMBIRD
+	if (hmbird_active())
+		hmbird_account_runtime(rq, delta_exec);
+#endif
 
 	if (curr->scx->slice != SCX_SLICE_INF) {
 		curr->scx->slice -= min(curr->scx->slice, delta_exec);
@@ -1221,6 +1236,11 @@ static void dispatch_to_local_dsq_unlock(struct rq *rq, struct rq_flags *rf,
 
 static bool task_can_run_on_rq(struct task_struct *p, struct rq *rq)
 {
+#ifdef CONFIG_SCHED_HMBIRD
+	if (hmbird_active())
+		return test_rq_online(rq) && !is_migration_disabled(p) &&
+		       hmbird_cpu_allowed(p, cpu_of(rq));
+#endif
 	return likely(test_rq_online(rq)) && !is_migration_disabled(p) &&
 		cpumask_test_cpu(cpu_of(rq), p->cpus_ptr);
 }
@@ -2205,6 +2225,13 @@ static void scx_watchdog_workfn(struct work_struct *work)
 
 	scx_watchdog_timestamp = jiffies;
 
+#ifdef CONFIG_SCHED_HMBIRD
+	if (hmbird_active() && hmbird_heartbeat_expired()) {
+		pr_info("sched_ext: HMBIRD heartbeat timed out, disabling\n");
+		scx_ops_disable(SCX_EXIT_UNREG);
+		return;
+	}
+#endif
 	for_each_online_cpu(cpu) {
 		if (unlikely(check_rq_for_timeouts(cpu_rq(cpu))))
 			break;
@@ -2969,7 +2996,7 @@ static void scx_ops_disable_workfn(struct kthread_work *work)
 
 	switch (kind) {
 	case SCX_EXIT_UNREG:
-		reason = "BPF scheduler unregistered";
+		reason = "scheduler unregistered";
 		break;
 	case SCX_EXIT_SYSRQ:
 		reason = "disabled by sysrq-S";
@@ -3114,7 +3141,7 @@ forward_progress_guaranteed:
 	cpus_read_unlock();
 
 	if (ei->kind >= SCX_EXIT_ERROR) {
-		printk(KERN_ERR "sched_ext: BPF scheduler \"%s\" errored, disabling\n", scx_ops.name);
+		pr_err("sched_ext: scheduler \"%s\" errored, disabling\n", scx_ops.name);
 
 		if (ei->msg[0] == '\0')
 			printk(KERN_ERR "sched_ext: %s\n", ei->reason);
@@ -3128,7 +3155,7 @@ forward_progress_guaranteed:
 		SCX_CALL_OP(SCX_KF_UNLOCKED, exit, ei);
 
 	memset(&scx_ops, 0, sizeof(scx_ops));
-	scx_ops_owner = NULL;
+	WRITE_ONCE(scx_ops_owner, NULL);
 
 	rhashtable_walk_enter(&dsq_hash, &rht_iter);
 	do {
@@ -3243,7 +3270,7 @@ static int scx_ops_enable(struct sched_ext_ops *ops)
 	 * disable path. Failure triggers full disabling from here on.
 	 */
 	scx_ops = *ops;
-	scx_ops_owner = ops;
+	WRITE_ONCE(scx_ops_owner, ops);
 
 	WARN_ON_ONCE(scx_ops_set_enable_state(SCX_OPS_PREPPING) !=
 		     SCX_OPS_DISABLED);
@@ -3676,18 +3703,23 @@ static int bpf_scx_reg(void *kdata)
 	return scx_ops_enable(kdata);
 }
 
-static void bpf_scx_unreg(void *kdata)
+static void scx_unregister_owner(const struct sched_ext_ops *owner)
 {
 	bool active;
 
 	/* An aborted scheduler's link may outlive its replacement. */
 	mutex_lock(&scx_ops_enable_mutex);
-	active = scx_ops_owner == kdata;
+	active = scx_ops_owner == owner;
 	if (active)
 		scx_ops_disable(SCX_EXIT_UNREG);
 	mutex_unlock(&scx_ops_enable_mutex);
 	if (active)
 		kthread_flush_work(&scx_ops_disable_work);
+}
+
+static void bpf_scx_unreg(void *kdata)
+{
+	scx_unregister_owner(kdata);
 }
 
 static int bpf_scx_init(struct btf *btf)
@@ -3900,7 +3932,7 @@ static void sysrq_handle_sched_ext_reset(u8 key)
 	if (scx_ops_helper)
 		scx_ops_disable(SCX_EXIT_SYSRQ);
 	else
-		pr_info("sched_ext: BPF scheduler not yet used\n");
+		pr_info("sched_ext: scheduler not yet used\n");
 }
 
 static const struct sysrq_key_op sysrq_sched_ext_reset_op = {
@@ -4762,3 +4794,7 @@ static int __init register_ext_kfuncs(void)
 	return 0;
 }
 __initcall(register_ext_kfuncs);
+
+#ifdef CONFIG_SCHED_HMBIRD
+#include "hmbird.c"
+#endif

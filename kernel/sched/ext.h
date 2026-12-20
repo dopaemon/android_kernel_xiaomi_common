@@ -127,6 +127,9 @@ static inline bool task_on_scx(const struct task_struct *p)
 }
 
 bool task_should_scx(struct task_struct *p);
+#ifdef CONFIG_SCHED_HMBIRD
+bool hmbird_cpu_allowed(struct task_struct *p, int cpu);
+#endif
 DECLARE_PER_CPU(struct scx_rq, scx_runqueues);
 void scx_reweight_task(struct rq *rq, struct task_struct *p);
 void scx_switching_to(struct rq *rq, struct task_struct *p);

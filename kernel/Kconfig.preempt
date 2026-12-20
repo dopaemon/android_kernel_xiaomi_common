@@ -157,4 +157,14 @@ config SCHED_CLASS_EXT
 
 	  See Documentation/scheduler/sched-ext.rst for more details.
 
+config SCHED_HMBIRD
+	bool "HMBIRD frame-aware scheduler for sched_ext"
+	depends on SCHED_CLASS_EXT && 64BIT && SMP && PROC_FS && CGROUP_SCHED
+	help
+	  Build the optional HMBIRD scheduling policy for Android.
+	  It provides latency classes, CPU capacity selection and load
+	  tracking on the existing sched_ext dispatch queues. Enable it
+	  at runtime through /proc/hmbird_sched/scx_enable. The default
+	  scheduler and external BPF policies remain available.
+
 source "kernel/oplus_ux/Kconfig"
