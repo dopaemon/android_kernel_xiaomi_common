@@ -229,10 +229,14 @@ config MACVTAP
 	  will be called macvtap.
 
 config IPVLAN_L3S
-	depends on NETFILTER
-	depends on IPVLAN
-	def_bool y
+	bool "IPVLAN symmetric layer 3 mode" if EXPERT
+	depends on NETFILTER && IPVLAN
+	default y
 	select NET_L3_MASTER_DEV
+	help
+	  Process both directions through the netfilter hooks for connection
+	  tracking. Disable this mode to use plain L2 and L3 IPVLAN on systems
+	  that must preserve a network device layout without L3 master support.
 
 config IPVLAN
 	tristate "IP-VLAN support"
