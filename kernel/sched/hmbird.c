@@ -40,6 +40,26 @@ enum hb_load_policy {
 	HB_AVG,
 };
 
+enum hb_pressure {
+	HB_CPU_LOAD,
+	HB_PARTIAL_LOAD,
+	HB_LITTLE_LOAD,
+	HB_ISO_LOAD,
+	HB_NR_LOADS,
+};
+
+struct hb_threshold {
+	unsigned int low;
+	unsigned int high;
+};
+
+static struct hb_threshold hb_thresholds[HB_NR_LOADS] = {
+	[HB_CPU_LOAD] = { 40, 55 },
+	[HB_PARTIAL_LOAD] = { 40, 55 },
+	[HB_LITTLE_LOAD] = { 50, 65 },
+	[HB_ISO_LOAD] = { 60, 75 },
+};
+
 struct hb_cpu {
 	u64 window_start;
 	u64 busy;
@@ -49,6 +69,8 @@ struct hb_cpu {
 	unsigned int frame_util;
 	unsigned int history[HB_HISTORY];
 	u64 frames;
+	unsigned int pressure;
+	u64 selections;
 	unsigned int normal_idx;
 	unsigned int credit;
 	unsigned int periodic;
@@ -75,6 +97,10 @@ static u64 hb_track_start;
 static unsigned int hb_policy = HB_RECENT;
 static unsigned int hb_prime_target = 100;
 static unsigned int hb_misfit = 90;
+static unsigned int hb_isolate;
+static unsigned int hb_rescue;
+static unsigned int hb_app_only;
+static unsigned long hb_min_capacity;
 static unsigned int hb_last_exit;
 static atomic_long_t hb_expires = ATOMIC_LONG_INIT(0);
 static unsigned int hb_heartbeat;
@@ -313,6 +339,28 @@ static unsigned int hb_close_frame(struct hb_cpu *hc, unsigned long capacity,
 	return max(sample, sum / HB_HISTORY);
 }
 
+/*
+ * Record threshold crossings at frame boundaries and hold the state
+ * between watermarks. Placement only reads these bits on idle CPUs.
+ */
+static void hb_update_pressure(struct hb_cpu *hc, unsigned long capacity)
+{
+	unsigned int bits = hc->pressure;
+	unsigned int percent;
+	int i;
+
+	percent = hc->frame_util * 100 / max(capacity, 1UL);
+	for (i = 0; i < HB_NR_LOADS; i++) {
+		const struct hb_threshold *threshold = &hb_thresholds[i];
+
+		if (percent >= READ_ONCE(threshold->high))
+			bits |= BIT(i);
+		else if (percent <= READ_ONCE(threshold->low))
+			bits &= ~BIT(i);
+	}
+	WRITE_ONCE(hc->pressure, bits);
+}
+
 /* Executed with the runqueue locked, without a separate polling timer. */
 static void hmbird_account_runtime(struct rq *rq, u64 delta)
 {
@@ -325,7 +373,8 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 	unsigned long util;
 
 	hb_account_task(rq->curr, now, delta, window, capacity);
-	if (!READ_ONCE(hb_track))
+	if (!READ_ONCE(hb_track) ||
+	    (READ_ONCE(hb_app_only) && (rq->curr->flags & PF_KTHREAD)))
 		return;
 
 	/* Do not carry a 60 Hz history over to a 120 Hz panel, or vice versa. */
@@ -339,6 +388,7 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 		for (i = 0; i < HB_HISTORY; i++)
 			WRITE_ONCE(hc->history[i], 0);
 		hc->frame_util = 0;
+		WRITE_ONCE(hc->pressure, 0);
 		hc->busy = 0;
 		elapsed = min(delta, window);
 		hc->window_start = now - elapsed;
@@ -357,6 +407,7 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 			delta -= in_frame;
 			elapsed = tail;
 		} while (elapsed >= window);
+		hb_update_pressure(hc, capacity);
 	} else if (now - hc->last_update < HB_SLICE_NS) {
 		hc->busy = min(hc->busy + delta, window);
 		return;
@@ -372,6 +423,33 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 }
 
 /*
+ * A preference, never an eligibility test. Affinity, thermal pressure and
+ * the WALT is_cpu_allowed hook continue to constrain the candidate set.
+ * No CPUs are halted, removed from the system or reserved from RT work.
+ */
+static unsigned int hb_idle_penalty(int cpu, bool periodic, u64 now, u64 window)
+{
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+	unsigned long capacity = arch_scale_cpu_capacity(cpu);
+	unsigned int pressure = 0;
+	enum hb_pressure load;
+	bool prime;
+
+	if (READ_ONCE(hb_track) && hb_recent_util(hc, now, window))
+		pressure = READ_ONCE(hc->pressure);
+	if (READ_ONCE(hb_partial))
+		load = capacity == hb_min_capacity ? HB_LITTLE_LOAD : HB_PARTIAL_LOAD;
+	else
+		load = HB_CPU_LOAD;
+
+	prime = sched_asym_cpucap_active() && capacity == SCHED_CAPACITY_SCALE;
+	if (!periodic && prime && READ_ONCE(hb_isolate) &&
+	    (!READ_ONCE(hb_rescue) || (pressure & BIT(HB_ISO_LOAD))))
+		return 2;
+	return !!(pressure & BIT(load));
+}
+
+/*
  * Favor a fitting core in the lowest sufficient capacity class. For a
  * frame-critical task prefer a fast idle core, allowing thermal pressure
  * and a busy higher-priority class to change the effective ordering.
@@ -380,6 +458,8 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 {
 	unsigned long need, best_cap = 0;
 	unsigned int fit = READ_ONCE(hb_misfit);
+	unsigned int best_penalty = UINT_MAX;
+	u64 now, window;
 	int cpu, best = -1, fallback = -1;
 	int level;
 
@@ -393,9 +473,12 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE / 2);
 	need = min_t(unsigned long, need, uclamp_eff_value(p, UCLAMP_MAX));
 
+	now = ktime_get_ns();
+	window = hb_window_ns();
 	for_each_cpu_and(cpu, p->cpus_ptr, cpu_active_mask) {
 		struct rq *rq = cpu_rq(cpu);
 		unsigned long cap, used;
+		unsigned int penalty;
 		bool fits, best_fits;
 
 		if (!hmbird_cpu_allowed(p, cpu))
@@ -409,16 +492,29 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 		used = thermal_load_avg(rq) + cpu_util_rt(rq) + cpu_util_dl(rq) +
 		       cpu_util_irq(rq);
 		cap -= min(used, cap - 1);
+		penalty = hb_idle_penalty(cpu, level < HB_NORMAL, now, window);
 		fits = cap * fit >= need * 100;
 		best_fits = best_cap * fit >= need * 100;
-		if (best < 0 || (fits && !best_fits) ||
-		    (fits == best_fits && (fits ? cap < best_cap : cap > best_cap)) ||
-		    (cap == best_cap && cpu == prev)) {
-			best = cpu;
-			best_cap = cap;
+		if (best >= 0) {
+			if (best_fits != fits) {
+				if (!fits)
+					continue;
+			} else if (penalty != best_penalty && fits) {
+				if (penalty > best_penalty)
+					continue;
+			} else if (cap != best_cap) {
+				if (fits ? cap > best_cap : cap < best_cap)
+					continue;
+			} else if (cpu != prev) {
+				continue;
+			}
 		}
+		best = cpu;
+		best_cap = cap;
+		best_penalty = penalty;
 	}
 	if (best >= 0 && test_and_clear_cpu_idle(best)) {
+		this_cpu_inc(hb_cpus.selections);
 		p->scx->flags |= SCX_TASK_ENQ_LOCAL;
 		return best;
 	}
@@ -566,9 +662,12 @@ static s32 hb_init(void)
 			return PTR_ERR(dsq);
 		hb_queues[level] = dsq;
 	}
+	hb_min_capacity = ULONG_MAX;
 	for_each_possible_cpu(cpu) {
 		struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
 
+		hb_min_capacity = min_t(unsigned long, hb_min_capacity,
+					arch_scale_cpu_capacity(cpu));
 		memset(hc, 0, sizeof(*hc));
 		hc->normal_idx = ARRAY_SIZE(hb_quota) - 1;
 		hc->window_start = ktime_get_ns();
@@ -743,7 +842,7 @@ static const struct proc_ops hb_session_ops = {
 enum hb_knob {
 	HB_ENABLE, HB_PARTIAL, HB_GAME, HB_FPS, HB_TICK, HB_GOV, HB_MISFIT,
 	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE, HB_TRACK, HB_POLICY, HB_PRIME,
-	HB_WATCHDOG,
+	HB_WATCHDOG, HB_ISOLATE, HB_RESCUE, HB_APP_ONLY, HB_LOW, HB_HIGH,
 };
 
 struct hb_control {
@@ -751,6 +850,7 @@ struct hb_control {
 	enum hb_knob knob;
 	unsigned int min;
 	unsigned int max;
+	enum hb_pressure load;
 };
 
 static const struct hb_control hb_controls[] = {
@@ -763,6 +863,17 @@ static const struct hb_control hb_controls[] = {
 	{ "misfit_ds", HB_MISFIT, 1, 100 },
 	{ "cpu7_tl", HB_PRIME, 1, 100 },
 	{ "watchdog_enable", HB_WATCHDOG, 1, 1 },
+	{ "isolate_ctrl", HB_ISOLATE, 0, 1 },
+	{ "iso_free_rescue", HB_RESCUE, 0, 1 },
+	{ "slim_for_app", HB_APP_ONLY, 0, 1 },
+	{ "cpuctrl_low", HB_LOW, 0, 99, HB_CPU_LOAD },
+	{ "cpuctrl_high", HB_HIGH, 1, 100, HB_CPU_LOAD },
+	{ "parctrl_low_ratio", HB_LOW, 0, 99, HB_PARTIAL_LOAD },
+	{ "parctrl_high_ratio", HB_HIGH, 1, 100, HB_PARTIAL_LOAD },
+	{ "parctrl_low_ratio_l", HB_LOW, 0, 99, HB_LITTLE_LOAD },
+	{ "parctrl_high_ratio_l", HB_HIGH, 1, 100, HB_LITTLE_LOAD },
+	{ "isoctrl_low_ratio", HB_LOW, 0, 99, HB_ISO_LOAD },
+	{ "isoctrl_high_ratio", HB_HIGH, 1, 100, HB_ISO_LOAD },
 	{ "slim_walt/slim_walt_ctrl", HB_TRACK, 0, 1 },
 	{ "slim_walt/slim_walt_policy", HB_POLICY, HB_RECENT, HB_AVG },
 #ifdef CONFIG_SCHED_HRTICK
@@ -803,6 +914,21 @@ static int hb_control_show(struct seq_file *m, void *unused)
 		break;
 	case HB_PULSE:
 		value = hb_heartbeat;
+		break;
+	case HB_LOW:
+		value = hb_thresholds[ctl->load].low;
+		break;
+	case HB_HIGH:
+		value = hb_thresholds[ctl->load].high;
+		break;
+	case HB_ISOLATE:
+		value = hb_isolate;
+		break;
+	case HB_RESCUE:
+		value = hb_rescue;
+		break;
+	case HB_APP_ONLY:
+		value = hb_app_only;
 		break;
 	case HB_TRACK:
 		value = hb_track;
@@ -898,6 +1024,27 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		atomic_long_set(&hb_expires, next);
 		break;
 	}
+	case HB_LOW:
+		if (value >= hb_thresholds[ctl->load].high)
+			return -ERANGE;
+		WRITE_ONCE(hb_thresholds[ctl->load].low, value);
+		break;
+	case HB_HIGH:
+		if (value <= hb_thresholds[ctl->load].low)
+			return -ERANGE;
+		WRITE_ONCE(hb_thresholds[ctl->load].high, value);
+		break;
+	case HB_ISOLATE:
+		WRITE_ONCE(hb_isolate, value);
+		break;
+	case HB_RESCUE:
+		WRITE_ONCE(hb_rescue, value);
+		break;
+	case HB_APP_ONLY:
+		if (value != hb_app_only)
+			WRITE_ONCE(hb_track_start, ktime_get_ns());
+		WRITE_ONCE(hb_app_only, value);
+		break;
 	case HB_TRACK:
 		if (value && !hb_track)
 			WRITE_ONCE(hb_track_start, ktime_get_ns());
@@ -956,6 +1103,24 @@ static int hb_history_show(struct seq_file *m, void *unused)
 	return 0;
 }
 
+static int hb_clusters_show(struct seq_file *m, void *unused)
+{
+	int cpu;
+
+	cpus_read_lock();
+	for_each_online_cpu(cpu) {
+		const struct cpumask *mask = topology_cluster_cpumask(cpu);
+
+		if (cpu != cpumask_first_and(mask, cpu_online_mask))
+			continue;
+		seq_printf(m, "cluster %d cpus %*pbl capacity %lu\n",
+			   topology_cluster_id(cpu), cpumask_pr_args(mask),
+			   (unsigned long)arch_scale_cpu_capacity(cpu));
+	}
+	cpus_read_unlock();
+	return 0;
+}
+
 static int hb_stats_show(struct seq_file *m, void *unused)
 {
 	u64 queued[HB_LEVELS] = {}, served[HB_LEVELS] = {};
@@ -979,9 +1144,10 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 		local += READ_ONCE(hc->local);
 		rescue += READ_ONCE(hc->rescue);
 		ticks += READ_ONCE(hc->ticks);
-		seq_printf(m, "cpu %d capacity %lu util %lu online %u\n",
+		seq_printf(m, "cpu %d capacity %lu util %lu online %u pressure %u picks %llu\n",
 			   cpu, (unsigned long)arch_scale_cpu_capacity(cpu),
-			   hmbird_cpu_util(cpu), cpu_online(cpu));
+			   hmbird_cpu_util(cpu), cpu_online(cpu), READ_ONCE(hc->pressure),
+			   READ_ONCE(hc->selections));
 	}
 	seq_printf(m, "local %llu\nrescue %llu\nhrtick %llu\n", local, rescue, ticks);
 	for (i = 0; i < HB_LEVELS; i++)
@@ -1011,6 +1177,8 @@ static int __init hb_proc_init(void)
 	if (!proc_create("session", 0200, dir, &hb_session_ops))
 		goto fail;
 	if (!proc_create_single("slim_walt/slim_walt_dump", 0400, dir, hb_history_show))
+		goto fail;
+	if (!proc_create_single("cpu_cluster_masks", 0400, dir, hb_clusters_show))
 		goto fail;
 	if (!proc_create_single("hmbird_stats", 0400, dir, hb_stats_show))
 		goto fail;

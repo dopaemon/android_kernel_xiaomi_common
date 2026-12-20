@@ -94,6 +94,37 @@ misfit_ds
     from 1 through 100, default 90. Placement respects affinity, CPU hotplug,
     vendor CPU halts, available capacity and utilization clamps.
 
+cpu_cluster_masks
+    Read the online topology as cluster IDs, CPU lists and capacities.
+    Linux supplies the cluster masks. They are read-only because writing a
+    mask that conflicts with a Xiaomi cpuset can strand runnable work.
+
+cpuctrl_low and cpuctrl_high
+    Lower and upper CPU pressure thresholds, in percent of each CPU's
+    own capacity. Defaults are 40 and 55. When a frame crosses the upper
+    threshold a recently busy idle CPU has lower preference than another
+    fitting idle CPU. Pressure clears below the lower threshold and is
+    ignored when the load estimate expires. The low value must be less
+    than the high value. Allowed percentages range from 0 through 100.
+
+parctrl_low_ratio and parctrl_high_ratio
+    The corresponding thresholds in partial mode, initially 40 and 55.
+    parctrl_low_ratio_l and parctrl_high_ratio_l apply to the lowest
+    capacity class in partial mode, initially 50 and 65.
+
+isolate_ctrl and iso_free_rescue
+    Write 1 to isolate_ctrl to prefer keeping prime CPUs free for periodic
+    work. Write 1 to iso_free_rescue to let ordinary work use a prime CPU
+    at the usual priority while its load is low. isoctrl_low_ratio and
+    isoctrl_high_ratio set this pressure range (60 and 75 by default).
+    Both switches default to 0. This is a placement preference. A pinned
+    task can still run on a prime core, CPUs stay online and WALT, thermal
+    constraints and affinity remain in force.
+
+slim_for_app
+    Write 1 to exclude kernel threads from HMBIRD CPU load estimation.
+    The default of 0 includes all SCX runtime.
+
 scx_shadow_tick_enable
     With CONFIG_SCHED_HRTICK, 1 enables one-shot slice timers on contended
     CPUs. Write 0 to use the ordinary scheduler tick.
@@ -141,7 +172,10 @@ hmbird_stats
     Read the mode, effective FPS, last SCX exit kind, heartbeat timeout,
     per-CPU capacity and recent utilization. For each level, queued counts
     all enqueue decisions and served counts shared-queue dispatches.
-    Local dispatches are reported separately. Counts restart on enable.
+    Local dispatches are reported separately. Per-CPU pressure bits 0 to
+    3 represent full, partial, partial little and isolation pressure. The
+    picks counter records successful idle selections made from that CPU.
+    Counts restart on enable.
 
 Scheduling and testing
 ----------------------
