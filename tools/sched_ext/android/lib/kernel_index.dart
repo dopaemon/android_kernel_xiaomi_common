@@ -200,6 +200,50 @@ enum SlabAction {
   };
 }
 
+/// A metadata category describes a path, never authorizes a read or write.
+enum MetadataGroup {
+  event('Sự kiện thiết bị', 'Device events'),
+  autosuspend('Tự ngủ', 'Autosuspend'),
+  binding('Gắn driver', 'Driver binding'),
+  thermal('Quản lý nhiệt', 'Thermal management'),
+  kfence('KFENCE', 'KFENCE'),
+  adaptive('BQL tự động', 'Adaptive BQL'),
+  tx('Hàng đợi truyền', 'Transmit queues'),
+  network('Sysctl mạng', 'Network sysctls'),
+  backing('Thiết bị lưu trữ', 'Backing devices'),
+  block('Hàng đợi I/O', 'Block queues'),
+  filesystem('Hệ thống tệp', 'Filesystems'),
+  module('Module', 'Modules'),
+  other('Khác', 'Other');
+
+  const MetadataGroup(this.vi, this.en);
+  final String vi, en;
+  String title(bool vietnamese) => vietnamese ? vi : en;
+
+  static MetadataGroup classify(String path) {
+    if (path.endsWith('/uevent')) return event;
+    if (path.endsWith('/power/autosuspend_delay_ms')) return autosuspend;
+    if (path.endsWith('/driver_override')) return binding;
+    if (path.startsWith('/sys/devices/virtual/thermal/')) return thermal;
+    if (path.startsWith('/sys/kernel/slab/') && path.endsWith('/skip_kfence')) {
+      return kfence;
+    }
+    if (path.endsWith('/byte_queue_limits/limit')) return adaptive;
+    if (path.contains('/queues/tx-') &&
+        (path.endsWith('/tx_maxrate') ||
+            path.endsWith('/xps_cpus') ||
+            path.endsWith('/xps_rxqs'))) {
+      return tx;
+    }
+    if (path.startsWith('/proc/sys/net/')) return network;
+    if (path.startsWith('/sys/devices/virtual/bdi/')) return backing;
+    if (path.contains('/block/') && path.contains('/queue/')) return block;
+    if (path.startsWith('/sys/fs/')) return filesystem;
+    if (path.startsWith('/sys/module/')) return module;
+    return other;
+  }
+}
+
 class EntryData {
   const EntryData(
     this.name,
@@ -213,6 +257,10 @@ class EntryData {
   final ControlRule? rule;
   final String? alias;
   String get controlPath => alias ?? name;
+  MetadataGroup? get metadataGroup =>
+      writable && readable && !hasEditor && action == null
+      ? MetadataGroup.classify(name)
+      : null;
   String? get editorGroup =>
       rule?.group ?? (hasEditor ? editorFor(controlPath) : null);
 

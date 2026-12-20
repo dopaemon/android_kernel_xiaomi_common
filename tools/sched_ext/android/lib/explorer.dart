@@ -101,6 +101,22 @@ class _ExplorerState extends State<KernelExplorer> {
     }
   }
 
+  bool get grouped =>
+      selected == Dataset.controls ||
+      mode == _Filter.editor ||
+      mode == _Filter.metadata;
+
+  String? rowGroup(EntryData row) =>
+      mode == _Filter.metadata ? row.metadataGroup?.name : row.editorGroup;
+
+  bool matchesMode(EntryData row) => switch (mode) {
+    _Filter.all => true,
+    _Filter.writable => row.writable,
+    _Filter.editor => row.hasEditor,
+    _Filter.action => row.action != null,
+    _Filter.metadata => row.metadataGroup != null,
+  };
+
   void filter() {
     final needle = search.text.trim().toLowerCase();
     if (scroll.hasClients) scroll.jumpTo(0);
@@ -110,18 +126,8 @@ class _ExplorerState extends State<KernelExplorer> {
           : rows
                 .where(
                   (row) =>
-                      (switch (mode) {
-                        _Filter.all => true,
-                        _Filter.writable => row.writable,
-                        _Filter.editor => row.hasEditor,
-                        _Filter.action => row.action != null,
-                        _Filter.metadata =>
-                          row.writable &&
-                              row.readable &&
-                              !row.hasEditor &&
-                              row.action == null,
-                      }) &&
-                      (group == null || row.editorGroup == group) &&
+                      matchesMode(row) &&
+                      (group == null || rowGroup(row) == group) &&
                       row.contains(needle),
                 )
                 .toList();
@@ -152,22 +158,36 @@ class _ExplorerState extends State<KernelExplorer> {
     _ => id,
   };
 
+  String filterLabel(String id) => mode == _Filter.metadata
+      ? MetadataGroup.values.byName(id).title(c.vi)
+      : groupName(id);
+
   Future<void> selectGroup() async {
     final token = revision;
     final counts = <String, int>{};
     final needle = search.text.trim().toLowerCase();
     for (final row in rows) {
-      if (!row.contains(needle)) continue;
-      final id = row.editorGroup;
-      if (id != null && (selected == Dataset.controls || row.hasEditor)) {
-        counts[id] = (counts[id] ?? 0) + 1;
-      }
+      if (!row.contains(needle) || !matchesMode(row)) continue;
+      final id = rowGroup(row);
+      if (id != null) counts[id] = (counts[id] ?? 0) + 1;
     }
-    final groups = counts.keys.toList()..sort();
-    final result = await pick(context, l('Nhóm tinh chỉnh', 'Control group'), {
-      'all': l('Tất cả', 'All'),
-      for (final id in groups) id: '${groupName(id)}  ·  ${counts[id]}',
-    }, group ?? 'all');
+    final groups = counts.keys.toList()
+      ..sort(
+        (a, b) => mode == _Filter.metadata
+            ? counts[b]!.compareTo(counts[a]!)
+            : a.compareTo(b),
+      );
+    final result = await pick(
+      context,
+      mode == _Filter.metadata
+          ? l('Loại tệp chưa hỗ trợ', 'Unsupported file types')
+          : l('Nhóm tinh chỉnh', 'Control group'),
+      {
+        'all': l('Tất cả', 'All'),
+        for (final id in groups) id: '${filterLabel(id)}  ·  ${counts[id]}',
+      },
+      group ?? 'all',
+    );
     if (!mounted || token != revision || result == null) return;
     group = result == 'all' ? null : result;
     filter();
@@ -491,9 +511,7 @@ class _ExplorerState extends State<KernelExplorer> {
                         ),
                         const SizedBox(height: 9),
                         Wrap(
-                          alignment:
-                              selected == Dataset.controls ||
-                                  mode == _Filter.editor
+                          alignment: grouped
                               ? WrapAlignment.spaceBetween
                               : WrapAlignment.center,
                           crossAxisAlignment: WrapCrossAlignment.center,
@@ -532,17 +550,18 @@ class _ExplorerState extends State<KernelExplorer> {
                                 ),
                               ],
                             ),
-                            if ((selected == Dataset.controls ||
-                                    mode == _Filter.editor) &&
-                                index != null &&
-                                !loading)
+                            if (grouped && index != null && !loading)
                               TextButton.icon(
-                                key: const Key('control-group'),
+                                key: Key(
+                                  mode == _Filter.metadata
+                                      ? 'metadata-group'
+                                      : 'control-group',
+                                ),
                                 onPressed: selectGroup,
                                 label: Text(
                                   group == null
                                       ? l('Tất cả nhóm', 'All groups')
-                                      : groupName(group!),
+                                      : filterLabel(group!),
                                 ),
                                 icon: const Icon(
                                   LucideIcons.listFilter,
@@ -810,17 +829,61 @@ class _ExplorerState extends State<KernelExplorer> {
         'This timer uses per-interface settings. Search for this name under the interface.',
       );
     }
-    if (row.name.startsWith('/sys/devices/virtual/block/') &&
+    if (row.metadataGroup == MetadataGroup.block &&
         const {'io_poll', 'io_poll_delay'}.contains(row.detail)) {
       return l(
         'Kernel tham chiếu bỏ qua hoặc từ chối ghi thuộc tính này.',
         'The reference kernel ignores or rejects writes to this attribute.',
       );
     }
-    return l(
-      'Chỉ hiển thị thông tin. Chưa có quy tắc kiểm tra giá trị cho đường dẫn này.',
-      'Metadata only. There is no verified value rule for this path.',
-    );
+    if (row.name == '/sys/fs/f2fs/tuning/reclaim_caches_kb') {
+      return l(
+        'Ghi vào đây chạy lệnh thu hồi bộ nhớ đệm F2FS một lần. Khi đọc, kernel trả về số tệp, nên không thể dùng giá trị này để hoàn tác.',
+        'Writing here triggers a one-time F2FS cache reclaim. Reading returns a file count, so that value cannot undo the command.',
+      );
+    }
+    return switch (row.metadataGroup) {
+      MetadataGroup.binding => l(
+        'Thuộc tính này thay đổi cách hệ thống chọn driver cho thiết bị. Chọn sai có thể khiến thiết bị ngừng hoạt động.',
+        'This changes which driver can bind to the device. An incompatible choice can prevent it from working.',
+      ),
+      MetadataGroup.thermal => l(
+        'Thuộc tính thuộc hệ thống quản lý nhiệt. Driver và dịch vụ của ROM có thể cùng quản lý mục này.',
+        'This belongs to thermal management. The driver and ROM services may manage this entry together.',
+      ),
+      MetadataGroup.adaptive => l(
+        'BQL tự cập nhật giới hạn này khi hoàn tất truyền. Để đặt khoảng điều chỉnh, xem limit_min và limit_max của cùng hàng đợi.',
+        'BQL updates this limit on transmit completion. See limit_min and limit_max on this queue to adjust its range.',
+      ),
+      MetadataGroup.tx when row.detail == 'tx_maxrate' => l(
+        'Giới hạn tốc độ cần driver hỗ trợ. Sự xuất hiện của tệp chưa xác nhận khả năng này.',
+        'Rate limiting requires driver support. The file alone does not establish that capability.',
+      ),
+      MetadataGroup.tx => l(
+        'Mặt nạ XPS phụ thuộc vào số CPU và hàng đợi của thiết bị. App chưa kiểm tra các tổ hợp hợp lệ.',
+        'XPS masks depend on the CPUs and queues available. The app does not validate these combinations yet.',
+      ),
+      MetadataGroup.block => l(
+        'Thuộc tính của hàng đợi I/O này chưa có quy tắc kiểm tra riêng cho driver.',
+        'This I/O queue attribute has no driver-specific validation rule yet.',
+      ),
+      MetadataGroup.filesystem => l(
+        'Mục này phụ thuộc vào hệ thống tệp và tùy chọn gắn phân vùng. App chưa có quy tắc chỉnh phù hợp.',
+        'This setting depends on the filesystem and its mount options. There is no matching validation rule yet.',
+      ),
+      MetadataGroup.network => l(
+        'Tham số mạng chưa có quy tắc kiểm tra. Tác động có thể phụ thuộc vào giao diện hoặc cấu hình mạng của ROM.',
+        'There is no validation rule for this network parameter. Its effect can depend on the interface or ROM configuration.',
+      ),
+      MetadataGroup.module => l(
+        'Tham số module chưa có quy tắc kiểm tra kiểu và giới hạn giá trị.',
+        'This module parameter has no verified type and range check yet.',
+      ),
+      _ => l(
+        'Chỉ hiển thị thông tin. Chưa có quy tắc kiểm tra giá trị cho đường dẫn này.',
+        'Metadata only. There is no verified value rule for this path.',
+      ),
+    };
   }
 
   Future<void> runOnce(EntryData row, SlabAction action) async {
@@ -885,6 +948,8 @@ class _ExplorerState extends State<KernelExplorer> {
         row.tag,
         if (r != null) ...[r.spec, r.source],
         if (action != null) action.description(c.vi),
+        if (selected.paths && row.metadataGroup != null)
+          row.metadataGroup!.title(c.vi),
         if (selected.paths &&
             selected != Dataset.controls &&
             !row.hasEditor &&
@@ -1057,6 +1122,12 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
+          )
+        : rule.path.startsWith('/sys/fs/ext4/') &&
+              !rule.path.endsWith('/inode_readahead_blks')
+        ? l(
+            'Các mục cấp phát này có thể không ảnh hưởng tới phân vùng chỉ đọc. Thay đổi chính sách không hoàn tác dữ liệu đã ghi.',
+            'Allocation settings may have no effect on a read-only mount. Restoring a policy cannot reverse past writes.',
           )
         : rule.path.contains('/byte_queue_limits/')
         ? l(

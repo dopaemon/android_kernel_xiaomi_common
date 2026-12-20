@@ -39,7 +39,10 @@ echo 256 > /sys/block/sda/queue/read_ahead_kb
 echo 128 > /sys/block/sdb/queue/read_ahead_kb
 alias=/sys/block/sdb/queue/read_ahead_kb
 real=$($b readlink -f "$alias")
-explore write "$alias" 512 128 "$real" > /tmp/qa-dump
+explore write "$alias" 8192 128 "$real" > /tmp/qa-dump
+expect_line DC_VALUE=8192
+test "$($b cat /sys/block/sda/queue/read_ahead_kb)" = 256
+explore write "$alias" 512 8192 "$real" > /tmp/qa-dump
 expect_line DC_VALUE=512
 test "$($b cat /sys/block/sda/queue/read_ahead_kb)" = 256
 explore write "$alias" 128 512 "$real" > /tmp/qa-dump

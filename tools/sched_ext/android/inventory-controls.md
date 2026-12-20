@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **494 mẫu đường dẫn** thuộc 10 nhóm. Có 325 đường dẫn cố định, 87 mẫu chỉ dùng `#` cho chỉ số và 76 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và ba mẫu BQL dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **503 mẫu đường dẫn** thuộc 10 nhóm. Có 325 đường dẫn cố định, 90 mẫu chỉ dùng `#` cho chỉ số và 82 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và ba mẫu BQL dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -9,8 +9,8 @@
 | CPU | 92 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
-| Bộ nhớ | 95 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 112 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Lưu trữ | 120 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 116 | BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
@@ -26,7 +26,7 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 ## Giới hạn theo driver
 
 - **CPU.** Mayfly bật `CONFIG_SCHED_BORE=y` và `CONFIG_SCHED_WALT=m`. Các nút WALT phụ thuộc vào module. Mã 4 của chính sách cửa sổ tải bị loại vì [walt.h](../../../kernel/sched/walt/walt.h#L458) định nghĩa nó là trạng thái không hợp lệ.
-- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
+- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh đọc trước, chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
 - **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
 - **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
 - **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài 11 quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
@@ -82,7 +82,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 494 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 503 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -137,14 +137,17 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 494 mẫu cho thấy 433 mẫu có đường dẫn tương ứng.
-Sáu mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 503 mẫu cho thấy 441 mẫu có đường dẫn tương ứng.
+15 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
 
-Sáu điều khiển EXT4 áp dụng riêng cho từng phân vùng. Chúng gồm số khối
-đọc trước inode, thống kê cấp phát khối và bốn tham số của bộ cấp phát.
+Mười hai điều khiển EXT4 áp dụng riêng cho từng phân vùng. Ngoài đọc
+trước inode và thống kê, app có thể chỉnh giới hạn quét tuyến tính, số
+cụm cấp phát trước, ngưỡng ghi số không và các tham số đọc trước bitmap.
+Giới hạn đọc trước bitmap có thể bị vượt trong các lượt tìm kiếm tốn kém.
+Việc khôi phục tham số không hoàn tác các khối đã cấp phát.
 Với hệ thống tệp gắn chỉ đọc, các tham số cấp phát có thể không ảnh hưởng
 đến tải thực tế. Xem [ext4/sysfs.c](../../../fs/ext4/sysfs.c#L209).
 
@@ -156,8 +159,13 @@ app chỉ cho xem để tránh thay đổi thứ tự xử lý. Các mục `nice
 có thể báo `default (cache)`. Xem [workqueue.c](../../../kernel/workqueue.c#L6234).
 
 Đã thử thay đổi rồi khôi phục từng mục trên QEMU bằng BusyBox và mksh.
-Trên mayfly, 54 phân vùng EXT4 và 52 hàng đợi đóng góp 532 đường dẫn
-khớp mười mẫu này trong lần quét chỉ đọc.
+Trong dữ liệu mayfly đã lưu, 54 phân vùng EXT4 và 52 hàng đợi đóng góp
+856 đường dẫn khớp 16 mẫu này.
+
+Mức đọc trước thiết bị chấp nhận cả 4.096 và 8.192 KiB để có thể khôi phục
+giá trị khởi tạo theo [disk_update_readahead](../../../block/blk-settings.c#L462).
+Dùng Tinh chỉnh để chọn một ổ. Trang Hệ thống áp dụng đồng thời cho các ổ
+SCSI. Tùy chọn 8.192 KiB chưa bao quát thiết bị có kích thước I/O tối ưu lớn hơn.
 
 ## CPU và giới hạn hàng đợi truyền
 

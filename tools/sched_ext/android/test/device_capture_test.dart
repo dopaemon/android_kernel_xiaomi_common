@@ -52,6 +52,14 @@ void main() {
         }
       }
       expect(rows.length, summary['paths']);
+      if (summary['metadata_groups'] != null) {
+        final counts = <String, int>{};
+        for (final row in rows.values) {
+          final type = row.metadataGroup?.name;
+          if (type != null) counts[type] = (counts[type] ?? 0) + 1;
+        }
+        expect(counts, summary['metadata_groups']);
+      }
       final status = summary['by_status'];
       expect(
         rows.values.where((r) => r.hasEditor).length,

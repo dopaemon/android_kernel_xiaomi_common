@@ -116,3 +116,9 @@ BQL names use a recursive device path, a single network interface and a
 decimal TX queue index. For sysfs inventories, require both the interface
 uevent and the queue inflight entry. The controls scan checks these siblings
 on the running kernel. A rule match does not establish driver accounting.
+
+For rows marked `metadata-only`, the group column describes the path type.
+The counts in `metadata_groups` cover only these rows. The category is a
+navigation aid and grants no read or write access. Replaying an older scan
+against a newer registry checks name and permission matches only. Aliases
+missing from the original scan cannot be inferred from an unverified path.

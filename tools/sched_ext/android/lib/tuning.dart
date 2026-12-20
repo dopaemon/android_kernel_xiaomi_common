@@ -736,7 +736,9 @@ class _Tuning {
           '512',
           '1024',
           '2048',
-        ], unit: ' KB'),
+          '4096',
+          '8192',
+        ], unit: ' KiB'),
       if (c.has('tcp.cur'))
         select(
           'tcp',

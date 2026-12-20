@@ -163,6 +163,17 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(s['by_status']['advanced-rule'], 3)
         self.assertTrue(all(row[3] == 'network' for row in rows if row[4]))
 
+    def test_unsupported_categories_exclude_editors_and_commands(self):
+        summary, _ = compare([sample('sys',
+            ('/sys/devices/virtual/thermal/foo/uevent', '644'),
+            ('/sys/devices/virtual/thermal/foo/policy', '644'),
+            ('/sys/devices/virtual/block/dm-2/queue/read_ahead_kb', '644'),
+            ('/sys/kernel/slab/example/shrink', '600'),
+            ('/sys/kernel/slab/example/skip_kfence', '600'),
+            ('/sys/module/example/trigger', '200'))])
+        self.assertEqual(summary['metadata_groups'], {'event': 1, 'thermal': 1, 'kfence': 1})
+        self.assertEqual(summary['by_status']['advanced-rule'], 1)
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

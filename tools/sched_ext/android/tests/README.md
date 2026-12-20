@@ -66,3 +66,7 @@ Mốc `QA_BQL_PASS` kiểm tra ba thiết lập BQL của hàng đợi TX loopba
 trên QEMU. Bộ thử từ chối giá trị cũ sai, giới hạn đảo ngược, giá trị vượt
 trần và thời gian ngoài danh sách. Sau khi thử, cả ba giá trị phải khớp
 mức ban đầu. Bài thử không đo tốc độ truyền.
+
+Phép thử riêng ổ UFS kiểm tra tăng đọc trước từ 128 lên 8.192 KiB và giảm
+về 512 rồi 128 KiB, đồng thời theo dõi ổ còn lại. Trên thiết bị có dữ liệu
+quét cũ, có thể chạy lại bài thử đối chiếu mà không cần kết nối ADB.

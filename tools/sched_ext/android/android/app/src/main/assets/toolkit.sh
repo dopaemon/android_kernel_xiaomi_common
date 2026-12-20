@@ -80,7 +80,8 @@ valid_node() {
         /proc/sys/vm/swappiness) number "$2" 0 200 ;;
         /proc/sys/vm/vfs_cache_pressure) number "$2" 0 1000 ;;
         /proc/sys/vm/dirty_ratio|/proc/sys/vm/dirty_background_ratio) number "$2" 1 100 ;;
-        '/sys/block/sd*/queue/read_ahead_kb') number "$2" 0 2048 ;;
+        '/sys/block/sd*/queue/read_ahead_kb')
+            case "$2" in 4096|8192) return 0 ;; *) number "$2" 0 2048 ;; esac ;;
         '/sys/block/sd*/queue/scheduler') listed "$2" "$3" ;;
         /proc/sys/net/ipv4/tcp_congestion_control)
             listed "$2" /proc/sys/net/ipv4/tcp_available_congestion_control ;;

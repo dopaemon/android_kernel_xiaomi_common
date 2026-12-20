@@ -48,7 +48,9 @@ Chọn **/sys → Lệnh SLUB** trên máy đã cấp root để thu hồi slab 
 kiểm tra một cache. Mỗi lệnh cần xác nhận riêng. Kernel có thể từ chối
 kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫn lệnh thuộc
 273 cache. **Chưa hỗ trợ** lọc 3.704 tệp có bit đọc và ghi nhưng chưa có
-trình chỉnh hay thao tác tương ứng. Chạm một dòng để xem thêm thông tin.
+trình chỉnh hay thao tác tương ứng. Chọn **Tất cả nhóm** để lọc theo
+loại tệp. Số bên cạnh mỗi nhóm được tính theo từ khóa tìm kiếm hiện tại.
+Chạm vào một đường dẫn để xem quyền và lý do app chỉ hiển thị thông tin.
 
 **Ổ lưu trữ.** Chọn Tinh chỉnh rồi tìm `/sys/block/sdb/queue` để chỉ chỉnh
 ổ sdb, hoặc đổi tên ổ theo thiết bị đang dùng. Mỗi dòng hiển thị đường dẫn

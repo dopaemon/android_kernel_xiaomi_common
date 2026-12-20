@@ -265,12 +265,12 @@
 /sys/kernel/slab/@/cpu_partial	memory	SLUB per-CPU partial objects	SLUB · Số đối tượng dự trữ trên mỗi CPU	0:120	-	mm/slub.c:5706
 /sys/devices/**/power/control	system	Device runtime power management	Quản lý điện năng khi thiết bị hoạt động	auto|on	-	drivers/base/power/sysfs.c:108
 /sys/devices/**/power/async	system	Asynchronous device suspend	Cho thiết bị ngủ bất đồng bộ	enabled|disabled	-	drivers/base/power/sysfs.c:596
-/sys/devices/virtual/bdi/@/read_ahead_kb	storage	Backing device read-ahead	Đọc trước trên thiết bị lưu trữ	0|16|32|64|128|256|512|1024|2048	KiB	mm/backing-dev.c:133
-/sys/devices/virtual/block/loop#/queue/read_ahead_kb	storage	loop · Read-ahead	loop · Đọc trước	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/bdi/@/read_ahead_kb	storage	Backing device read-ahead	Đọc trước trên thiết bị lưu trữ	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	mm/backing-dev.c:133
+/sys/devices/virtual/block/loop#/queue/read_ahead_kb	storage	loop · Read-ahead	loop · Đọc trước	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
 /sys/devices/virtual/block/loop#/queue/nomerges	storage	loop · Merge policy	loop · Gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
 /sys/devices/virtual/block/loop#/queue/iostats	storage	loop · I/O accounting	loop · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
 /sys/devices/virtual/block/loop#/queue/rq_affinity	storage	loop · Completion CPU affinity	loop · CPU xử lý I/O	0|1|2	-	block/blk-sysfs.c:521
-/sys/devices/virtual/block/ram#/queue/read_ahead_kb	storage	ram · Read-ahead	ram · Đọc trước	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/block/ram#/queue/read_ahead_kb	storage	ram · Read-ahead	ram · Đọc trước	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
 /sys/devices/virtual/block/ram#/queue/nomerges	storage	ram · Merge policy	ram · Gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
 /sys/devices/virtual/block/ram#/queue/iostats	storage	ram · I/O accounting	ram · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
 /proc/sys/kernel/timer_migration	cpu	Idle timer migration	Chuyển bộ hẹn giờ khỏi CPU rảnh	0|1	-	kernel/time/timer.c:258
@@ -461,7 +461,7 @@
 /sys/class/kgsl/kgsl-3d0/dcvs_tuning_penalty	gpu	Adreno DCVS load threshold level	Adreno DCVS · Mức ngưỡng tải để đổi xung	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:569
 /sys/class/kgsl/kgsl-3d0/dcvs_tuning_numbusy	gpu	Adreno DCVS response level under load	Adreno DCVS · Mức phản hồi khi tải tăng	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:570
 /sys/block/@/queue/scheduler	storage	SCSI · I/O scheduler for this disk	SCSI · Bộ lập lịch I/O của ổ này	none|mq-deadline|kyber|adios|bfq	-	block/blk-sysfs.c:496
-/sys/block/@/queue/read_ahead_kb	storage	SCSI · Read-ahead for this disk	SCSI · Đọc trước trên ổ này	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/block/@/queue/read_ahead_kb	storage	SCSI · Read-ahead for this disk	SCSI · Đọc trước trên ổ này	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
 /sys/fs/erofs/@/sync_decompress	storage	EROFS · Synchronous decompression policy	EROFS · Chế độ giải nén đồng bộ	0|1|2	-	fs/erofs/sysfs.c:62
 /sys/fs/erofs/@/dir_ra_bytes	storage	EROFS · Directory read-ahead	EROFS · Đọc trước khi duyệt thư mục	0|4096|8192|16384|32768|65536|131072	B	fs/erofs/sysfs.c:68
 /sys/devices/system/cpu/bus_dcvs/memlat_settings/sample_ms	memory	Memlat sampling interval	Memlat · Chu kỳ lấy mẫu	4:32	ms	drivers/soc/qcom/dcvs/memlat.c:466
@@ -492,3 +492,12 @@
 /sys/devices/**/net/@/queues/tx-#/byte_queue_limits/hold_time	network	BQL · Time before reducing the queue limit	BQL · Khoảng chờ trước khi giảm giới hạn hàng đợi	100|200|500|1000|2000|5000	ms	net/core/net-sysfs.c:1392
 /sys/devices/**/net/@/queues/tx-#/byte_queue_limits/limit_min	network	BQL · Minimum transmit queue limit	BQL · Giới hạn dưới của hàng đợi truyền	0:1879048192	B	net/core/net-sysfs.c:1425
 /sys/devices/**/net/@/queues/tx-#/byte_queue_limits/limit_max	network	BQL · Maximum transmit queue limit	BQL · Giới hạn trên của hàng đợi truyền	0:1879048192	B	net/core/net-sysfs.c:1424
+/sys/block/mmcblk#/queue/read_ahead_kb	storage	eMMC · Read-ahead	eMMC · Đọc trước	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/block/dm-#/queue/read_ahead_kb	storage	Device mapper · Read-ahead	Device mapper · Đọc trước	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/block/zram#/queue/read_ahead_kb	memory	ZRAM · Read-ahead	ZRAM · Đọc trước	0|16|32|64|128|256|512|1024|2048|4096|8192	KiB	block/blk-sysfs.c:490
+/sys/fs/ext4/@/mb_group_prealloc	storage	EXT4 · Group preallocation in clusters	EXT4 · Số cụm cấp phát trước theo nhóm	32|64|128|256|512	-	fs/ext4/sysfs.c:211
+/sys/fs/ext4/@/mb_max_linear_groups	storage	EXT4 · Linear group scan limit	EXT4 · Giới hạn số nhóm quét tuần tự	0:16	-	fs/ext4/sysfs.c:219
+/sys/fs/ext4/@/extent_max_zeroout_kb	storage	EXT4 · Maximum extent zeroing size	EXT4 · Dung lượng tối đa ghi số không để tránh chia vùng	0|4|8|16|32|64|128	KiB	fs/ext4/sysfs.c:220
+/sys/fs/ext4/@/mb_best_avail_max_trim_order	storage	EXT4 · Maximum trim order	EXT4 · Bậc giảm tối đa khi tìm vùng trống	0:5	-	fs/ext4/sysfs.c:228
+/sys/fs/ext4/@/mb_prefetch	storage	EXT4 · Bitmap groups per prefetch	EXT4 · Số nhóm bitmap mỗi lượt đọc trước	1:256	-	fs/ext4/sysfs.c:248
+/sys/fs/ext4/@/mb_prefetch_limit	storage	EXT4 · Bitmap prefetch I/O limit	EXT4 · Giới hạn yêu cầu đọc trước bitmap	0:1024	-	fs/ext4/sysfs.c:249

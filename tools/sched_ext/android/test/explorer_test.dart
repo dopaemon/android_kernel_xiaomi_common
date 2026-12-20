@@ -699,6 +699,81 @@ void main() {
     expect(c.changes, isEmpty);
   });
 
+  test('read-ahead policies permit restoring the kernel 8 MiB setting', () {
+    final rules = catalog.rules
+        .where((r) => r.path.endsWith('/read_ahead_kb'))
+        .toList();
+    expect(rules.length, 7);
+    for (final rule in rules) {
+      expect(rule.accepts('4096'), true);
+      expect(rule.accepts('8192'), true);
+      expect(rule.accepts('8193'), false);
+    }
+    for (final disk in ['dm-24', 'zram0']) {
+      expect(
+        rules
+            .where(
+              (r) => r.matches(
+                '/sys/devices/virtual/block/$disk/queue/read_ahead_kb',
+              ),
+            )
+            .length,
+        1,
+      );
+    }
+  });
+
+  for (final vi in [true, false]) {
+    testWidgets(
+      'F2FS reclaim is explained as a command and cannot be executed vi=$vi',
+      (tester) async {
+        final c = Demo()..vi = vi;
+        addTearDown(c.dispose);
+        await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('qemu-read-only')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('metadata')));
+        await tester.enterText(find.byType(TextField), 'reclaim_caches_kb');
+        await tester.pumpAndSettle(const Duration(milliseconds: 250));
+        expect(find.text('1 / 17779'), findsOneWidget);
+        await tester.tap(find.text('/sys/fs/f2fs/tuning/reclaim_caches_kb'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(vi ? 'trả về số tệp' : 'returns a file count'),
+          findsOneWidget,
+        );
+        expect(find.text('apply'), findsNothing);
+        expect(c.actions, isEmpty);
+        expect(c.changes, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('unsupported groups filter only metadata and cannot write', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.reset);
+    final c = await mount(tester);
+    await tester.tap(find.byKey(const Key('qemu-read-only')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('metadata')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('metadata-group')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sysctl mạng  ·  1768'));
+    await tester.pumpAndSettle();
+    expect(find.text('1768 / 17779'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('has-editor')));
+    await tester.pumpAndSettle();
+    expect(find.text('1857 / 17779'), findsOneWidget);
+    expect(find.byKey(const Key('metadata-group')), findsNothing);
+    expect(c.changes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'editor group counts respect search and reset when filters change',
     (tester) async {

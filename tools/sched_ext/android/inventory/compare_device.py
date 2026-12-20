@@ -77,6 +77,35 @@ def validate(report):
     return dataset, rows, report['partial'] or report['available'] != len(rows)
 
 
+def metadata_group(path):
+    """Group paths without editors using the same precedence as MetadataGroup."""
+    if path.endswith('/uevent'):
+        return 'event'
+    if path.endswith('/power/autosuspend_delay_ms'):
+        return 'autosuspend'
+    if path.endswith('/driver_override'):
+        return 'binding'
+    if path.startswith('/sys/devices/virtual/thermal/'):
+        return 'thermal'
+    if path.startswith('/sys/kernel/slab/') and path.endswith('/skip_kfence'):
+        return 'kfence'
+    if path.endswith('/byte_queue_limits/limit'):
+        return 'adaptive'
+    if '/queues/tx-' in path and path.endswith(('/tx_maxrate', '/xps_cpus', '/xps_rxqs')):
+        return 'tx'
+    if path.startswith('/proc/sys/net/'):
+        return 'network'
+    if path.startswith('/sys/devices/virtual/bdi/'):
+        return 'backing'
+    if '/block/' in path and '/queue/' in path:
+        return 'block'
+    if path.startswith('/sys/fs/'):
+        return 'filesystem'
+    if path.startswith('/sys/module/'):
+        return 'module'
+    return 'other'
+
+
 def compare(reports):
     rules = read_rules()
     patterns = []
@@ -174,9 +203,11 @@ def compare(reports):
             state = 'dedicated-editor'
         else:
             state = 'metadata-only'
+            group = metadata_group(path)
         results.append((path, mode, state, group or editor, key or '', origin,
                         aliases.get(path, ''), ','.join(sorted(sources))))
     summary = {'paths': len(results), 'by_status': dict(Counter(r[2] for r in results)),
+               'metadata_groups': dict(Counter(r[3] for r in results if r[2] == 'metadata-only')),
                'datasets': sorted(datasets), 'partial_or_filtered': sorted(partial),
                'missing_datasets': sorted(PREFIX.keys() - datasets),
                'templates': len(rules), 'matched_templates': len(covered),
