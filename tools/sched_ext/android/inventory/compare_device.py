@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Compare device metadata exports with DoraCore control rules. Never open device paths."""
+import argparse
+import csv
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+ASSETS = Path(__file__).resolve().parents[1] / 'android/app/src/main/assets'
+PREFIX = {'sys': ('/sys/',), 'sysctl': ('/proc/sys/',),
+          'proc': ('/proc/oplus', '/proc/game_opt/', '/proc/ufs_feature/'),
+          'controls': ('/proc/', '/sys/')}
+# Dedicated editors in lib/tuning.dart, with checks in toolkit.sh.
+EDITORS = {
+    'cpu': (
+        r'/proc/sys/kernel/sched_(?:bore|cass_override_vendor)',
+        r'/proc/sys/walt/(?:sched_boost|input_boost/(?:input_boost_ms|sched_boost_on_input))',
+        r'/sys/devices/system/cpu/cpufreq/policy[0-9]+/(?:scaling_(?:governor|min_freq|max_freq)|walt/hispeed_freq)',
+    ),
+    'gpu': (
+        r'/sys/class/kgsl/kgsl-3d0/(?:min_clock_mhz|max_clock_mhz|devfreq/governor|throttling)',
+    ),
+    'battery': (r'/sys/class/qcom-battery/(?:night_charging|input_suspend)',),
+    'display': (r'/sys/class/backlight/panel0-backlight/brightness',
+                r'/sys/devices/virtual/touch/touch_dev/gesture_double_tap_enabled'),
+    'system': (
+        r'/proc/sys/vm/(?:swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)',
+        r'/sys/block/sd[a-z]+/queue/(?:scheduler|read_ahead_kb)',
+        r'/proc/sys/net/ipv4/tcp_congestion_control',
+        r'/sys/kernel/mm/lru_gen/enabled', r'/sys/module/sbalance/parameters/enabled',
+        r'/sys/module/oom_protect/parameters/(?:apps|unkillable)',
+    ),
+}
+
+
+def read_rules():
+    rules = {}
+    for line in (ASSETS / 'controls.tsv').read_text(encoding='utf-8').splitlines():
+        if not line or line.startswith('#'):
+            continue
+        path, group, _, _, _, _, origin = line.split('\t')
+        if path in rules or path.count('#') > 1:
+            raise ValueError(f'Ambiguous rule {path}')
+        rules[path] = (group, origin)
+    return rules
+
+
+def validate(report):
+    dataset = report.get('dataset')
+    if (dataset not in PREFIX or report.get('origin') != 'device'
+            or report.get('columns') != ['path', 'mode']):
+        raise ValueError('Expected a device path report from sys, sysctl, proc or controls')
+    rows = report['rows']
+    if (not isinstance(rows, list) or type(report.get('exported')) is not int
+            or type(report.get('available')) is not int or len(rows) != report['exported']
+            or len(rows) > report['available'] or type(report.get('partial')) is not bool):
+        raise ValueError('Inconsistent export metadata')
+    for pair in rows:
+        if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) for v in pair):
+            raise ValueError('Malformed path and mode pair')
+        path, mode = pair
+        if (not path.startswith(PREFIX[dataset]) or set(path.split('/')[1:]) & {'', '.', '..'}
+                or any(ord(ch) < 32 for ch in path) or not re.fullmatch('[0-7]{1,4}', mode)):
+            raise ValueError('Malformed path or mode')
+    return dataset, rows, report['partial'] or report['available'] != len(rows)
+
+
+def compare(reports):
+    rules = read_rules()
+    patterns = []
+    for path in rules:
+        if '#' in path:
+            token, expr = '#', r'[0-9]+'
+        elif '/@/' in path:
+            token = '@'
+            expr = r'[0-9]+:[0-9]+' if '/bdi/' in path else r'[a-zA-Z0-9_.:@,+ -]+'
+        elif '/**/' in path:
+            token, expr = '**', r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*'
+        else:
+            continue
+        patterns.append((re.compile(expr.join(map(re.escape, path.split(token)))), path))
+    editors = [(re.compile(p), group) for group in EDITORS for p in EDITORS[group]]
+    covered, nodes, datasets, partial = set(), {}, set(), set()
+    for report in reports:
+        kind, rows, incomplete = validate(report)
+        if incomplete:
+            partial.add(kind)
+        datasets.add(kind)
+        for path, mode in rows:
+            mode = format(int(mode, 8), '03o')
+            if path in nodes and nodes[path][0] != mode:
+                raise ValueError(f'Conflicting modes for {path}')
+            nodes.setdefault(path, (mode, set()))[1].add(kind)
+    results = []
+    for path, (mode, sources) in sorted(nodes.items()):
+        key = path if path in rules else next((p for rx, p in patterns if rx.fullmatch(path)), None)
+        if '/@/' in path or '/**/' in path or '#' in path:
+            key = None
+        if key and '/**/' in key and 'controls' not in sources:
+            # A power attribute needs evidence of its device parent. The backend
+            # checks for a uevent file before including it in the controls scan.
+            parent = path.rsplit('/power/', 1)[0]
+            if parent + '/uevent' not in nodes:
+                key = None
+        editor = next((group for rx, group in editors if rx.fullmatch(path)), '')
+        group = origin = ''
+        if key:
+            covered.add(key)
+            group, origin = rules[key]
+        bits = int(mode, 8)
+        if not bits & 0o222:
+            state = 'no-write-bit'
+        elif not bits & 0o444:
+            state = 'write-only'
+        elif key:
+            state = 'advanced-rule'
+        elif editor:
+            state = 'dedicated-editor'
+        else:
+            state = 'metadata-only'
+        results.append((path, mode, state, group or editor, key or '', origin, ','.join(sorted(sources))))
+    summary = {'paths': len(results), 'by_status': dict(Counter(r[2] for r in results)),
+               'datasets': sorted(datasets), 'partial_or_filtered': sorted(partial),
+               'missing_datasets': sorted(PREFIX.keys() - datasets),
+               'templates': len(rules), 'matched_templates': len(covered),
+               'unobserved_templates': sorted(rules.keys() - covered)}
+    return summary, results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('reports', type=Path, nargs='+')
+    parser.add_argument('--out', type=Path, required=True, help='New report directory')
+    args = parser.parse_args()
+    try:
+        summary, rows = compare(json.loads(path.read_text(encoding='utf-8')) for path in args.reports)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        parser.error(str(exc))
+    args.out.mkdir(parents=True, exist_ok=False)
+    with (args.out / 'paths.tsv').open('w', newline='', encoding='utf-8') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(('path', 'mode', 'status', 'group', 'template', 'source', 'datasets'))
+        writer.writerows(rows)
+    (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    print({k: v for k, v in summary.items() if k != 'unobserved_templates'})
+
+
+if __name__ == '__main__':
+    main()

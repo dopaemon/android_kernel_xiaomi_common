@@ -35,6 +35,11 @@ Mở **Tổng quan → Khám phá kernel**. Chạm **Đổi mục** để chọn
 tìm theo tên hoặc đường dẫn. **Tinh chỉnh nâng cao** ở cuối các trang
 chức năng mở cùng trình duyệt với nhóm tương ứng.
 
+Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
+đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có quyền ghi**
+lọc theo bit quyền trong lần quét đó. Trang này chỉ cho tra cứu. Chọn
+**Đổi mục** để chuyển sang module đã build, Kconfig hoặc khai báo mã nguồn.
+
 Nhấn biểu tượng tải xuống cạnh số kết quả để lưu danh sách đã lọc thành JSON.
 File ghi rõ nguồn, số dòng và tình trạng quét. Với sysfs và sysctl, file chỉ
 chứa đường dẫn và quyền. Chọn nơi lưu bằng trình chọn tệp Android. Khi chia sẻ,

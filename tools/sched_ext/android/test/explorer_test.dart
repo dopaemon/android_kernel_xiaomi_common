@@ -10,9 +10,10 @@ import 'package:doracore_toolkit/kernel_index.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-final catalog = KernelIndex.decode((
+final catalog = KernelIndex.decodeWithSnapshot((
   File('assets/kernel.json').readAsStringSync(),
   File('android/app/src/main/assets/controls.tsv').readAsStringSync(),
+  File('assets/qemu.tsv').readAsStringSync(),
 ));
 
 class ChannelConsole extends Console {
@@ -64,6 +65,57 @@ class Demo extends Console {
 }
 
 void main() {
+  test('dedicated editor paths route only to the corresponding page', () {
+    for (final pair in {
+      '/proc/sys/kernel/sched_bore': 'cpu',
+      '/sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq': 'cpu',
+      '/sys/class/kgsl/kgsl-3d0/devfreq/governor': 'gpu',
+      '/sys/class/qcom-battery/night_charging': 'battery',
+      '/sys/class/backlight/panel0-backlight/brightness': 'display',
+      '/proc/sys/vm/swappiness': 'system',
+    }.entries) {
+      expect(editorFor(pair.key), pair.value);
+      expect(editorFor('${pair.key}/other'), isNull);
+    }
+    expect(editorFor('/proc/sys/kernel/sched_burst_penalty_scale'), isNull);
+  });
+
+  testWidgets('live swappiness opens its page without writing', (tester) async {
+    final c = Demo()..root = true;
+    addTearDown(c.dispose);
+    c.results[Dataset.sysctl] = Future.value(
+      const ScanResult([
+        EntryData(
+          '/proc/sys/vm/swappiness',
+          'swappiness',
+          '644',
+          writable: true,
+        ),
+      ], false),
+    );
+    String? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  openExplorer(context, c, (target) => selected = target),
+              child: const Text('Explore'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Explore'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tab-sysctl')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('swappiness'));
+    await tester.pumpAndSettle();
+    expect(selected, 'system');
+    expect(c.changes, isEmpty);
+  });
   test('filtered export labels source and omits node contents', () {
     final payload = jsonDecode(
       utf8.decode(
@@ -139,7 +191,15 @@ void main() {
     for (final rule in catalog.rules) {
       expect(rule.path.contains('..'), false);
       expect(rule.path.split('#').length, lessThanOrEqualTo(2));
-      expect(rule.matches(rule.path.replaceAll('#', '12')), true);
+      expect(
+        rule.matches(
+          rule.path
+              .replaceAll('#', '12')
+              .replaceAll('/@/', '/1:0/')
+              .replaceAll('/**/', '/platform/device0/'),
+        ),
+        true,
+      );
       expect(rule.matches('${rule.path}x'), false);
       if (rule.numeric) {
         final bounds = rule.spec.split(':').map(int.parse).toList();
@@ -157,6 +217,34 @@ void main() {
       }
       expect(rule.accepts(''), false);
     }
+  });
+
+  test('device and cache families stay within path and leaf bounds', () {
+    final accepted = [
+      '/sys/kernel/slab/kmalloc-512/min_partial',
+      '/sys/kernel/slab/TCPv6/cpu_partial',
+      '/sys/devices/platform/123.foo/power/control',
+      '/sys/devices/platform/Fixed MDIO bus.0/power/async',
+      '/sys/devices/virtual/bdi/7:2/read_ahead_kb',
+      '/sys/devices/virtual/block/loop4/queue/iostats',
+    ];
+    final rejected = [
+      '/sys/kernel/slab/example/other/min_partial',
+      '/sys/kernel/slab/example/validate',
+      '/sys/devices/platform/../power/control',
+      '/sys/devices/virtual/bdi/foo/read_ahead_kb',
+      '/sys/devices/virtual/block/loopz/queue/iostats',
+      '/sys/devices/platform/foo/power/other',
+    ];
+    final rows = KernelIndex.parseLive((
+      Dataset.sys,
+      [...accepted, ...rejected].map((p) => '644\t$p').join('\n'),
+      catalog.rules,
+    ));
+    expect(
+      rows.where((r) => r.rule != null).map((r) => r.name),
+      unorderedEquals(accepted),
+    );
   });
 
   test('write permission alone never grants an editor', () {
@@ -196,11 +284,79 @@ void main() {
     return c;
   }
 
+  testWidgets('QEMU snapshot is independent of root and always read-only', (
+    tester,
+  ) async {
+    final c = await mount(tester);
+    await tester.tap(find.byKey(const Key('qemu-read-only')));
+    await tester.pumpAndSettle();
+    final rows = catalog.datasets[Dataset.qemu]!;
+    expect(rows.length, greaterThan(15000));
+    expect(
+      rows.where((r) => r.rule != null && r.writable).length,
+      greaterThan(1200),
+    );
+    expect(find.textContaining('DoraCore 6.6.166'), findsOneWidget);
+    for (final option in [
+      Dataset.controls,
+      Dataset.sys,
+      Dataset.sysctl,
+      Dataset.built,
+      Dataset.qemu,
+    ]) {
+      final bounds = tester.getRect(find.byKey(Key('tab-${option.name}')));
+      expect(bounds.left, greaterThanOrEqualTo(16));
+      expect(
+        bounds.right,
+        lessThanOrEqualTo(
+          tester.view.physicalSize.width / tester.view.devicePixelRatio - 16,
+        ),
+      );
+    }
+    await tester.enterText(find.byType(TextField), 'sched_burst_smoothness');
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    expect(find.text('1 / ${rows.length}'), findsOneWidget);
+    await tester.tap(find.textContaining('Làm mượt').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ảnh chụp QEMU'), findsOneWidget);
+    expect(c.changes, isEmpty);
+    expect(find.text('apply'), findsNothing);
+    final export = jsonDecode(
+      utf8.decode(
+        encodeReport((
+          dataset: Dataset.qemu,
+          device: false,
+          revision: catalog.revision,
+          total: rows.length,
+          rows: rows.take(1).toList(),
+          partial: false,
+        )),
+      ),
+    );
+    expect(export['origin'], 'qemu');
+    expect(export['columns'], ['path', 'mode']);
+  });
   testWidgets('search templates on narrow screen without su', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 700);
     addTearDown(tester.view.reset);
     final c = await mount(tester);
+    for (final option in [
+      Dataset.controls,
+      Dataset.sys,
+      Dataset.sysctl,
+      Dataset.built,
+      Dataset.qemu,
+    ]) {
+      final bounds = tester.getRect(find.byKey(Key('tab-${option.name}')));
+      expect(bounds.left, greaterThanOrEqualTo(16));
+      expect(
+        bounds.right,
+        lessThanOrEqualTo(
+          tester.view.physicalSize.width / tester.view.devicePixelRatio - 16,
+        ),
+      );
+    }
     await tester.enterText(find.byType(TextField), 'sched_burst_smoothness');
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
     expect(find.text('1 / ${catalog.rules.length}'), findsOneWidget);

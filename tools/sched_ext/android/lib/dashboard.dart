@@ -73,7 +73,7 @@ class Dashboard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: const Key('explore'),
-            onTap: () => openExplorer(context, c),
+            onTap: () => openExplorer(context, c, go),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Row(

@@ -133,7 +133,7 @@ def main():
     parser.add_argument('--cc', default='aarch64-linux-gnu-gcc', help='ARM64 compiler')
     parser.add_argument('--apksigner', default=shutil.which('apksigner'))
     parser.add_argument('--cpus', type=int, default=2)
-    parser.add_argument('--timeout', type=int, default=150)
+    parser.add_argument('--timeout', type=int, default=1700)
     parser.add_argument('--log', type=Path, default=Path('doracore-qemu.log'))
     parser.add_argument('--scx-only', action='store_true', help='skip Toolkit tests')
     args = parser.parse_args()

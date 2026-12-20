@@ -8,10 +8,17 @@ import 'console.dart';
 import 'kernel_index.dart';
 import 'parts.dart';
 
-Future<void> openExplorer(BuildContext context, Console c, {String? group}) =>
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => KernelExplorer(c, group: group)),
-    );
+Future<void> openExplorer(
+  BuildContext context,
+  Console c,
+  void Function(String) go, {
+  String? group,
+}) async {
+  final target = await Navigator.of(context).push(
+    MaterialPageRoute<String>(builder: (_) => KernelExplorer(c, group: group)),
+  );
+  if (context.mounted && target != null) go(target);
+}
 
 class KernelExplorer extends StatefulWidget {
   const KernelExplorer(this.console, {super.key, this.group});
@@ -227,6 +234,12 @@ class _ExplorerState extends State<KernelExplorer> {
 
   String get description {
     if (failure.isNotEmpty) return problem(c, failure);
+    if (selected == Dataset.qemu) {
+      return l(
+        'DoraCore 6.6.166-rc1 · 2 vCPU. Dữ liệu QEMU chỉ để tra cứu, không phản ánh phần cứng máy bạn.',
+        'DoraCore 6.6.166-rc1 · 2 vCPUs. Read-only QEMU snapshot. Device hardware may differ.',
+      );
+    }
     if (!selected.live) {
       final rev = index?.revision.substring(0, 12) ?? '';
       return selected == Dataset.source
@@ -277,9 +290,8 @@ class _ExplorerState extends State<KernelExplorer> {
       Dataset.controls,
       Dataset.sys,
       Dataset.sysctl,
+      Dataset.qemu,
       Dataset.built,
-      Dataset.packaged,
-      Dataset.source,
     ];
     return Scaffold(
       appBar: AppBar(
@@ -344,35 +356,45 @@ class _ExplorerState extends State<KernelExplorer> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final option in names)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 7),
-                                  child: ChoiceChip(
-                                    key: Key('tab-${option.name}'),
-                                    showCheckmark: false,
-                                    label: Text(
-                                      option.label(c.vi),
-                                      style: strong(
-                                        13,
-                                        color: option == selected
-                                            ? context.scheme.onPrimary
-                                            : context.dim,
-                                      ),
-                                    ),
-                                    selected: option == selected,
-                                    selectedColor: context.accent,
-                                    onSelected: (_) => choose(option),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 0,
+                          children: [
+                            for (final option in names)
+                              ChoiceChip(
+                                key: Key('tab-${option.name}'),
+                                showCheckmark: false,
+                                label: Text(
+                                  option == Dataset.qemu
+                                      ? 'QEMU'
+                                      : option.label(c.vi),
+                                  style: strong(
+                                    13,
+                                    color: option == selected
+                                        ? context.scheme.onPrimary
+                                        : context.dim,
                                   ),
                                 ),
-                            ],
-                          ),
+                                selected: option == selected,
+                                selectedColor: context.accent,
+                                onSelected: (_) => choose(option),
+                              ),
+                          ],
                         ),
                         if (!loading) ...[
                           Note(description),
+                          if (!c.root && selected.live && index != null)
+                            TextButton.icon(
+                              key: const Key('qemu-read-only'),
+                              onPressed: () => choose(Dataset.qemu),
+                              icon: const Icon(LucideIcons.database, size: 17),
+                              label: Text(
+                                l(
+                                  'Tra cứu QEMU không cần root',
+                                  'Browse QEMU without root',
+                                ),
+                              ),
+                            ),
                           if (selected.live && !c.root) ...[
                             if (c.error.isNotEmpty)
                               Text(
@@ -488,7 +510,8 @@ class _ExplorerState extends State<KernelExplorer> {
                                   size: 17,
                                 ),
                               )
-                            else if (selected.paths && device)
+                            else if (selected.paths &&
+                                (device || selected == Dataset.qemu))
                               FilterChip(
                                 selected: writes,
                                 label: Text(l('Có quyền ghi', 'Write bit')),
@@ -631,13 +654,25 @@ class _ExplorerState extends State<KernelExplorer> {
 
   Future<void> inspect(EntryData row) async {
     final r = row.rule;
+    if (device && c.root && r == null) {
+      final target = editorFor(row.name);
+      if (target != null) {
+        Navigator.pop(context, target);
+        return;
+      }
+    }
     if (!device || r == null || !c.root) {
       final details = [
         row.name,
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[r.spec, r.source],
-        if (selected.paths)
+        if (selected == Dataset.qemu)
+          l(
+            'Ảnh chụp QEMU chỉ để đọc. Để chỉnh, mở Tinh chỉnh trên thiết bị DoraCore.',
+            'Read-only QEMU snapshot. Open Controls on a DoraCore device to make changes.',
+          )
+        else if (selected.paths)
           r == null
               ? l(
                   'Chỉ hiển thị thông tin. Chưa có quy tắc kiểm tra giá trị cho đường dẫn này.',
@@ -765,11 +800,22 @@ class _NodeState extends State<_NodeSheet> {
     final next = input.text.trim();
     if (old == next || !rule.accepts(next) || !rule.accepts(old)) return;
     FocusScope.of(context).unfocus();
+    final note = rule.path == '/sys/kernel/mm/uksm/cpu_governor'
+        ? l(
+            'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
+            'This preset also resets UKSM CPU limits and scan timings.',
+          )
+        : rule.path.contains('/power/')
+        ? l(
+            'Cài đặt này có thể làm thay đổi mức tiêu thụ pin hoặc cách thiết bị ngủ.',
+            'This can affect battery use or device suspend.',
+          )
+        : '';
     final accepted = await confirm(
       context,
       c,
       rule.name(c.vi),
-      '${widget.row.name}\n\n$old → $next ${rule.unit}\n\n${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
+      '${widget.row.name}\n\n$old → $next ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
     );
     if (!mounted || !accepted || ModalRoute.of(context)?.isCurrent != true) {
       return;

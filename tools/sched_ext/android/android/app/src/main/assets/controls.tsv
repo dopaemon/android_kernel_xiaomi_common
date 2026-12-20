@@ -234,3 +234,51 @@
 /sys/module/hid_wiimote/parameters/dpad_as_analog	input	Wii remote analog D-pad	Wii Remote · Dùng D-pad làm cần analog	Y|N	-	drivers/hid/hid-wiimote-core.c:1878
 /sys/module/xpad/parameters/auto_poweroff	input	Xbox automatic controller power-off	Tự tắt tay cầm Xbox	Y|N	-	drivers/input/joystick/xpad.c:121
 /sys/module/wacom/parameters/touch_arbitration	input	Wacom pen and touch arbitration	Wacom · Ưu tiên bút khi chạm	Y|N	-	drivers/hid/wacom_wac.c:30
+/proc/sys/net/core/wmem_default	network	Default socket send buffer	Bộ đệm gửi mặc định của socket	65536:524288	B	net/core/sysctl_net_core.c:397
+/proc/sys/net/core/rmem_default	network	Default socket receive buffer	Bộ đệm nhận mặc định của socket	65536:524288	B	net/core/sysctl_net_core.c:405
+/proc/sys/net/core/mem_pcpu_rsv	network	Socket memory reserve per CPU in pages	Số trang bộ nhớ dành cho socket trên mỗi CPU	256:512	-	net/core/sysctl_net_core.c:413
+/proc/sys/net/core/netdev_tstamp_prequeue	network	Timestamp received packets before queuing	Gắn dấu thời gian trước khi xếp hàng gói nhận	0|1	-	net/core/sysctl_net_core.c:504
+/proc/sys/net/core/optmem_max	network	Ancillary buffer limit per socket	Giới hạn bộ đệm phụ của mỗi socket	16384:131072	B	net/core/sysctl_net_core.c:525
+/proc/sys/net/core/max_skb_frags	network	Maximum fragments per socket buffer	Số mảnh tối đa mỗi bộ đệm gói	8:17	-	net/core/sysctl_net_core.c:603
+/proc/sys/net/core/high_order_alloc_disable	network	Avoid large page allocations for network buffers	Tránh cấp phát trang bậc cao cho bộ đệm mạng	0|1	-	net/core/sysctl_net_core.c:638
+/proc/sys/net/core/skb_defer_max	network	Deferred socket buffer frees per CPU	Số bộ đệm chờ giải phóng trên mỗi CPU	0:256	-	net/core/sysctl_net_core.c:662
+/proc/sys/net/ipv4/ip_early_demux	network	Early socket lookup for incoming IPv4 packets	Tra cứu socket sớm cho gói IPv4 đến	0|1	-	net/ipv4/sysctl_net_ipv4.c:699
+/proc/sys/net/ipv4/udp_early_demux	network	Early socket lookup for connected UDP	Tra cứu socket UDP đã kết nối từ sớm	0|1	-	net/ipv4/sysctl_net_ipv4.c:706
+/proc/sys/net/ipv4/tcp_early_demux	network	Early socket lookup for established TCP	Tra cứu socket TCP đã kết nối từ sớm	0|1	-	net/ipv4/sysctl_net_ipv4.c:713
+/proc/sys/net/ipv4/tcp_fin_timeout	network	TCP orphaned FIN_WAIT2 timeout	TCP · Thời gian chờ FIN_WAIT2 khi ứng dụng đã đóng socket	30:120	s	net/ipv4/sysctl_net_ipv4.c:999
+/proc/sys/net/ipv4/tcp_notsent_lowat	network	TCP unsent queue low watermark	TCP · Ngưỡng báo có thể ghi thêm dữ liệu	16384|32768|65536|131072|262144|524288|1048576|4294967295	B	net/ipv4/sysctl_net_ipv4.c:1006
+/proc/sys/net/ipv4/tcp_retrans_collapse	network	TCP retransmission coalescing	TCP · Gộp dữ liệu khi truyền lại	0|1	-	net/ipv4/sysctl_net_ipv4.c:1154
+/proc/sys/net/ipv4/tcp_max_reordering	network	TCP adaptive reordering ceiling	TCP · Giới hạn thích ứng với gói đến sai thứ tự	64:512	-	net/ipv4/sysctl_net_ipv4.c:1189
+/proc/sys/net/ipv4/tcp_app_win	network	TCP application receive reserve shift	TCP · Số bit dịch để tính phần đệm dành cho ứng dụng	0:31	-	net/ipv4/sysctl_net_ipv4.c:1204
+/proc/sys/net/ipv4/tcp_frto	network	TCP F-RTO timeout recovery	TCP · Phục hồi sau khi hết thời gian chờ bằng F-RTO	0|1|2	-	net/ipv4/sysctl_net_ipv4.c:1222
+/proc/sys/net/ipv4/tcp_tso_win_divisor	network	TCP TSO window divisor	TCP · Số chia cửa sổ cho mỗi khung TSO	2:8	-	net/ipv4/sysctl_net_ipv4.c:1252
+/proc/sys/net/ipv4/tcp_min_tso_segs	network	Minimum TCP segments per TSO frame	Số phân đoạn TCP tối thiểu mỗi khung TSO	1:8	-	net/ipv4/sysctl_net_ipv4.c:1280
+/proc/sys/net/ipv4/tcp_tso_rtt_log	network	TCP TSO sizing by round-trip delay	TCP · Điều chỉnh kích thước TSO theo độ trễ khứ hồi	0:12	-	net/ipv4/sysctl_net_ipv4.c:1288
+/proc/sys/net/ipv4/tcp_min_rtt_wlen	network	TCP minimum RTT tracking window	TCP · Khoảng theo dõi độ trễ khứ hồi thấp nhất	30:1800	s	net/ipv4/sysctl_net_ipv4.c:1296
+/proc/sys/net/ipv4/udp_rmem_min	network	UDP minimum receive buffer under pressure	UDP · Bộ đệm nhận tối thiểu khi thiếu bộ nhớ	4096:65536	B	net/ipv4/sysctl_net_ipv4.c:1416
+/proc/sys/net/ipv4/tcp_shrink_window	network	TCP receive window shrink under memory pressure	TCP · Thu hẹp cửa sổ nhận khi thiếu bộ nhớ	0|1	-	net/ipv4/sysctl_net_ipv4.c:1491
+/sys/module/tcp_bic/parameters/max_increment	network	BIC congestion window increment limit	BIC · Giới hạn bước tăng cửa sổ tắc nghẽn	4:32	-	net/ipv4/tcp_bic.c:48
+/sys/module/tcp_bic/parameters/initial_ssthresh	network	BIC initial slow start threshold	BIC · Ngưỡng khởi động chậm ban đầu	0|16|32|64|128|256|512	-	net/ipv4/tcp_bic.c:54
+/sys/module/tcp_bic/parameters/smooth_part	network	BIC congestion window smoothing	BIC · Độ mượt khi điều chỉnh cửa sổ tắc nghẽn	10:40	-	net/ipv4/tcp_bic.c:56
+/sys/module/tcp_cubic/parameters/initial_ssthresh	network	CUBIC initial slow start threshold without HyStart	CUBIC · Ngưỡng khởi động chậm ban đầu khi tắt HyStart	0|16|32|64|128|256|512	-	net/ipv4/tcp_cubic.c:69
+/sys/kernel/slab/@/min_partial	memory	SLUB partial slab reserve	SLUB · Giữ lại slab chưa đầy	0:10	-	mm/slub.c:5681
+/sys/kernel/slab/@/cpu_partial	memory	SLUB per-CPU partial objects	SLUB · Số đối tượng dự trữ trên mỗi CPU	0:120	-	mm/slub.c:5706
+/sys/devices/**/power/control	system	Device runtime power management	Quản lý điện năng khi thiết bị hoạt động	auto|on	-	drivers/base/power/sysfs.c:108
+/sys/devices/**/power/async	system	Asynchronous device suspend	Cho thiết bị ngủ bất đồng bộ	enabled|disabled	-	drivers/base/power/sysfs.c:596
+/sys/devices/virtual/bdi/@/read_ahead_kb	storage	Backing device read-ahead	Đọc trước trên thiết bị lưu trữ	0|16|32|64|128|256|512|1024|2048	KiB	mm/backing-dev.c:133
+/sys/devices/virtual/block/loop#/queue/read_ahead_kb	storage	loop · Read-ahead	loop · Đọc trước	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/block/loop#/queue/nomerges	storage	loop · Merge policy	loop · Gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/devices/virtual/block/loop#/queue/iostats	storage	loop · I/O accounting	loop · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/devices/virtual/block/loop#/queue/rq_affinity	storage	loop · Completion CPU affinity	loop · CPU xử lý I/O	0|1|2	-	block/blk-sysfs.c:521
+/sys/devices/virtual/block/ram#/queue/read_ahead_kb	storage	ram · Read-ahead	ram · Đọc trước	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/devices/virtual/block/ram#/queue/nomerges	storage	ram · Merge policy	ram · Gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/devices/virtual/block/ram#/queue/iostats	storage	ram · I/O accounting	ram · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/proc/sys/kernel/timer_migration	cpu	Idle timer migration	Chuyển bộ hẹn giờ khỏi CPU rảnh	0|1	-	kernel/time/timer.c:258
+/proc/sys/kernel/sched_rr_timeslice_ms	cpu	Round-robin time slice	Lát thời gian lập lịch vòng tròn	20|40|60|80|100|120|160|200	ms	kernel/sched/rt.c:55
+/sys/kernel/mm/swap/vma_ra_enabled	memory	Swap read-ahead by virtual address range	Đọc trước swap theo vùng địa chỉ ảo	true|false	-	mm/swap_state.c:900
+/sys/kernel/mm/lru_gen/min_ttl_ms	memory	MGLRU minimum page lifetime	MGLRU · Thời gian giữ trang tối thiểu	0|20|40|100|200|400|500|1000	ms	mm/vmscan.c:6256
+/sys/kernel/mm/pgsize_migration/enabled	memory	Page size migration on 4 KiB kernels	Chuyển kích thước trang trên kernel 4 KiB	0|1	-	mm/pgsize_migration.c:72
+/sys/kernel/mm/uksm/cpu_governor	memory	UKSM preset and CPU budget	UKSM · Chế độ quét và ngân sách CPU	full|medium|low|quiet|android	-	mm/uksm.c:5197
+/sys/module/binder_sched/parameters/binder_sched_enable	system	Oplus Binder scheduling	Oplus · Lập lịch Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2552
+/sys/module/binder_sched/parameters/binder_fg_list_enable	system	Oplus foreground Binder queue	Oplus · Hàng đợi Binder tiền cảnh	0|1	-	drivers/android/oplus_binder/binder_sched.c:2562
+/sys/module/binder_sched/parameters/binder_fg_list_async_first	system	Oplus foreground async priority	Oplus · Ưu tiên Binder bất đồng bộ	0|1	-	drivers/android/oplus_binder/binder_sched.c:2563

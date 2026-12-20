@@ -405,6 +405,7 @@ class _ShellState extends State<_Shell> {
                                         onTap: () => openExplorer(
                                           context,
                                           c,
+                                          go,
                                           group: switch (c.page) {
                                             'scx' => 'cpu',
                                             'system' => null,

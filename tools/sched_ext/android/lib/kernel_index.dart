@@ -15,11 +15,16 @@ enum Dataset {
   config,
   built,
   packaged,
-  source;
+  source,
+  qemu;
 
   bool get live => index <= config.index;
   bool get paths =>
-      this == sys || this == sysctl || this == proc || this == controls;
+      this == sys ||
+      this == sysctl ||
+      this == proc ||
+      this == controls ||
+      this == qemu;
   String label(bool vi) => switch (this) {
     controls => vi ? 'Tinh chỉnh' : 'Controls',
     sys => '/sys',
@@ -30,6 +35,7 @@ enum Dataset {
     built => 'Kconfig',
     packaged => vi ? 'Module đã build' : 'Built modules',
     source => vi ? 'Khai báo' : 'Declarations',
+    qemu => 'QEMU · ARM64',
   };
 }
 
@@ -43,11 +49,33 @@ class ControlRule {
       unit = fields[5] == '-' ? '' : fields[5],
       source = fields[6];
   final String path, group, en, vi, spec, unit, source;
-  late final RegExp pattern = RegExp(
-    '^${path.split('#').map(RegExp.escape).join(r'[0-9]+')}\$',
-  );
-  bool matches(String node) =>
-      path == node || (path.contains('#') && pattern.hasMatch(node));
+  bool get variable =>
+      path.contains('#') || path.contains('/@/') || path.contains('/**/');
+  late final RegExp pattern = _templatePattern();
+
+  RegExp _templatePattern() {
+    final token = path.contains('#')
+        ? '#'
+        : path.contains('/@/')
+        ? '@'
+        : '**';
+    final component = switch (token) {
+      '#' => r'[0-9]+',
+      '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
+      '@' => r'[0-9]+:[0-9]+',
+      _ => r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*',
+    };
+    return RegExp('^${path.split(token).map(RegExp.escape).join(component)}\$');
+  }
+
+  bool matches(String node) {
+    if (!variable) return node == path;
+    if (node.contains('/../') || node.contains('/./') || node.contains('/@/')) {
+      return false;
+    }
+    return pattern.hasMatch(node);
+  }
+
   bool get numeric => spec.contains(':');
   bool accepts(String value) {
     if (!numeric) return spec.split('|').contains(value);
@@ -60,6 +88,33 @@ class ControlRule {
   }
 
   String name(bool vietnamese) => vietnamese ? vi : en;
+}
+
+// Route existing settings to their own typed editor. Never send such
+// paths to the generic shell or treat a match as permission to write.
+final _editorPatterns = <String, RegExp>{
+  'cpu': RegExp(
+    r'^(/proc/sys/kernel/sched_(bore|cass_override_vendor)|/proc/sys/walt/(sched_boost|input_boost/(input_boost_ms|sched_boost_on_input))|/sys/devices/system/cpu/cpufreq/policy[0-9]+/(scaling_(governor|min_freq|max_freq)|walt/hispeed_freq))$',
+  ),
+  'gpu': RegExp(
+    r'^/sys/class/kgsl/kgsl-3d0/(min_clock_mhz|max_clock_mhz|devfreq/governor|throttling)$',
+  ),
+  'battery': RegExp(
+    r'^/sys/class/qcom-battery/(night_charging|input_suspend)$',
+  ),
+  'display': RegExp(
+    r'^/sys/(class/backlight/panel0-backlight/brightness|devices/virtual/touch/touch_dev/gesture_double_tap_enabled)$',
+  ),
+  'system': RegExp(
+    r'^(/proc/sys/vm/(swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)|/sys/block/sd[a-z]+/queue/(scheduler|read_ahead_kb)|/proc/sys/net/ipv4/tcp_congestion_control|/sys/kernel/mm/lru_gen/enabled|/sys/module/sbalance/parameters/enabled|/sys/module/oom_protect/parameters/(apps|unkillable))$',
+  ),
+};
+
+String? editorFor(String path) {
+  for (final entry in _editorPatterns.entries) {
+    if (entry.value.hasMatch(path)) return entry.key;
+  }
+  return null;
 }
 
 class EntryData {
@@ -92,7 +147,18 @@ class KernelIndex {
 
   static Future<KernelIndex> load(String registry) async {
     final raw = await rootBundle.loadString('assets/kernel.json');
-    return compute(decode, (raw, registry));
+    final snapshot = await rootBundle.loadString('assets/qemu.tsv');
+    return compute(decodeWithSnapshot, (raw, registry, snapshot));
+  }
+
+  static KernelIndex decodeWithSnapshot((String, String, String) input) {
+    final catalog = decode((input.$1, input.$2));
+    catalog.datasets[Dataset.qemu] = parseLive((
+      Dataset.qemu,
+      input.$3,
+      catalog.rules,
+    ));
+    return catalog;
   }
 
   static KernelIndex decode((String, String) input) {
@@ -132,10 +198,10 @@ class KernelIndex {
     final list = <EntryData>[];
     final exact = {
       for (final rule in rules)
-        if (!rule.path.contains('#')) rule.path: rule,
+        if (!rule.variable) rule.path: rule,
     };
     final dynamicRules = <String, List<ControlRule>>{};
-    for (final rule in rules.where((r) => r.path.contains('#'))) {
+    for (final rule in rules.where((r) => r.variable)) {
       final key = rule.path.split('/').last;
       dynamicRules
           .putIfAbsent(key.contains('#') ? '*' : key, () => [])
@@ -209,7 +275,9 @@ Uint8List encodeReport(ReportInput input) {
   final templates = input.dataset == Dataset.controls && !input.device;
   final metadata = <String, Object>{
     'dataset': input.dataset.name,
-    'origin': input.device
+    'origin': input.dataset == Dataset.qemu
+        ? 'qemu'
+        : input.device
         ? 'device'
         : templates
         ? 'templates'

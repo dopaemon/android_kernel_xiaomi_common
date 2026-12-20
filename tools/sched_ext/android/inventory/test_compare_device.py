@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-only
+import unittest
+
+from compare_device import compare
+
+
+def sample(dataset, *rows):
+    return dict(dataset=dataset, origin='device', exported=len(rows), available=len(rows),
+                partial=False, columns=['path', 'mode'], rows=[list(row) for row in rows])
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_classifies_modes_and_deduplicates_across_reports(self):
+        clock = ('/sys/devices/system/cpu/cpufreq/policy12/walt/pl', '644')
+        summary, rows = compare([
+            sample('sys', clock, ('/sys/kernel/example', '644'),
+                   ('/sys/module/example/parameters/flag', '444')),
+            sample('controls', clock),
+            sample('sysctl', ('/proc/sys/vm/swappiness', '644'),
+                   ('/proc/sys/vm/drop_caches', '200'))
+        ])
+        self.assertEqual(summary['paths'], 5)
+        self.assertEqual(summary['matched_templates'], 1)
+        self.assertEqual(summary['by_status'], {'advanced-rule': 1, 'metadata-only': 1,
+                                               'no-write-bit': 1, 'dedicated-editor': 1,
+                                               'write-only': 1})
+        self.assertEqual(summary['missing_datasets'], ['proc'])
+        self.assertEqual(next(r[-1] for r in rows if r[0] == clock[0]), 'controls,sys')
+
+    def test_incomplete_scan(self):
+        report = sample('sys', ('/sys/devices/system/cpu/cpufreq/policy1bar/walt/pl', '644'))
+        report['available'] = 12
+        summary, rows = compare([report, dict(sample('proc'), partial=True)])
+        self.assertEqual(summary['partial_or_filtered'], ['proc', 'sys'])
+        self.assertEqual(rows[0][2], 'metadata-only')
+
+    def test_rejects_invalid_reports(self):
+        for data in [
+            dict(sample('controls'), origin='templates'),
+            dict(sample('sys'), exported=1),
+            sample('sys', ('/sys/../dev', '644')),
+            sample('sys', ('/sys/devices/../kernel', '644')),
+            sample('sys', ('/sys/module/test', '999')),
+            sample('sysctl', ('/sys/devices/foo', '644')),
+            sample('proc', ('/proc/1/status', '400')),
+        ]:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                compare([data])
+
+    def test_named_families_and_real_device_parent(self):
+        summary, rows = compare([sample('sys',
+            ('/sys/kernel/slab/TCP/cpu_partial', '600'),
+            ('/sys/kernel/slab/TCP/foo/min_partial', '600'),
+            ('/sys/devices/virtual/bdi/7:12/read_ahead_kb', '644'),
+            ('/sys/devices/platform/Fixed MDIO bus.0/power/control', '644'),
+            ('/sys/devices/platform/Fixed MDIO bus.0/uevent', '644'),
+            ('/sys/devices/not-a-device/power/control', '644'))])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 3, 'metadata-only': 3})
+        self.assertIn('/sys/devices/**/power/control', [r[4] for r in rows])
+        self.assertEqual(summary['matched_templates'], 3)
+
+    def test_does_not_accept_qemu_or_template_rows_as_phone_evidence(self):
+        report = sample('sys', ('/sys/kernel/slab/@/min_partial', '600'))
+        with self.assertRaises(ValueError):
+            compare([dict(report, origin='qemu')])
+        self.assertEqual(compare([report])[1][0][2], 'metadata-only')
+        with self.assertRaises(ValueError):
+            compare([dict(report, rows=[{'/sys/a': 1, '644': 1}])])
+
+    def test_conflicting_permissions(self):
+        with self.assertRaises(ValueError):
+            compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])
+
+
+if __name__ == '__main__':
+    unittest.main()

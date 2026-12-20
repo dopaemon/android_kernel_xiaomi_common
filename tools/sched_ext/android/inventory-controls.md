@@ -1,27 +1,27 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **236 mẫu đường dẫn** thuộc 10 nhóm. Có 204 đường dẫn cố định và 32 mẫu chứa một dấu `#` đại diện cho một hoặc nhiều chữ số. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **284 mẫu đường dẫn** thuộc 10 nhóm. Có 240 đường dẫn cố định, 39 mẫu dùng `#` cho chỉ số, 3 mẫu dùng `@` cho tên cache hoặc mã thiết bị và 2 mẫu dùng `**` cho cây thiết bị. Hai mẫu cuối chỉ nhận thuộc tính `power/control` và `power/async` của thiết bị có tệp `uevent`. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
-| CPU | 49 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
+| CPU | 51 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 3 | Bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 7 | Oplus Game Opt, ngưỡng FPS và tăng tốc tác vụ nặng |
-| Bộ nhớ | 70 | kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 32 | UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 42 | TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Bộ nhớ | 76 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Lưu trữ | 40 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Mạng | 69 | UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 1 | Chu kỳ đo FPS của SDE |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 15 | Xiaomi, USB HID, Wacom, tay cầm và bàn phím Apple |
-| Hệ thống | 16 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Hệ thống | 21 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
 Tệp UTF-8 dùng tab, không có dòng tiêu đề. Bảy cột lần lượt là đường dẫn, nhóm, nhãn tiếng Anh, nhãn tiếng Việt, quy tắc giá trị, đơn vị và vị trí khai báo trong mã nguồn. Dấu `-` ở cột đơn vị nghĩa là không kèm đơn vị. Khoảng `min:max` gồm cả hai đầu. Các giá trị cách nhau bằng `|` là lựa chọn riêng biệt và phân biệt chữ hoa, chữ thường. Giới hạn trong app có thể hẹp hơn giới hạn của driver.
 
-Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển kiểm tra lại giá trị cũ ngay trước khi ghi và đối chiếu kết quả sau khi ghi. Với THP, lựa chọn hiện hành nằm trong ngoặc vuông. Nếu giá trị cũ nằm ngoài quy tắc hoặc đã thay đổi, hãy đọc lại trước khi tiếp tục. Muốn hoàn tác, chọn lại giá trị đã ghi nhận. Nếu dịch vụ hệ thống đang quản lý cùng một nút, giá trị có thể đổi lại. Các thay đổi ở đây không được lưu vào cấu hình khởi động của Toolkit.
+Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển kiểm tra lại giá trị cũ ngay trước khi ghi và đối chiếu kết quả sau khi ghi. Với THP, lựa chọn hiện hành nằm trong ngoặc vuông. Nếu giá trị cũ nằm ngoài quy tắc hoặc đã thay đổi, hãy đọc lại trước khi tiếp tục. Muốn hoàn tác một giá trị đơn, chọn lại giá trị đã ghi nhận. Đổi chế độ quét UKSM còn đặt lại giới hạn CPU, tỷ lệ và khoảng thời gian quét. Khôi phục riêng các tham số đã tùy chỉnh trước đó. Nếu dịch vụ hệ thống đang quản lý cùng một nút, giá trị có thể đổi lại. Các thay đổi ở đây không được lưu vào cấu hình khởi động của Toolkit.
 
 ## Giới hạn theo driver
 
@@ -39,3 +39,12 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 - **Rung và cảm ứng.** Không ghi vào [primitive_duration](../../../drivers/input/misc/qcom-hv-haptics.c#L6096) vì driver nhận mã hiệu ứng nhưng trả về thời lượng. Các nút chạy hiệu ứng, hiệu chuẩn, tăng điện áp, giá trị gain thô và mặt nạ cử chỉ nhiều trường đều bị loại. Giữ hai điều khiển Xiaomi có giá trị 0 hoặc 1.
 - **Thiết bị nhập.** Chu kỳ thăm dò của USB HID chỉ có hiệu lực khi khởi tạo thiết bị. Giá trị 0 dùng mặc định của thiết bị. Khi thay đổi, có thể cần cắm lại chuột, bàn phím hoặc tay cầm.
 - **Bộ nhớ.** `kcompressd` có độ dài hàng đợi từ 0 đến 256, trong đó 0 tắt việc chuyển nén swap sang luồng nền. Các ngưỡng bảo vệ trang giới hạn từ 0 đến 20% trong ứng dụng vì ngưỡng quá cao dễ làm hệ thống thiếu bộ nhớ.
+
+## Đọc kết quả
+
+Quy tắc chỉ giới hạn những giá trị được gửi. Driver có thể từ chối hoặc làm tròn giá trị. Trong trường hợp đó app báo lỗi đối chiếu, không tự thử lại. Các giá trị ngoài khoảng hỗ trợ, chẳng hạn FPS bằng 0, chỉ được hiển thị. Đọc được một mục không chứng minh rằng có thể ghi vào mục đó.
+
+- `power/control` chọn quản lý điện năng tự động hoặc giữ thiết bị hoạt động. Tùy chọn này có thể làm tăng điện năng tiêu thụ.
+- `power/async` thay đổi cách driver tham gia quá trình ngủ của hệ thống. Nếu không chắc về thiết bị cụ thể, giữ mặc định.
+- Các giới hạn SLUB chỉ áp dụng cho cache đã chọn. Không có thao tác ghi hàng loạt. Giá trị `cpu_partial` khác 0 có thể bị từ chối khi cache không hỗ trợ.
+- Các thư mục theo thiết bị xuất hiện tùy phần cứng. Các tên dạng `loop#`, `ram#` và `policy#` chỉ khớp chỉ số dạng số.

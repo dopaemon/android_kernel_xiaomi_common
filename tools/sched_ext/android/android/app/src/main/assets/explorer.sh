@@ -10,7 +10,7 @@ fail() { printf 'DC_ERROR=%s\n' "$1"; exit 1; }
 # authorization. Only templates in the packaged registry can grant access.
 in_scope() {
     case "$1" in
-        *[!A-Za-z0-9_./:@,+#-]*|*//*|*/./*|*/../*|*/.|*/..|*/|/sys/kernel/debug/*|\
+        *[!A-Za-z0-9_./:@,+#\ -]*|*//*|*/./*|*/../*|*/.|*/..|*/|/sys/kernel/debug/*|\
         /sys/kernel/tracing/*|/sys/fs/bpf/*) return 1 ;;
         /sys/*|/proc/sys/*|/proc/game_opt/*|/proc/oplus_io_priority/*|\
         /proc/oplus_resctrl/*|/proc/ufs_feature/*|/proc/oplus_scheduler/sched_assist/sched_assist_enabled) return 0 ;;
@@ -18,35 +18,64 @@ in_scope() {
     esac
 }
 
-# One numeric placeholder per path. No eval, regex interpolation or globbing
-# of a user-provided path. The prefix and suffix are literal.
-matches() {
+# Variable components are allowed only for known kernel interfaces.
+# A device power group must belong to a registered device.
+family() {
     case "$1" in
-        *'#'*)
-            prefix=${1%%#*} suffix=${1#*#}
-            case "$2" in "$prefix"*"$suffix") ;; *) return 1 ;; esac
-            digits=${2#"$prefix"}
-            digits=${digits%"$suffix"}
-            case "$digits" in ''|*[!0-9]*) return 1 ;; esac ;;
-        *) [ "$1" = "$2" ] ;;
+        /sys/kernel/slab/*/min_partial|/sys/kernel/slab/*/cpu_partial)
+            instance=${1#/sys/kernel/slab/}
+            instance=${instance%/*}
+            case "$instance" in ''|*/*|.|..) return 1 ;; esac
+            [ ! -L "/sys/kernel/slab/$instance" ] || return 1
+            template="/sys/kernel/slab/@/${1##*/}" ;;
+        /sys/devices/virtual/bdi/*/read_ahead_kb)
+            instance=${1#/sys/devices/virtual/bdi/}
+            instance=${instance%/*}
+            case "$instance" in *[!0-9:]*|:*|*:|*:*:*) return 1 ;; *:*) ;; *) return 1 ;; esac
+            template=/sys/devices/virtual/bdi/@/read_ahead_kb ;;
+        /sys/devices/*/power/control|/sys/devices/*/power/async)
+            parent=${1%/power/*}
+            [ -f "$parent/uevent" ] || return 1
+            template="/sys/devices/**/power/${1##*/}" ;;
+        *) return 1 ;;
     esac
 }
 
-# Emit NUL-separated names for batched stat. Validate the digits after
-# glob expansion, so e.g. cpu1foo cannot match cpu#.
-controls() {
-    registry | while IFS="$TAB" read -r template rest; do
-        case "$template" in ''|'#'*) continue ;; esac
-        in_scope "$template" || return 1
-        case "$template" in
-            *'#'*) set -- "${template%%#*}"[0-9]*"${template#*#}" ;;
-            *) set -- "$template" ;;
+# Expand only registry-supplied numeric placeholders. No caller-supplied glob.
+numeric_matches() {
+    prefix=${1%%#*} suffix=${1#*#}
+    case "$2" in "$prefix"*"$suffix") ;; *) return 1 ;; esac
+    digits=${2#"$prefix"}
+    digits=${digits%"$suffix"}
+    case "$digits" in ''|*[!0-9]*) return 1 ;; esac
+}
+
+control_paths() {
+    registry | while IFS="$TAB" read -r key rest; do
+        case "$key" in ''|'#'*|*'/@/'*|*'/**/'*) continue ;; esac
+        in_scope "$key" || return 1
+        case "$key" in
+            *'#'*) set -- "${key%%#*}"[0-9]*"${key#*#}" ;;
+            *) set -- "$key" ;;
         esac
         for item do
-            matches "$template" "$item" && [ -f "$item" ] || continue
+            [ -f "$item" ] || continue
+            case "$key" in *'#'*) numeric_matches "$key" "$item" || continue ;; esac
             printf '%s\0' "$item"
         done
-    done | xargs -0 -r stat -L -c "%a$TAB%n"
+    done || return 1
+    # Match canonical cache and device paths only. find never follows symlinks.
+    find /sys/kernel/slab /sys/devices -xdev -type f \
+        '(' -path '/sys/kernel/slab/*/min_partial' -o -path '/sys/kernel/slab/*/cpu_partial' \
+        -o -path '/sys/devices/virtual/bdi/*/read_ahead_kb' \
+        -o -path '*/power/control' -o -path '*/power/async' ')' -print0 |
+    while IFS= read -r -d '' item; do
+        if in_scope "$item" && family "$item"; then printf '%s\0' "$item"; fi
+    done
+}
+
+controls() {
+    control_paths | xargs -0 -r stat -L -c "%a$TAB%n"
 }
 
 # Toybox supports -printf. Older find implementations and BusyBox use stat
@@ -134,16 +163,25 @@ scan() {
 # filesystems and use the canonical name for the compare, write and readback.
 authorize() {
     in_scope "$1" || fail invalid
-    case "$1" in *'#'*) fail invalid ;; esac
-    spec=$(
-        registry | while IFS="$TAB" read -r template category en vi rule unit source; do
-            matches "$template" "$1" || continue
-            printf '%s\n' "$rule"
-        done
-    ) || fail invalid
+    case "$1" in *'#'*|*'/@/'*) fail invalid ;; esac
+    template=$1
+    case "$1" in
+        /sys/kernel/slab/*|/sys/devices/virtual/bdi/*|/sys/devices/*/power/control|/sys/devices/*/power/async)
+            family "$1" || fail invalid ;;
+    esac
+    spec=$(registry | awk -F '\t' -v node="$template" '
+        $1==node {print $5; next}
+        index($1,"#") {
+            split($1,p,"#")
+            n=length(node)-length(p[1])-length(p[2])
+            if(n>0 && substr(node,1,length(p[1]))==p[1] &&
+               substr(node,length(p[1])+1,n)~/^[0-9]+$/ &&
+               substr(node,length(p[1])+n+1)==p[2]) print $5
+        }') || fail invalid
     case "$spec" in ''|*[!A-Za-z0-9_'|':.+-]*) fail invalid ;; esac
     path=$(readlink -f "$1") || fail unavailable
     in_scope "$path" && [ -f "$path" ] || fail unavailable
+    [ "$template" = "$1" ] || [ "$path" = "$1" ] || fail invalid
     case "$1" in
         /proc/*) [ "$path" = "$1" ] || fail invalid; root=/proc ;;
         /sys/*) case "$path" in /sys/*) root=/sys ;; *) fail invalid ;; esac ;;

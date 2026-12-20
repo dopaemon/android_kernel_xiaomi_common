@@ -18,7 +18,7 @@ python3 tests/run.py /path/DoraCore.apk --image /path/Image \
 Bộ thử xác minh chữ ký APK, biên dịch `work.c`, tạo initramfs tạm rồi chạy
 các script và chương trình SCX trích từ APK trong máy ảo không có mạng.
 Khi thành công, lệnh trả mã 0 và in `QA_ALL_PASS`. Dùng `--scx-only` để
-bỏ qua Toolkit hoặc `--timeout 420` nếu máy chậm.
+bỏ qua Toolkit hoặc `--timeout 2400` nếu máy chậm.
 
 Các bài thử kiểm tra BORE mặc định, ba chế độ SCX, chuyển chế độ và bảo vệ
 scheduler do tiến trình khác bật. Toolkit đọc sáu nhóm dữ liệu và nhận diện

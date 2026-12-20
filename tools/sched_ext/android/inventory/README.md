@@ -44,3 +44,37 @@ matches and runtime permissions are outside this static analysis. Custom macros,
 generated names and variable paths may be missed. Declarations from inactive
 branches may appear. A source symbol is only a search hint. The app must use
 its checked backend to discover and change supported settings on the device.
+
+## Compare device exports
+
+Export the unfiltered sys, sysctl, proc (vendor) and controls lists on one
+rooted device using the download button in Kernel explorer. Keep the four
+reports together. Pass the actual filenames from the Android picker to this
+command from the Flutter project root.
+
+```sh
+python3 -B inventory/compare_device.py sys.json sysctl.json proc.json controls.json --out new-report
+python3 -B -m unittest discover -s inventory
+```
+
+The script only reads the JSON files and the app registry. It does not open
+any path reported by the device. Use a new directory for each report.
+`paths.tsv` groups matches by full path. `summary.json` lists missing or
+filtered inputs, the number of matched templates and unseen templates.
+Conflicting modes indicate inconsistent snapshots. Capture the files again
+after switching governors or loading kernel modules. Different aliases can
+refer to one physical attribute. Counts are paths, not distinct actions.
+
+- `advanced-rule` identifies a match in controls.tsv.
+- `dedicated-editor` identifies paths covered by another Toolkit page.
+- `metadata-only` means a readable path with a write bit has no matching
+  editor. It can be a command, driver diagnostic, dynamic value or another
+  alias. Review each driver's interface before adding a rule.
+- `no-write-bit` and `write-only` describe file modes. SELinux, the device
+  state and the driver still determine whether a request will succeed.
+
+The app also ships `assets/qemu.tsv`, a sorted list of unique mode and path
+pairs from DoraCore 6.6.166-rc1 ARM64 on QEMU with two virtual CPUs. The file
+combines sysfs, sysctl and vendor procfs scans from that guest. It contains
+no node values. JSON exports of this offline list use origin `qemu`, which
+the device comparator rejects to avoid mixing guest and phone evidence.
