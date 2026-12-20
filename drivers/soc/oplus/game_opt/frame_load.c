@@ -249,11 +249,13 @@ static void frame_sched_switch(void *data, bool preempt, struct task_struct *pre
 	struct tracked_task* prev_tracked_task;
 	struct tracked_task* next_tracked_task;
 	u64 wallclock;
+	pid_t tgid;
 
 	if (!frame_load_track_enable)
 		return;
 
-	if ((prev->tgid != game_pid) && (next->tgid != game_pid))
+	tgid = READ_ONCE(game_pid);
+	if (prev->tgid != tgid && next->tgid != tgid)
 		return;
 
 	raw_spin_lock_irqsave(&fl_raw_spinlock, flags);

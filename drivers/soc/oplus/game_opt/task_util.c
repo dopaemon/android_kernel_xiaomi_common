@@ -19,7 +19,8 @@
 
 #include "game_ctrl.h"
 
-static int ui_assist_num = 0;
+static int ui_assist_num;
+static u64 ui_generation;
 
 static struct task_runtime_info child_threads[MAX_TID_COUNT];
 static struct thread_wake_info ui_assist_threads[MAX_UI_ASSIST_NUM];
@@ -50,6 +51,7 @@ static void game_set_leader(struct task_struct *leader, bool session)
 	session_leader = session && leader;
 	WRITE_ONCE(game_pid, leader ? leader->tgid : -1);
 	ui_assist_num = 0;
+	ui_generation++;
 	child_num = 0;
 	window_start = ktime_get_raw_ns();
 	atomic_set(&have_valid_game_pid, !!leader);
@@ -122,55 +124,28 @@ static struct thread_wake_info *find_ui_assist_wake_info(struct task_struct *tas
 	return NULL;
 }
 
-static bool threads_satify_rule(struct task_struct *task)
+static bool ui_wakeup_pair(struct task_struct *task, pid_t tgid)
 {
-	if ((task->tgid != game_pid) || (current->tgid != game_pid))
-		return false;
-
-	if ((task->pid != game_pid) && (current->pid != game_pid))
-		return false;
-
-	return true;
-}
-
-static bool is_Thread_thread(struct task_struct *task)
-{
-	struct game_task_struct *gts = NULL;
-
-	if (ts_to_gts(task, &gts)) {
-		if (gts->thread_type.is_thread == THREAD_TYPE_YES)
-			return true;
-		else if (gts->thread_type.is_thread == THREAD_TYPE_NO)
-			return false;
-		else {
-			bool is_thread = strnstr(task->comm, "Thread-", 7) != NULL;
-
-			if (is_thread)
-				gts->thread_type.is_thread = THREAD_TYPE_YES;
-			else
-				gts->thread_type.is_thread = THREAD_TYPE_NO;
-
-			return is_thread;
-		}
-	}
-
-	return false;
+	return task->tgid == tgid && current->tgid == tgid &&
+	       (task->pid == tgid || current->pid == tgid);
 }
 
 void ui_assist_threads_wake_stat(struct task_struct *task)
 {
 	struct thread_wake_info *ui_assist;
+	struct task_struct *helper;
+	pid_t tgid;
 
-	if (atomic_read(&have_valid_game_pid) == 0 || atomic_read(&need_cnt_ui_assist) == 0)
+	if (!atomic_read(&have_valid_game_pid) || !atomic_read(&need_cnt_ui_assist))
 		return;
 
-	if (!threads_satify_rule(task))
+	tgid = READ_ONCE(game_pid);
+	if (!ui_wakeup_pair(task, tgid))
 		return;
 
-	/* ui assist thread name-limited "Thread-" */
-	if ((current->pid == game_pid) && !is_Thread_thread(task))
-		return;
-	if ((task->pid == game_pid) && !is_Thread_thread(current))
+	/* A rename can change the helper role between two wakeups. */
+	helper = task->pid == tgid ? current : task;
+	if (strncmp(helper->comm, "Thread-", 7))
 		return;
 
 	/*
@@ -178,7 +153,8 @@ void ui_assist_threads_wake_stat(struct task_struct *task)
 	 * if not available, skip.
 	 */
 	if (raw_spin_trylock(&g_lock)) {
-		if (!threads_satify_rule(task) || task->group_leader != game_leader)
+		if (!atomic_read(&need_cnt_ui_assist) || game_pid != tgid ||
+		    task->group_leader != game_leader || current->group_leader != game_leader)
 			goto unlock;
 
 		/* assist wakeup ui */
@@ -195,7 +171,8 @@ void ui_assist_threads_wake_stat(struct task_struct *task)
 				}
 			} else {
 				if (ui_assist->ui_wakeup_assist) {
-					ui_assist->wake_count++;
+					if (ui_assist->wake_count < U32_MAX)
+						ui_assist->wake_count++;
 					ui_assist->ui_wakeup_assist = false;
 				}
 			}
@@ -210,87 +187,83 @@ unlock:
 	}
 }
 
-/*
- * Ascending order by wake_count
- */
+#define MAX_UA_RESULT_NUM 5
+
+struct ui_sample {
+	struct thread_wake_info info;
+	unsigned int slot;
+};
+
 static int cmp_task_wake_count(const void *a, const void *b)
 {
-	struct thread_wake_info *prev, *next;
+	const struct ui_sample *left = a, *right = b;
 
-	prev = (struct thread_wake_info *)a;
-	next = (struct thread_wake_info *)b;
-	if (unlikely(!prev || !next))
-		return 0;
-
-	if (prev->wake_count > next->wake_count)
-		return -1;
-	else if (prev->wake_count < next->wake_count)
-		return 1;
-	else
-		return 0;
+	return (left->info.wake_count < right->info.wake_count) -
+	       (left->info.wake_count > right->info.wake_count);
 }
-#define MAX_UA_RESULT_NUM 5
-static struct thread_wake_info ui_results[MAX_UI_ASSIST_NUM];
-static struct thread_wake_info ui_reserved[MAX_UA_RESULT_NUM];
-static char ui_page[512] = {0};
+
 static int ui_assist_thread_show(struct seq_file *m, void *v)
 {
-	int i, num, result_num = 0;
-	char task_name[TASK_COMM_LEN];
-	ssize_t len = 0;
+	struct ui_sample samples[MAX_UI_ASSIST_NUM];
+	unsigned long keep = 0;
+	unsigned int n, i, num;
+	char name[TASK_COMM_LEN];
+	u64 generation;
 
-	if (atomic_read(&have_valid_game_pid) == 0 || atomic_read(&need_cnt_ui_assist) == 0)
+	BUILD_BUG_ON(MAX_UI_ASSIST_NUM > BITS_PER_LONG);
+	raw_spin_lock(&g_lock);
+	if (!game_leader || !atomic_read(&need_cnt_ui_assist)) {
+		raw_spin_unlock(&g_lock);
 		return -ESRCH;
-
-	raw_spin_lock(&g_lock);
-	for (i = 0; i < ui_assist_num; i++) {
-		if (ui_assist_threads[i].wake_count > 0) {
-			ui_results[result_num].pid = ui_assist_threads[i].pid;
-			ui_results[result_num].task = ui_assist_threads[i].task;
-			ui_results[result_num].wake_count = ui_assist_threads[i].wake_count;
-			result_num++;
-		}
+	}
+	generation = ui_generation;
+	n = ui_assist_num;
+	for (i = 0; i < n; i++) {
+		samples[i].info = ui_assist_threads[i];
+		samples[i].slot = i;
 	}
 	raw_spin_unlock(&g_lock);
 
-	if (result_num > 1) {
-		sort(&ui_results[0], result_num,
-			sizeof(struct thread_wake_info), &cmp_task_wake_count, NULL);
+	/* Sorting, name lookup and seq_file output are private to this read. */
+	sort(samples, n, sizeof(*samples), cmp_task_wake_count, NULL);
+	for (i = 0, num = 0; i < n && num < MAX_UA_RESULT_NUM; i++) {
+		const struct thread_wake_info *info = &samples[i].info;
+
+		if (!info->wake_count)
+			break;
+		if (!get_task_name(info->pid, info->task, name))
+			continue;
+		seq_printf(m, "%d;%s;%u\n", info->pid, name, info->wake_count);
+		keep |= BIT(samples[i].slot);
+		num++;
 	}
 
-	memset(ui_page, 0, sizeof(ui_page));
-
-	num = 0;
-	for (i = 0; i < result_num; i++) {
-		if (get_task_name(ui_results[i].pid, ui_results[i].task, task_name)) {
-			ui_reserved[num].pid = ui_results[i].pid;
-			ui_reserved[num].task = ui_results[i].task;
-			ui_reserved[num].wake_count = ui_results[i].wake_count;
-
-			len += snprintf(ui_page + len, sizeof(ui_page) - len, "%d;%s;%u\n",
-				ui_results[i].pid, task_name, ui_results[i].wake_count);
-
-			if (++num >= MAX_UA_RESULT_NUM)
-				break;
-		}
-	}
-
+	/*
+	 * Other readers may already have compacted the table, or the game
+	 * may have changed. Producers only append slots and update counters.
+	 * Never restore a snapshot over a newer wakeup or a different game.
+	 */
 	raw_spin_lock(&g_lock);
-	for (i = 0; i < num; i++) {
-		ui_assist_threads[i].pid = ui_reserved[i].pid;
-		ui_assist_threads[i].task = ui_reserved[i].task;
-		if (ui_reserved[i].wake_count > 2)
-			ui_reserved[i].wake_count -= 2;
-		else
-			ui_reserved[i].wake_count = 0;
-		ui_assist_threads[i].wake_count = ui_reserved[i].wake_count;
+	if (ui_generation == generation) {
+		for (i = 0; i < n; i++) {
+			unsigned int slot = samples[i].slot;
+			struct thread_wake_info *live = &ui_assist_threads[slot];
+
+			if (keep & BIT(slot))
+				live->wake_count -= min(samples[i].info.wake_count, 2U);
+			else if (live->wake_count != samples[i].info.wake_count ||
+				 live->ui_wakeup_assist != samples[i].info.ui_wakeup_assist)
+				keep |= BIT(slot);
+		}
+
+		for (i = 0, num = 0; i < ui_assist_num; i++) {
+			if (i >= n || (keep & BIT(i)))
+				ui_assist_threads[num++] = ui_assist_threads[i];
+		}
+		ui_assist_num = num;
+		ui_generation++;
 	}
-	ui_assist_num = num;
 	raw_spin_unlock(&g_lock);
-
-	if (len > 0)
-		seq_puts(m, ui_page);
-
 	return 0;
 }
 
@@ -301,27 +274,22 @@ static int ui_assist_thread_proc_open(struct inode *inode, struct file *filp)
 
 static ssize_t ui_assist_thread_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 {
-	char buffer[32];
 	int err, val;
 
-	memset(buffer, 0, sizeof(buffer));
-
-	if (count > sizeof(buffer) - 1)
-		count = sizeof(buffer) - 1;
-
-	if (copy_from_user(buffer, buf, count))
-		return -EFAULT;
-
-	buffer[count] = '\0';
-	err = kstrtoint(strstrip(buffer), 10, &val);
+	if (!count || count > 31)
+		return -EINVAL;
+	err = kstrtoint_from_user(buf, count, 10, &val);
 	if (err)
 		return err;
+	val = val == 1;
 
-	if (val == 1)
-		atomic_set(&need_cnt_ui_assist, 1);
-	else
-		atomic_set(&need_cnt_ui_assist, 0);
-
+	raw_spin_lock(&g_lock);
+	if (atomic_read(&need_cnt_ui_assist) != val) {
+		ui_generation++;
+		ui_assist_num = 0;
+		atomic_set(&need_cnt_ui_assist, val);
+	}
+	raw_spin_unlock(&g_lock);
 	return count;
 }
 
@@ -550,7 +518,6 @@ static void task_rename_hook(void *unused, struct task_struct *tsk, const char *
 
 	if (ts_to_gts(tsk, &gts)) {
 		gts->thread_type.is_sf_app = THREAD_TYPE_UNKNOWN;
-		gts->thread_type.is_thread = THREAD_TYPE_UNKNOWN;
 		gts->thread_type.is_unitymain = THREAD_TYPE_UNKNOWN;
 	}
 }

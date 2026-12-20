@@ -109,7 +109,7 @@ static const struct proc_ops debug_enable_proc_ops = {
 static void sched_setaffinity_early_hook(void *unused, struct task_struct *p,
 	const struct cpumask *in_mask, bool *skip)
 {
-	if (p->tgid == game_pid) {
+	if (p->tgid == READ_ONCE(game_pid)) {
 		if ((skip_gameself_setaffinity & SKIP_GAMESELF_SCHED_SETAFFINITY) && (current->tgid == p->tgid)) {
 			*skip = true;
 		}
