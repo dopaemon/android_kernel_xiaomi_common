@@ -27,7 +27,7 @@
 })
 
 /* Always use LSE atomics */
-#define ARM64_LSE_ATOMIC_INSN(lse)		__LSE_PREAMBLE lse
+#define ARM64_LSE_ATOMIC_INSN(llsc, lse)	__LSE_PREAMBLE lse
 
 #else	/* CONFIG_ARM64_LSE_ATOMICS */
 
