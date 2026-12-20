@@ -118,6 +118,8 @@ static int hb_find_profile(struct cgroup *group)
 		if (cgroup_name(group, name, sizeof(name)) > 0) {
 			if (!strcmp(name, "top-app"))
 				return 2;
+			if (!strcmp(name, "audio-app"))
+				return 3;
 			if (!strcmp(name, "foreground") || !strcmp(name, "camera-daemon"))
 				return 5;
 			if (!strcmp(name, "system-background"))

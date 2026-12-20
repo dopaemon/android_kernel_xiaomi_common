@@ -111,9 +111,11 @@ Scheduling and testing
 Android cpuset profiles take precedence over CPU-cgroup profiles. The
 classifier walks up to four levels for nested uid and pid groups. Moving
 groups selects a new ID. In-place renames can take up to a quarter second
-to propagate. The policy also recognizes Oplus UX and render-thread hints.
+to propagate. The policy also recognizes Oplus UX and render-thread hints. The LineageOS
+audio-app cpuset selects level 3 for non-real-time audio work. Its allowed
+CPUs continue to come from Android's cpuset configuration.
 
-Levels 0 to 4 serve display, game, top-app, UX and explicit SCX work. Levels
+Levels 0 to 4 serve display, game, top-app, audio, UX and explicit SCX work. Levels
 5 to 9 serve foreground, kernel, system-background, ordinary and background
 work. Per-level FIFO queues use frame-scaled aging targets. A four-dispatch
 burst limit makes room for eligible non-periodic work. Targets are soft
