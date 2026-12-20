@@ -378,27 +378,20 @@ static struct zram_pp_slot *select_pp_slot(struct zram_pp_ctl *ctl, int *bucket)
 }
 #endif
 
-static inline void zram_fill_page(void *ptr, unsigned long len,
-					unsigned long value)
+static bool page_same_filled(const void *ptr, unsigned long *element)
 {
-	WARN_ON_ONCE(!IS_ALIGNED(len, sizeof(unsigned long)));
-	memset_l(ptr, value, len / sizeof(unsigned long));
-}
+	const unsigned long *page = ptr;
+	const unsigned int words = PAGE_SIZE / sizeof(*page);
+	unsigned long val = page[0];
+	unsigned int pos;
 
-static bool page_same_filled(void *ptr, unsigned long *element)
-{
-	unsigned long *page;
-	unsigned long val;
-	unsigned int pos, last_pos = PAGE_SIZE / sizeof(*page) - 1;
-
-	page = (unsigned long *)ptr;
-	val = page[0];
-
-	if (val != page[last_pos])
+	if (val != page[words - 1])
 		return false;
 
-	for (pos = 1; pos < last_pos; pos++) {
-		if (val != page[pos])
+	/* Keep the quick rejection above, then check four words per branch. */
+	for (pos = 0; pos < words; pos += 4) {
+		if ((page[pos] ^ val) | (page[pos + 1] ^ val) |
+		    (page[pos + 2] ^ val) | (page[pos + 3] ^ val))
 			return false;
 	}
 
@@ -1614,10 +1607,16 @@ out:
 static int read_same_filled_page(struct zram *zram, struct page *page,
 				 u32 index)
 {
+	unsigned long value = zram_get_handle(zram, index);
 	void *mem;
 
+	if (!value) {
+		clear_highpage(page);
+		return 0;
+	}
+
 	mem = kmap_local_page(page);
-	zram_fill_page(mem, PAGE_SIZE, zram_get_handle(zram, index));
+	memset_l(mem, value, PAGE_SIZE / sizeof(value));
 	kunmap_local(mem);
 	return 0;
 }
@@ -1842,7 +1841,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 
 		if (unlikely(ret)) {
 			pr_err("Compression failed! err=%d\n", ret);
-			goto out;
+			goto out_put;
 		}
 
 		if (comp_len < huge_class_size)
@@ -1859,9 +1858,8 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 		 * ZRAM_INCOMPRESSIBLE only if every active compressor (not
 		 * just the "immediate" subset) was actually tried.
 		 */
-		ret = write_incompressible_page(zram, page, index, last_prio,
-						prio >= zram->num_active_comps);
-		goto out;
+		return write_incompressible_page(zram, page, index, last_prio,
+						 prio >= zram->num_active_comps);
 	}
 
 	handle = zs_malloc(zram->mem_pool, comp_len,
@@ -1872,19 +1870,20 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 			__GFP_CMA);
 	if (IS_ERR_VALUE(handle)) {
 		ret = PTR_ERR((void *)handle);
-		goto out;
+		goto out_put;
 	}
 
 	if (!zram_can_store_page(zram)) {
 		zs_free(zram->mem_pool, handle);
 		ret = -ENOMEM;
-		goto out;
+		goto out_put;
 	}
 
 	dst = zs_map_object(zram->mem_pool, handle, ZS_MM_WO);
 
 	memcpy(dst, zstrm->buffer, comp_len);
 	zs_unmap_object(zram->mem_pool, handle);
+	zcomp_stream_put(zram->comps[prio]);
 
 	zram_slot_lock(zram, index);
 	zram_free_page(zram, index);
@@ -1901,10 +1900,10 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	/* Update stats */
 	atomic64_inc(&zram->stats.pages_stored);
 	atomic64_add(comp_len, &zram->stats.compr_data_size);
+	return 0;
 
-out:
-	if (zstrm)
-		zcomp_stream_put(zram->comps[last_prio]);
+out_put:
+	zcomp_stream_put(zram->comps[prio]);
 	return ret;
 }
 
