@@ -85,7 +85,7 @@ bool cass_prime_cpu(const struct cass_cpu_cand *c)
 	 * On arm64, the prime CPU is always the last CPU. If it doesn't have
 	 * the same original capacity as the prior CPU, then it is prime.
 	 */
-	return c->cpu == nr_cpu_ids - 1 &&
+	return nr_cpu_ids > 1 && c->cpu == nr_cpu_ids - 1 &&
 	       arch_scale_cpu_capacity(nr_cpu_ids - 2) != SCHED_CAPACITY_SCALE;
 }
 
@@ -112,15 +112,19 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 #define cass_eq(a, b) ({ res = (a) == (b); })
 	long res;
 
-	/* Prefer the CPU that's not overloaded */
-	if (cass_cmp(b->eff_util / b->cap_max, a->eff_util / a->cap_max))
-		goto done;
+	/* Under capacity both integer quotients are zero. */
+	if (a->eff_util >= a->cap_max || b->eff_util >= b->cap_max) {
+		unsigned long scale = 1;
 
-	/* Prefer the CPU that's less overloaded if they're both overloaded */
-	if (b->eff_util > b->cap_max && a->eff_util > a->cap_max &&
-	    cass_cmp(b->eff_util * SCHED_CAPACITY_SCALE / b->cap_max,
-		     a->eff_util * SCHED_CAPACITY_SCALE / a->cap_max))
-		goto done;
+		if (cass_cmp(a->eff_util < a->cap_max, b->eff_util < b->cap_max))
+			goto done;
+		/* Retain the integer tie-break at exactly 100% utilization. */
+		if (a->eff_util > a->cap_max && b->eff_util > b->cap_max)
+			scale = SCHED_CAPACITY_SCALE;
+		if (cass_cmp(b->eff_util * scale / b->cap_max,
+			     a->eff_util * scale / a->cap_max))
+			goto done;
+	}
 
 	/* Prefer the CPU that fits the task */
 	if (cass_cmp(fits_capacity(p_util, a->cap_max),
@@ -212,10 +216,11 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 			continue;
 
 		/* Get the original, maximum _possible_ capacity of this CPU */
-		curr->cap_orig = arch_scale_cpu_capacity(cpu);
+		curr->cap_orig = max_t(unsigned long, arch_scale_cpu_capacity(cpu), 1);
 
 		/* Get the _current_, throttled maximum capacity of this CPU */
-		curr->cap_max = curr->cap_orig - thermal_load_avg(rq);
+		curr->cap_max = curr->cap_orig -
+			min_t(unsigned long, thermal_load_avg(rq), curr->cap_orig - 1);
 
 		/* Prefer the CPU that more closely meets the uclamp minimum */
 		if (curr->cap_max < uc_min && curr->cap_max < best->cap_max)
@@ -319,7 +324,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 }
 
 static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
-			       int wake_flags)
+			       int wake_flags, bool load_synced)
 {
 	bool sync;
 	int cpu;
@@ -345,7 +350,7 @@ static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
 		return cpumask_first(p->cpus_ptr);
 
 	/* cass_best_cpu() needs the CFS task's utilization, so sync it up */
-	if (!(wake_flags & WF_FORK))
+	if (!(wake_flags & WF_FORK) && !load_synced)
 		sync_entity_load_avg(&p->se);
 
 	sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
@@ -371,16 +376,19 @@ static int cass_select_task_rq_fair(struct task_struct *p, int prev_cpu,
 	/* SD_flags and WF_flags share the first nibble */
 	int sd_flag = wake_flags & 0xF;
 	int target_cpu = -1;
+	bool load_synced = false;
 
 	if (!READ_ONCE(sysctl_sched_cass_override_vendor) &&
 	    trace_android_rvh_select_task_rq_fair_enabled()) {
-		if (!(sd_flag & SD_BALANCE_FORK))
+		if (!(sd_flag & SD_BALANCE_FORK)) {
 			sync_entity_load_avg(&p->se);
+			load_synced = true;
+		}
 		trace_android_rvh_select_task_rq_fair(p, prev_cpu, sd_flag,
 						      wake_flags, &target_cpu);
 		if (target_cpu >= 0)
 			return target_cpu;
 	}
 
-	return cass_select_task_rq(p, prev_cpu, wake_flags);
+	return cass_select_task_rq(p, prev_cpu, wake_flags, load_synced);
 }

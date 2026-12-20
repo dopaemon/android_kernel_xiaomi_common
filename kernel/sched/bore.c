@@ -129,14 +129,18 @@ u8 effective_prio_bore(struct task_struct *p) {
 
 static void update_penalty(struct task_struct *p) {
 	struct bore_ctx *ctx = &p->se.bore;
-	u8 prev_prio = effective_prio_bore(p);
-	s32 diff = (s32)ctx->curr_penalty - (s32)ctx->prev_penalty;
-	u16 max_val = ctx->curr_penalty - (diff & (diff >> 31));
-	u32 is_kthread = !!(p->flags & PF_KTHREAD);
-	u8 new_prio;
+	u16 penalty = (p->flags & PF_KTHREAD) ? 0 :
+		max(ctx->curr_penalty, ctx->prev_penalty);
+	u8 prev_prio, new_prio;
 
-	ctx->penalty = max_val & -(s32)(!is_kthread);
+	/* Keep the fractional penalty for inheritance without reweighting. */
+	if (likely(bore_score(p) == (penalty >> 8))) {
+		ctx->penalty = penalty;
+		return;
+	}
 
+	prev_prio = effective_prio_bore(p);
+	ctx->penalty = penalty;
 	new_prio = effective_prio_bore(p);
 	if (new_prio != prev_prio)
 		reweight_task_by_prio(p, new_prio);
@@ -390,24 +394,33 @@ void __init sched_init_bore(void) {
 }
 
 static void readjust_all_task_weights(void) {
-	struct task_struct *task;
+	struct task_struct *group, *task;
 	struct rq *rq;
 	struct rq_flags rf;
 
-	scoped_guard(write_lock_irq, &tasklist_lock)
-	for_each_process(task) {
-		if (!task_is_bore_eligible(task)) continue;
+	rcu_read_lock();
+	for_each_process_thread(group, task) {
 		rq = task_rq_lock(task, &rf);
-		update_rq_clock(rq);
-		reweight_task_by_prio(task, effective_prio_bore(task));
+		if (task_is_bore_eligible(task)) {
+			update_rq_clock(rq);
+			reweight_task_by_prio(task, effective_prio_bore(task));
+		}
 		task_rq_unlock(rq, task, &rf);
 	}
+	rcu_read_unlock();
 }
 
 int sched_bore_update_handler(struct ctl_table *table,
 		int write, void *buffer, size_t *lenp, loff_t *ppos) {
-	int ret = proc_dou8vec_minmax(table, write, buffer, lenp, ppos);
-	if (ret || !write)
+	static DEFINE_MUTEX(bore_update_lock);
+	int ret;
+
+	if (!write)
+		return proc_dou8vec_minmax(table, write, buffer, lenp, ppos);
+
+	guard(mutex)(&bore_update_lock);
+	ret = proc_dou8vec_minmax(table, write, buffer, lenp, ppos);
+	if (ret || !!sched_bore == static_key_enabled(&sched_bore_key))
 		return ret;
 
 	if (sched_bore)
