@@ -33,6 +33,8 @@
 #include <trace/events/power.h>
 #include <trace/hooks/cpufreq.h>
 
+#include "limit_stats.h"
+
 static LIST_HEAD(cpufreq_policy_list);
 
 /* Private sysfs requests. Access to both values is serialized by policy->rwsem. */
@@ -2784,8 +2786,10 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 	policy->max = new_data.max;
 	policy->min = __resolve_freq(policy, policy->min, CPUFREQ_RELATION_L, NULL);
 	policy->max = __resolve_freq(policy, policy->max, CPUFREQ_RELATION_H, NULL);
-	if (policy->min != old_min || policy->max != old_max)
+	if (policy->min != old_min || policy->max != old_max) {
 		policy->update_limits = true;
+		cpufreq_stats_record_limits(policy);
+	}
 
 	trace_cpu_frequency_limits(policy);
 

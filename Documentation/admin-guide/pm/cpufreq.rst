@@ -329,6 +329,16 @@ are the following:
 	Other frequency QoS clients can still request a higher minimum.
 	This attribute does not change ``scaling_max_freq``.
 
+``cpufreq_health/floor_limit`` and ``cpufreq_health/ceiling_limit``
+	With CONFIG_CPU_FREQ_LIMIT_STATS these read-only files show each
+	policy's resolved lower and upper frequency constraints. Each row
+	contains a frequency in kHz, time at that bound in USER_HZ ticks
+	and the number of entries into that bound. The final elapsed row
+	reports monotonic time since accounting started, in the same units.
+	These counters cover policy lifetime, independently of stats/reset.
+	They report constraints including QoS requests and cooling limits.
+	Use stats/time_in_state for the actual operating frequencies.
+
 ``scaling_setspeed``
 	This attribute is functional only if the `userspace`_ scaling governor
 	is attached to the given policy.

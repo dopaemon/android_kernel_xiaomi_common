@@ -12,6 +12,21 @@
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
 
+#include "limit_stats.h"
+
+#ifdef CONFIG_CPU_FREQ_LIMIT_STATS
+struct limit_state {
+	u64 time;
+	u64 count;
+};
+
+struct limit_history {
+	struct limit_state *states;
+	u64 start;
+	int index;
+};
+#endif
+
 struct cpufreq_stats {
 	unsigned int total_trans;
 	unsigned long long last_time;
@@ -25,6 +40,11 @@ struct cpufreq_stats {
 	/* Deferred reset */
 	unsigned int reset_pending;
 	unsigned long long reset_time;
+#ifdef CONFIG_CPU_FREQ_LIMIT_STATS
+	struct limit_history floor;
+	struct limit_history ceiling;
+	u64 limit_start;
+#endif
 };
 
 static void cpufreq_stats_update(struct cpufreq_stats *stats,
@@ -195,6 +215,100 @@ static int freq_table_get_index(struct cpufreq_stats *stats, unsigned int freq)
 	return -1;
 }
 
+#ifdef CONFIG_CPU_FREQ_LIMIT_STATS
+/* Policy limits change under policy->rwsem, independently of fast switches. */
+static void update_bound(struct cpufreq_stats *stats, struct limit_history *history,
+			 unsigned int freq, u64 now)
+{
+	int index = freq_table_get_index(stats, freq);
+
+	if (history->index == index)
+		return;
+	if (history->index >= 0)
+		history->states[history->index].time += now - history->start;
+	history->index = index;
+	history->start = now;
+	if (index >= 0)
+		history->states[index].count++;
+}
+
+void cpufreq_stats_record_limits(struct cpufreq_policy *policy)
+{
+	struct cpufreq_stats *stats = policy->stats;
+	u64 now;
+
+	if (!stats || !stats->floor.states)
+		return;
+	now = ktime_get_ns();
+	update_bound(stats, &stats->floor, policy->min, now);
+	update_bound(stats, &stats->ceiling, policy->max, now);
+}
+
+static ssize_t show_bound(struct cpufreq_stats *stats, struct limit_history *history, char *buf)
+{
+	u64 now = ktime_get_ns();
+	ssize_t len = 0;
+	unsigned int i;
+
+	for (i = 0; i < stats->state_num; i++) {
+		u64 time = history->states[i].time;
+
+		if (history->index == i)
+			time += now - history->start;
+		len += sysfs_emit_at(buf, len, "%u %llu %llu\n", stats->freq_table[i],
+				     nsec_to_clock_t(time), history->states[i].count);
+		if (len >= PAGE_SIZE - 1)
+			return -EFBIG;
+	}
+	len += sysfs_emit_at(buf, len, "elapsed %llu\n",
+			     nsec_to_clock_t(now - stats->limit_start));
+	return len >= PAGE_SIZE - 1 ? -EFBIG : len;
+}
+
+static ssize_t show_floor_limit(struct cpufreq_policy *policy, char *buf)
+{
+	return show_bound(policy->stats, &policy->stats->floor, buf);
+}
+cpufreq_freq_attr_ro(floor_limit);
+
+static ssize_t show_ceiling_limit(struct cpufreq_policy *policy, char *buf)
+{
+	return show_bound(policy->stats, &policy->stats->ceiling, buf);
+}
+cpufreq_freq_attr_ro(ceiling_limit);
+
+static struct attribute *limit_attrs[] = {
+	&floor_limit.attr,
+	&ceiling_limit.attr,
+	NULL,
+};
+
+static const struct attribute_group limit_group = {
+	.name = "cpufreq_health",
+	.attrs = limit_attrs,
+};
+
+static void create_limit_stats(struct cpufreq_policy *policy)
+{
+	struct cpufreq_stats *stats = policy->stats;
+
+	stats->floor.states = kcalloc(stats->state_num, 2 * sizeof(struct limit_state),
+				      GFP_KERNEL);
+	if (!stats->floor.states)
+		return;
+	stats->ceiling.states = stats->floor.states + stats->state_num;
+	stats->floor.index = -1;
+	stats->ceiling.index = -1;
+	stats->limit_start = ktime_get_ns();
+	cpufreq_stats_record_limits(policy);
+	if (sysfs_create_group(&policy->kobj, &limit_group)) {
+		kfree(stats->floor.states);
+		stats->floor.states = NULL;
+		stats->ceiling.states = NULL;
+	}
+}
+#endif
+
 void cpufreq_stats_free_table(struct cpufreq_policy *policy)
 {
 	struct cpufreq_stats *stats = policy->stats;
@@ -205,6 +319,12 @@ void cpufreq_stats_free_table(struct cpufreq_policy *policy)
 
 	pr_debug("%s: Free stats table\n", __func__);
 
+#ifdef CONFIG_CPU_FREQ_LIMIT_STATS
+	if (stats->floor.states) {
+		sysfs_remove_group(&policy->kobj, &limit_group);
+		kfree(stats->floor.states);
+	}
+#endif
 	sysfs_remove_group(&policy->kobj, &stats_attr_group);
 	kfree(stats->time_in_state);
 	kfree(stats);
@@ -256,8 +376,12 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 	stats->last_index = freq_table_get_index(stats, policy->cur);
 
 	policy->stats = stats;
-	if (!sysfs_create_group(&policy->kobj, &stats_attr_group))
+	if (!sysfs_create_group(&policy->kobj, &stats_attr_group)) {
+#ifdef CONFIG_CPU_FREQ_LIMIT_STATS
+		create_limit_stats(policy);
+#endif
 		return;
+	}
 
 	/* We failed, release resources */
 	policy->stats = NULL;

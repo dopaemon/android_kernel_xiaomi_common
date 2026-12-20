@@ -34,6 +34,15 @@ config CPU_FREQ_STAT
 
 	  If in doubt, say N.
 
+config CPU_FREQ_LIMIT_STATS
+	bool "Track effective CPU frequency limits per policy"
+	depends on CPU_FREQ_STAT
+	help
+	  Account the time and entry count at each resolved minimum and
+	  maximum frequency. The read-only cpufreq_health attributes live
+	  under each policy and follow its frequency table. No sampling
+	  timer or additional frequency transition callback is needed.
+
 config CPU_FREQ_TIMES
        bool "CPU frequency time-in-state statistics"
        help
