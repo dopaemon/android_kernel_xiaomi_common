@@ -43,7 +43,6 @@ struct ioc_dist_stat {
 #define IOC_LOOP_XSECS_WINDOW 10
 
 struct iocost_config {
-	bool module_init;
 	bool feature_enable;
 	bool debug_enable;
 	struct timer_list timer;
@@ -77,7 +76,8 @@ int  ioc_max_bps_read(char *page, size_t size);
 int  ioc_avg_bps_read(char *page, size_t size);
 int  ioc_xsecs_max_bps_read(char *page, size_t size);
 int  ioc_xsecs_avg_bps_read(char *page, size_t size);
-void ioc_register_tracepoint_probes(void);
+int ioc_register_tracepoint_probes(void);
+int ioc_set_part_name(const char *name);
 void ioc_unregister_tracepoint_probes(void);
 
 static inline bool ioc_high_read(u64 value)

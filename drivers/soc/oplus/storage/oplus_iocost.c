@@ -11,6 +11,7 @@
 
 #include <linux/blkdev.h>
 #include <linux/blk-mq.h>
+#include <linux/device.h>
 #include <linux/math64.h>
 #include <linux/part_stat.h>
 #include <trace/events/block.h>
@@ -22,44 +23,110 @@
 #define IOC_DEF_PPM_MID  (IOC_DEF_PPM_HIGH >> 1)
 #define IOC_DEF_PPM_LOW  (IOC_DEF_PPM_HIGH >> 2)
 
-#define IOC_READ_PPM_MASK_LOW   0x01
-#define IOC_READ_PPM_MASK_MID   0x02
-#define IOC_READ_PPM_MASK_HIGH  0x04
-#define IOC_WRITE_PPM_MASK_LOW  0x10
-#define IOC_WRITE_PPM_MASK_MID  0x20
-#define IOC_WRITE_PPM_MASK_HIGH 0x40
+#define IOC_PPM_MASK_LOW   0x01
+#define IOC_PPM_MASK_MID   0x02
+#define IOC_PPM_MASK_HIGH  0x04
 
 static unsigned int ioc_ppm_high;
 struct iocost_config iocost_config;
 
-static void ioc_dist_update_stat(int rw, u64 on_q_us, int segments)
+/*
+ * Class callbacks run before device release and also cover devices present
+ * at registration. Completion only compares the pointer. Only the sampler
+ * dereferences it, under the same lock as removal.
+ */
+static DEFINE_SPINLOCK(ioc_part_lock);
+static DEFINE_MUTEX(ioc_dist_lock);
+
+static int ioc_add_device(struct device *dev)
 {
-	int i = 0, j = 0;
+	struct block_device *part;
+	const struct partition_meta_info *info;
+	char legacy[DISK_NAME_LEN];
+	const char *name = iocost_config.part_name;
 
-	while (segments > 0 && i < (IOC_DIST_SEGMENTS - 1)) {
-		i++;
-		segments >>= 1;
+	if (dev->type != &part_type && dev->type != &disk_type)
+		return 0;
+
+	part = dev_to_bdev(dev);
+	info = part->bd_meta_info;
+	/* Also accept the original disk name plus numeric partition suffix. */
+	scnprintf(legacy, sizeof(legacy), "%s%u", part->bd_disk->disk_name, part->bd_partno);
+	if ((!info || strncmp(info->volname, name, sizeof(info->volname))) &&
+	    strcmp(dev_name(dev), name) && strcmp(legacy, name))
+		return 0;
+
+	spin_lock_bh(&ioc_part_lock);
+	if (!iocost_config.part)
+		WRITE_ONCE(iocost_config.part, part);
+	spin_unlock_bh(&ioc_part_lock);
+	return 0;
+}
+
+static void ioc_remove_device(struct device *dev)
+{
+	/* Class callbacks are serialized, including against re-registration. */
+	spin_lock_bh(&ioc_part_lock);
+	if (!iocost_config.part || &iocost_config.part->bd_device != dev) {
+		spin_unlock_bh(&ioc_part_lock);
+		return;
 	}
 
-	if (rw == RESCTRL_READ) {
-		if (ioc_high_read(on_q_us))
-			this_cpu_inc(iocost_config.ioc_dist_stat->rw[rw].high);
-	} else {
-		if (ioc_high_write(on_q_us))
-			this_cpu_inc(iocost_config.ioc_dist_stat->rw[rw].high);
-	}
+	WRITE_ONCE(iocost_config.part, NULL);
+	/* Do not subtract the previous device's counters from its replacement. */
+	memset(iocost_config.nsecs, 0, sizeof(iocost_config.nsecs));
+	memset(iocost_config.latest_bps, 0, sizeof(iocost_config.latest_bps));
+	memset(iocost_config.max_bps, 0, sizeof(iocost_config.max_bps));
+	memset(iocost_config.avg_bps, 0, sizeof(iocost_config.avg_bps));
+	memset(iocost_config.xsec_avg_bps, 0, sizeof(iocost_config.xsec_avg_bps));
+	memset(iocost_config.xsec_max_bps, 0, sizeof(iocost_config.xsec_max_bps));
+	iocost_config.xsec_cnt = 0;
+	spin_unlock_bh(&ioc_part_lock);
 
-	while (on_q_us > 0 && j < (IOC_DIST_TIMESTAT - 1)) {
-		j++;
-		on_q_us >>= 1;
-	}
+	/* Wait for tracepoint readers that observed the old device. */
+	synchronize_rcu();
+	ioc_dist_clear_stat();
+}
 
+static struct class_interface ioc_block_interface = {
+	.class = &block_class,
+	.add_dev = ioc_add_device,
+	.remove_dev = ioc_remove_device,
+};
+
+/* The proc write mutex serializes changes to the interface and its name. */
+int ioc_set_part_name(const char *name)
+{
+	static bool registered;
+	int ret;
+
+	if (registered) {
+		if (!strcmp(iocost_config.part_name, name))
+			return 0;
+		class_interface_unregister(&ioc_block_interface);
+	}
+	strscpy(iocost_config.part_name, name, sizeof(iocost_config.part_name));
+	ret = class_interface_register(&ioc_block_interface);
+	registered = !ret;
+	return ret;
+}
+
+static void ioc_dist_update_stat(int rw, u64 on_q_us, unsigned int segments)
+{
+	unsigned int i = min(fls(segments), IOC_DIST_SEGMENTS - 1);
+	unsigned int j = min(fls64(on_q_us), IOC_DIST_TIMESTAT - 1);
+
+	if (rw == RESCTRL_READ ? ioc_high_read(on_q_us) : ioc_high_write(on_q_us))
+		this_cpu_inc(iocost_config.ioc_dist_stat->rw[rw].high);
 	this_cpu_inc(iocost_config.ioc_dist_stat->rw[rw].dist[i][j]);
 }
 
 void ioc_dist_clear_stat(void)
 {
 	int cpu;
+
+	guard(mutex)(&ioc_dist_lock);
+	WRITE_ONCE(ioc_ppm_high, 0);
 
 	for_each_possible_cpu(cpu) {
 		struct ioc_dist_stat *this = per_cpu_ptr(iocost_config.ioc_dist_stat, cpu);
@@ -72,11 +139,13 @@ void ioc_dist_get_stat(int rw, u64 *request, int time_dist)
 {
 	int cpu, i;
 
+	guard(mutex)(&ioc_dist_lock);
+
 	for_each_possible_cpu(cpu) {
 		struct ioc_dist_stat *this = per_cpu_ptr(iocost_config.ioc_dist_stat, cpu);
 
 		for (i = 0; i < IOC_DIST_SEGMENTS; i++)
-			request[i] += this->rw[rw].dist[i][time_dist];
+			request[i] += READ_ONCE(this->rw[rw].dist[i][time_dist]);
 	}
 }
 
@@ -86,37 +155,13 @@ static void oplus_block_rq_complete_handler(void *unused, struct request *rq,
 	unsigned int segments;
 	int rw;
 	u64 now_ns, on_q_ns;
-	struct block_device *part;
 
-	if (error || !nr_bytes || !READ_ONCE(iocost_config.module_init) ||
+	if (error || !nr_bytes || !rq->part ||
+	    rq->part != READ_ONCE(iocost_config.part) ||
 	    !READ_ONCE(iocost_config.feature_enable))
 		return;
 
-	part = READ_ONCE(iocost_config.part);
-	if (rq->part && rq->part->bd_disk && part != rq->part) {
-		char buffer[DISK_NAME_LEN];
-		bool matched = false;
-
-		if (!iocost_config.part_name[0])
-			return;
-		if (rq->part->bd_meta_info && rq->part->bd_meta_info->volname[0] &&
-		    strcmp(rq->part->bd_meta_info->volname, iocost_config.part_name) == 0) {
-			matched = true;
-		} else {
-			scnprintf(buffer, sizeof(buffer), "%s%u",
-				  rq->part->bd_disk->disk_name, rq->part->bd_partno);
-			if (strcmp(buffer, iocost_config.part_name) == 0)
-				matched = true;
-		}
-		if (matched)
-			WRITE_ONCE(iocost_config.part, rq->part);
-		else
-			return;
-	} else if (!rq->part) {
-		return;
-	}
-
-	switch (req_op(rq) & REQ_OP_MASK) {
+	switch (req_op(rq)) {
 	case REQ_OP_READ:
 		rw = RESCTRL_READ;
 		break;
@@ -129,7 +174,7 @@ static void oplus_block_rq_complete_handler(void *unused, struct request *rq,
 
 	now_ns = ktime_get_ns();
 	on_q_ns = now_ns > rq->start_time_ns ? (now_ns - rq->start_time_ns) : 0;
-	segments = (blk_rq_stats_sectors(rq) ? blk_rq_stats_sectors(rq) : blk_rq_sectors(rq)) >> 3;
+	segments = (blk_rq_stats_sectors(rq) ?: blk_rq_sectors(rq)) >> 3;
 	ioc_dist_update_stat(rw, on_q_ns / 1000, segments);
 }
 
@@ -141,15 +186,11 @@ static void oplus_part_stat_read_all(struct block_device *part,
 	memset(stat, 0, sizeof(*stat));
 	for_each_possible_cpu(cpu) {
 		struct disk_stats *ptr = per_cpu_ptr(part->bd_stats, cpu);
-		int group;
 
-		for (group = 0; group < NR_STAT_GROUPS; group++) {
-			stat->nsecs[group] += ptr->nsecs[group];
-			stat->sectors[group] += ptr->sectors[group];
-			stat->ios[group] += ptr->ios[group];
-			stat->merges[group] += ptr->merges[group];
-		}
-		stat->io_ticks += ptr->io_ticks;
+		stat->nsecs[STAT_READ] += READ_ONCE(ptr->nsecs[STAT_READ]);
+		stat->sectors[STAT_READ] += READ_ONCE(ptr->sectors[STAT_READ]);
+		stat->nsecs[STAT_WRITE] += READ_ONCE(ptr->nsecs[STAT_WRITE]);
+		stat->sectors[STAT_WRITE] += READ_ONCE(ptr->sectors[STAT_WRITE]);
 	}
 }
 
@@ -164,12 +205,12 @@ static inline u64 safe_bps_from_sectors(u64 sectors, u64 nsecs)
 
 static void ioc_userdata_bps_calc(void)
 {
-	struct block_device *hd = READ_ONCE(iocost_config.part);
+	struct block_device *hd = iocost_config.part;
 	struct disk_stats stat;
 	u64 diff_sector, diff_nsecs, current_time_ns;
 	u32 loop_xsecs;
 
-	if (!hd || !hd->bd_stats)
+	if (!hd->bd_stats)
 		return;
 
 	current_time_ns = ktime_get_ns();
@@ -238,106 +279,95 @@ static void ioc_lat_calc(u64 *nr_high, u64 *nr_all)
 		struct ioc_dist_stat *this = per_cpu_ptr(iocost_config.ioc_dist_stat, cpu);
 
 		for (rw = RESCTRL_READ; rw <= RESCTRL_WRITE; rw++) {
-			u64 this_all = 0;
-			u64 this_high = this->rw[rw].high;
+			struct ioc_dist_rw *stat = &this->rw[rw];
+			u64 high = READ_ONCE(stat->high);
+			u64 all = 0;
 
 			for (i = 0; i < IOC_DIST_SEGMENTS; i++)
 				for (j = 0; j < IOC_DIST_TIMESTAT; j++)
-					this_all += this->rw[rw].dist[i][j];
-
-			nr_all[rw] += this_all - this->rw[rw].last_sum;
-			nr_high[rw] += this_high - this->rw[rw].last_high;
-			this->rw[rw].last_sum = this_all;
-			this->rw[rw].last_high = this_high;
+					all += READ_ONCE(stat->dist[i][j]);
+			nr_all[rw] += all - stat->last_sum;
+			nr_high[rw] += high - stat->last_high;
+			stat->last_sum = all;
+			stat->last_high = high;
 		}
 	}
 }
 
+static unsigned int ioc_latency_level(u64 high, u64 all)
+{
+	if (all < IOC_DEF_MIN_IOPS)
+		return 0;
+	if (high * 100 >= all * IOC_DEF_PPM_HIGH)
+		return IOC_PPM_MASK_HIGH;
+	if (high * 100 >= all * IOC_DEF_PPM_MID)
+		return IOC_PPM_MASK_MID;
+	if (high * 100 >= all * IOC_DEF_PPM_LOW)
+		return IOC_PPM_MASK_LOW;
+	return 0;
+}
+
 void ioc_timer_fn(struct timer_list *timer)
 {
-	u64 nr_high[RESCTRL_OP_MAX] = { 0 };
-	u64 nr_all[RESCTRL_OP_MAX] = { 0 };
+	u64 high[RESCTRL_OP_MAX] = {};
+	u64 all[RESCTRL_OP_MAX] = {};
 	u32 loop_xsecs;
 
-	if (!READ_ONCE(iocost_config.feature_enable))
+	if (!READ_ONCE(iocost_config.feature_enable) || !READ_ONCE(iocost_config.ppm_start))
 		return;
 
-	ioc_userdata_bps_calc();
-	ioc_lat_calc(nr_high, nr_all);
-
-	if (nr_all[RESCTRL_READ] >= IOC_DEF_MIN_IOPS) {
-		u64 pct = div64_u64(nr_high[RESCTRL_READ] * 100ULL, nr_all[RESCTRL_READ]);
-
-		if (pct >= IOC_DEF_PPM_HIGH)
-			ioc_ppm_high |= IOC_READ_PPM_MASK_HIGH;
-		else if (pct >= IOC_DEF_PPM_MID)
-			ioc_ppm_high |= IOC_READ_PPM_MASK_MID;
-		else if (pct >= IOC_DEF_PPM_LOW)
-			ioc_ppm_high |= IOC_READ_PPM_MASK_LOW;
-		else
-			ioc_ppm_high &= ~0x0F;
-	} else {
-		ioc_ppm_high &= ~0x0F;
-	}
-
-	if (nr_all[RESCTRL_WRITE] >= IOC_DEF_MIN_IOPS) {
-		u64 pct = div64_u64(nr_high[RESCTRL_WRITE] * 100ULL, nr_all[RESCTRL_WRITE]);
-
-		if (pct >= IOC_DEF_PPM_HIGH)
-			ioc_ppm_high |= IOC_WRITE_PPM_MASK_HIGH;
-		else if (pct >= IOC_DEF_PPM_MID)
-			ioc_ppm_high |= IOC_WRITE_PPM_MASK_MID;
-		else if (pct >= IOC_DEF_PPM_LOW)
-			ioc_ppm_high |= IOC_WRITE_PPM_MASK_LOW;
-		else
-			ioc_ppm_high &= ~0xF0;
-	} else {
-		ioc_ppm_high &= ~0xF0;
-	}
-
-	if (READ_ONCE(iocost_config.ppm_start)) {
+	spin_lock(&ioc_part_lock);
+	if (iocost_config.part) {
+		ioc_userdata_bps_calc();
+		ioc_lat_calc(high, all);
+		WRITE_ONCE(ioc_ppm_high,
+			   ioc_latency_level(high[RESCTRL_READ], all[RESCTRL_READ]) |
+			   (ioc_latency_level(high[RESCTRL_WRITE], all[RESCTRL_WRITE]) << 4));
 		loop_xsecs = max_t(u32, READ_ONCE(iocost_config.ioc_loop_xsecs), 1);
 		if (iocost_config.xsec_cnt < loop_xsecs)
 			iocost_config.xsec_cnt++;
 		else
 			iocost_config.xsec_cnt = 0;
-		mod_timer(&iocost_config.timer, jiffies + HZ);
 	}
+	spin_unlock(&ioc_part_lock);
+
+	if (READ_ONCE(iocost_config.feature_enable) && READ_ONCE(iocost_config.ppm_start))
+		mod_timer(&iocost_config.timer, jiffies + HZ);
 }
 
 int ioc_latest_bps_read(char *page, size_t size)
 {
 	return scnprintf(page, size, "%llu,%llu\n",
-			 iocost_config.latest_bps[RESCTRL_READ],
-			 iocost_config.latest_bps[RESCTRL_WRITE]);
+			 READ_ONCE(iocost_config.latest_bps[RESCTRL_READ]),
+			 READ_ONCE(iocost_config.latest_bps[RESCTRL_WRITE]));
 }
 
 int ioc_max_bps_read(char *page, size_t size)
 {
 	return scnprintf(page, size, "%llu,%llu\n",
-			 iocost_config.max_bps[RESCTRL_READ],
-			 iocost_config.max_bps[RESCTRL_WRITE]);
+			 READ_ONCE(iocost_config.max_bps[RESCTRL_READ]),
+			 READ_ONCE(iocost_config.max_bps[RESCTRL_WRITE]));
 }
 
 int ioc_avg_bps_read(char *page, size_t size)
 {
 	return scnprintf(page, size, "%llu,%llu\n",
-			 iocost_config.avg_bps[RESCTRL_READ],
-			 iocost_config.avg_bps[RESCTRL_WRITE]);
+			 READ_ONCE(iocost_config.avg_bps[RESCTRL_READ]),
+			 READ_ONCE(iocost_config.avg_bps[RESCTRL_WRITE]));
 }
 
 int ioc_xsecs_max_bps_read(char *page, size_t size)
 {
 	return scnprintf(page, size, "%llu,%llu\n",
-			 iocost_config.xsec_max_bps[RESCTRL_READ],
-			 iocost_config.xsec_max_bps[RESCTRL_WRITE]);
+			 READ_ONCE(iocost_config.xsec_max_bps[RESCTRL_READ]),
+			 READ_ONCE(iocost_config.xsec_max_bps[RESCTRL_WRITE]));
 }
 
 int ioc_xsecs_avg_bps_read(char *page, size_t size)
 {
 	return scnprintf(page, size, "%llu,%llu\n",
-			 iocost_config.xsec_avg_bps[RESCTRL_READ],
-			 iocost_config.xsec_avg_bps[RESCTRL_WRITE]);
+			 READ_ONCE(iocost_config.xsec_avg_bps[RESCTRL_READ]),
+			 READ_ONCE(iocost_config.xsec_avg_bps[RESCTRL_WRITE]));
 }
 
 int ioc_iop_read(void)
@@ -345,15 +375,22 @@ int ioc_iop_read(void)
 	return READ_ONCE(ioc_ppm_high);
 }
 
-void ioc_register_tracepoint_probes(void)
+int ioc_register_tracepoint_probes(void)
 {
-	int ret = register_trace_block_rq_complete(oplus_block_rq_complete_handler, NULL);
+	int ret = ioc_set_part_name("userdata");
 
 	if (ret)
-		pr_err("oplus_resctrl: register block_rq_complete failed: %d\n", ret);
+		return ret;
+	ret = register_trace_block_rq_complete(oplus_block_rq_complete_handler, NULL);
+
+	if (ret)
+		class_interface_unregister(&ioc_block_interface);
+	return ret;
 }
 
 void ioc_unregister_tracepoint_probes(void)
 {
 	unregister_trace_block_rq_complete(oplus_block_rq_complete_handler, NULL);
+	tracepoint_synchronize_unregister();
+	class_interface_unregister(&ioc_block_interface);
 }

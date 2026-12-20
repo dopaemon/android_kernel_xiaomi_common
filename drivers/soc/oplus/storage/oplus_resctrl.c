@@ -6,6 +6,8 @@
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/tracepoint.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -15,6 +17,16 @@
 #define OPLUS_RESCTRL_PROC  "oplus_resctrl"
 #define RESCTRL_BUFSIZE_MAX 4096
 #define RESCTRL_CONFIG_MAX  64
+
+static DEFINE_MUTEX(ioc_config_lock);
+
+static void ioc_update_timer(void)
+{
+	if (iocost_config.feature_enable && iocost_config.ppm_start)
+		mod_timer(&iocost_config.timer, jiffies + HZ);
+	else
+		del_timer_sync(&iocost_config.timer);
+}
 
 static ssize_t iocost_latest_bps_read(struct file *filp, char __user *buff,
 				      size_t count, loff_t *off)
@@ -86,14 +98,12 @@ static ssize_t iocost_ppm_write(struct file *filp, const char __user *buff,
 	if (ret)
 		return ret;
 
-	if (new_start == READ_ONCE(iocost_config.ppm_start))
+	guard(mutex)(&ioc_config_lock);
+	if (new_start == iocost_config.ppm_start)
 		return count;
 
 	WRITE_ONCE(iocost_config.ppm_start, new_start);
-	if (new_start)
-		mod_timer(&iocost_config.timer, jiffies + HZ);
-	else
-		del_timer_sync(&iocost_config.timer);
+	ioc_update_timer();
 
 	return count;
 }
@@ -154,9 +164,9 @@ static ssize_t iocost_feature_enable_write(struct file *filp, const char __user 
 	if (ret)
 		return ret;
 
+	guard(mutex)(&ioc_config_lock);
 	WRITE_ONCE(iocost_config.feature_enable, !!new_start);
-	if (new_start && READ_ONCE(iocost_config.ppm_start))
-		mod_timer(&iocost_config.timer, jiffies + HZ);
+	ioc_update_timer();
 
 	return count;
 }
@@ -244,7 +254,7 @@ static ssize_t ioc_dist_write_read(struct file *filp, char __user *buff,
 	return ioc_dist_read(RESCTRL_WRITE, buff, count, off);
 }
 
-static void ioc_parse_config(const char *key, char *value)
+static int ioc_parse_config(const char *key, char *value)
 {
 	u32 v;
 
@@ -256,11 +266,11 @@ static void ioc_parse_config(const char *key, char *value)
 		if (!kstrtouint(value, 10, &v))
 			WRITE_ONCE(iocost_config.write_lat, v);
 	} else if (strcmp(key, "part_name") == 0) {
-		if (strlen(value) > 0 && strlen(value) < sizeof(iocost_config.part_name)) {
-			strscpy(iocost_config.part_name, value, sizeof(iocost_config.part_name));
-			WRITE_ONCE(iocost_config.part, NULL);
-		}
+		if (!*value || strlen(value) >= sizeof(iocost_config.part_name))
+			return -EINVAL;
+		return ioc_set_part_name(value);
 	}
+	return 0;
 }
 
 static ssize_t ioc_dist_write(struct file *filp, const char __user *buff,
@@ -268,20 +278,36 @@ static ssize_t ioc_dist_write(struct file *filp, const char __user *buff,
 {
 	char str[RESCTRL_CONFIG_MAX] = { 0 };
 	char *sptr, *split, *key;
+	bool enabled;
+	int ret = 0;
 
 	if (count == 0 || count >= sizeof(str))
 		return -EINVAL;
 	if (copy_from_user(str, buff, count))
 		return -EFAULT;
 
+	guard(mutex)(&ioc_config_lock);
+	/* Quiesce the timer and in-flight completions before resetting counters. */
+	enabled = iocost_config.feature_enable;
+	WRITE_ONCE(iocost_config.feature_enable, false);
+	del_timer_sync(&iocost_config.timer);
+	synchronize_rcu();
+
 	sptr = strim(str);
 	while ((split = strsep(&sptr, " ")) != NULL) {
 		key = strsep(&split, "=");
-		if (key && split)
-			ioc_parse_config(key, split);
+		if (key && split) {
+			ret = ioc_parse_config(key, split);
+			if (ret)
+				break;
+		}
 	}
 
 	ioc_dist_clear_stat();
+	WRITE_ONCE(iocost_config.feature_enable, enabled);
+	ioc_update_timer();
+	if (ret)
+		return ret;
 	return count;
 }
 
@@ -349,20 +375,32 @@ static const struct proc_ops proc_ioc_dist_write_fops = {
 static int __init oplus_resctrl_init(void)
 {
 	struct proc_dir_entry *pentry_dir;
-
-	memset(&iocost_config, 0, sizeof(iocost_config));
-	strscpy(iocost_config.part_name, "userdata", sizeof(iocost_config.part_name));
+	int ret;
 
 	iocost_config.ioc_dist_stat = alloc_percpu(struct ioc_dist_stat);
 	if (!iocost_config.ioc_dist_stat)
 		return -ENOMEM;
 
+	timer_setup(&iocost_config.timer, ioc_timer_fn, TIMER_DEFERRABLE);
+	iocost_config.ppm_start = 1;
+	iocost_config.xsec_cnt = 0;
+	iocost_config.ioc_loop_xsecs = IOC_LOOP_XSECS_WINDOW;
+	iocost_config.feature_enable = true;
+	iocost_config.debug_enable = false;
+
+	ret = ioc_register_tracepoint_probes();
+	if (ret) {
+		free_percpu(iocost_config.ioc_dist_stat);
+		return ret;
+	}
 	pentry_dir = proc_mkdir(OPLUS_RESCTRL_PROC, NULL);
 	if (!pentry_dir) {
+		ioc_unregister_tracepoint_probes();
 		free_percpu(iocost_config.ioc_dist_stat);
 		return -ENOMEM;
 	}
 
+	ioc_update_timer();
 	proc_create("ioc_debug_enable", 0664, pentry_dir, &proc_ioc_debug_enable_fops);
 	proc_create("iocost_user_feature_enable", 0664, pentry_dir, &proc_user_feature_enable_fops);
 	proc_create("iocost_user_xsec_value", 0664, pentry_dir, &proc_user_xsec_value_fops);
@@ -374,17 +412,6 @@ static int __init oplus_resctrl_init(void)
 	proc_create("iocost_ppm", 0664, pentry_dir, &proc_iocost_ppm_fops);
 	proc_create("ioc_dist_read", 0664, pentry_dir, &proc_ioc_dist_read_fops);
 	proc_create("ioc_dist_write", 0664, pentry_dir, &proc_ioc_dist_write_fops);
-
-	timer_setup(&iocost_config.timer, ioc_timer_fn, TIMER_DEFERRABLE);
-	iocost_config.ppm_start = 1;
-	iocost_config.xsec_cnt = 0;
-	iocost_config.ioc_loop_xsecs = IOC_LOOP_XSECS_WINDOW;
-	iocost_config.feature_enable = true;
-	iocost_config.module_init = true;
-	iocost_config.debug_enable = false;
-
-	ioc_register_tracepoint_probes();
-	mod_timer(&iocost_config.timer, jiffies + HZ);
 
 	pr_info("oplus_resctrl: initialized (default part=%s)\n", iocost_config.part_name);
 	return 0;
