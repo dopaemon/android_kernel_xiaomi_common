@@ -19,6 +19,7 @@
 #define HB_BASE_ID	0x48420000ULL
 #define HB_SLICE_NS	NSEC_PER_MSEC
 #define HB_BURST_MAX	4
+#define HB_HISTORY	5
 #define HB_HEARTBEAT	(10 * HZ)
 
 /* Queue aging targets at 120 Hz and service shares for ordinary queues. */
@@ -31,11 +32,23 @@ struct hb_profile {
 	int level;
 };
 
+/* Match the four window-stat policies used by the Qualcomm governor. */
+enum hb_load_policy {
+	HB_RECENT,
+	HB_MAX,
+	HB_MAX_RECENT_AVG,
+	HB_AVG,
+};
+
 struct hb_cpu {
 	u64 window_start;
 	u64 busy;
 	u64 last_update;
 	unsigned long util;
+	u64 frame_ns;
+	unsigned int frame_util;
+	unsigned int history[HB_HISTORY];
+	u64 frames;
 	unsigned int normal_idx;
 	unsigned int credit;
 	unsigned int periodic;
@@ -57,6 +70,10 @@ static unsigned int hb_fps = 120;
 static unsigned int hb_partial;
 static unsigned int hb_tick = 1;
 static unsigned int hb_gov = 1;
+static unsigned int hb_track = 1;
+static u64 hb_track_start;
+static unsigned int hb_policy = HB_RECENT;
+static unsigned int hb_prime_target = 100;
 static unsigned int hb_misfit = 90;
 static unsigned int hb_last_exit;
 static atomic_long_t hb_expires = ATOMIC_LONG_INIT(0);
@@ -205,21 +222,33 @@ static u64 hb_deadline(int level)
 		       hb_current_fps());
 }
 
+static unsigned long hb_recent_util(struct hb_cpu *hc, u64 now, u64 window)
+{
+	u64 age = now - READ_ONCE(hc->last_update);
+
+	if (age >= 4 * window || READ_ONCE(hc->frame_ns) != window ||
+	    READ_ONCE(hc->last_update) < READ_ONCE(hb_track_start))
+		return 0;
+	return READ_ONCE(hc->util) >> div64_u64(age, window);
+}
+
 unsigned long hmbird_cpu_util(int cpu)
 {
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
-	u64 age, window;
 	unsigned long util;
+	unsigned int target;
 
-	if (!scx_enabled() || !hmbird_active() || !READ_ONCE(hb_gov))
+	if (!scx_enabled() || !hmbird_active() || !READ_ONCE(hb_gov) ||
+	    !READ_ONCE(hb_track))
 		return 0;
 
-	age = ktime_get_ns() - READ_ONCE(hc->last_update);
-	window = hb_window_ns();
-	if (age >= 4 * window)
-		return 0;
-	util = READ_ONCE(hc->util);
-	return util >> div64_u64(age, window);
+	util = hb_recent_util(hc, ktime_get_ns(), hb_window_ns());
+	target = READ_ONCE(hb_prime_target);
+	/* The prime CPU may be renumbered. Use normalized capacity on Arm. */
+	if (target < 100 && arch_scale_cpu_capacity(cpu) == SCHED_CAPACITY_SCALE &&
+	    sched_asym_cpucap_active())
+		util = min_t(unsigned long, util * 100 / target, SCHED_CAPACITY_SCALE);
+	return util;
 }
 EXPORT_SYMBOL_GPL(hmbird_cpu_util);
 
@@ -258,6 +287,32 @@ static void hb_account_task(struct task_struct *p, u64 now, u64 delta,
 	p->scx->hb_stamp = stamp;
 }
 
+/* One sample per completed frame. Empty frames count as zero load. */
+static unsigned int hb_close_frame(struct hb_cpu *hc, unsigned long capacity,
+				   u64 window, u64 busy)
+{
+	unsigned int sample, sum = 0, peak = 0;
+	unsigned int policy = READ_ONCE(hb_policy);
+	int i;
+
+	sample = div64_u64(min(busy, window) * capacity, window);
+	for (i = HB_HISTORY - 1; i > 0; i--)
+		WRITE_ONCE(hc->history[i], hc->history[i - 1]);
+	WRITE_ONCE(hc->history[0], sample);
+	hc->frames++;
+	if (policy == HB_RECENT)
+		return sample;
+	for (i = 0; i < HB_HISTORY; i++) {
+		sum += hc->history[i];
+		peak = max(peak, hc->history[i]);
+	}
+	if (policy == HB_MAX)
+		return peak;
+	if (policy == HB_AVG)
+		return sum / HB_HISTORY;
+	return max(sample, sum / HB_HISTORY);
+}
+
 /* Executed with the runqueue locked, without a separate polling timer. */
 static void hmbird_account_runtime(struct rq *rq, u64 delta)
 {
@@ -270,21 +325,46 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 	unsigned long util;
 
 	hb_account_task(rq->curr, now, delta, window, capacity);
-	if (elapsed >= 2 * window) {
+	if (!READ_ONCE(hb_track))
+		return;
+
+	/* Do not carry a 60 Hz history over to a 120 Hz panel, or vice versa. */
+	if (hc->frame_ns != window || elapsed >= (HB_HISTORY + 1) * window ||
+	    hc->last_update < READ_ONCE(hb_track_start)) {
+		int i;
+
+		WRITE_ONCE(hc->last_update, 0);
+		WRITE_ONCE(hc->util, 0);
+		WRITE_ONCE(hc->frame_ns, window);
+		for (i = 0; i < HB_HISTORY; i++)
+			WRITE_ONCE(hc->history[i], 0);
+		hc->frame_util = 0;
 		hc->busy = 0;
-		hc->window_start = now - min(delta, window);
 		elapsed = min(delta, window);
+		hc->window_start = now - elapsed;
+	}
+	delta = min(delta, elapsed);
+	if (elapsed >= window) {
+		/* Split an execution interval across at most five boundaries. */
+		do {
+			u64 tail = elapsed - window;
+			u64 in_frame = delta - min(delta, tail);
+
+			hc->frame_util = hb_close_frame(hc, capacity, window,
+						       hc->busy + in_frame);
+			hc->window_start += window;
+			hc->busy = 0;
+			delta -= in_frame;
+			elapsed = tail;
+		} while (elapsed >= window);
+	} else if (now - hc->last_update < HB_SLICE_NS) {
+		hc->busy = min(hc->busy + delta, window);
+		return;
 	}
 	hc->busy = min(hc->busy + delta, window);
-	if (elapsed < window && now - hc->last_update < HB_SLICE_NS)
-		return;
-	util = div64_u64(hc->busy * capacity, max(window, elapsed));
-	if (elapsed >= window) {
-		hc->window_start = now;
-		hc->busy = 0;
-	} else {
-		util = max(util, hmbird_cpu_util(cpu));
-	}
+	/* Respond to a burst before the next frame boundary. */
+	util = div64_u64(hc->busy * capacity, window);
+	util = max_t(unsigned long, util, hc->frame_util);
 	WRITE_ONCE(hc->util, util);
 	WRITE_ONCE(hc->last_update, now);
 	if (READ_ONCE(hb_gov))
@@ -662,7 +742,8 @@ static const struct proc_ops hb_session_ops = {
 
 enum hb_knob {
 	HB_ENABLE, HB_PARTIAL, HB_GAME, HB_FPS, HB_TICK, HB_GOV, HB_MISFIT,
-	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE,
+	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE, HB_TRACK, HB_POLICY, HB_PRIME,
+	HB_WATCHDOG,
 };
 
 struct hb_control {
@@ -680,6 +761,10 @@ static const struct hb_control hb_controls[] = {
 	{ "heartbeat", HB_PULSE, 0, UINT_MAX },
 	{ "slim_walt/follow_panel", HB_PANEL, 0, 1 },
 	{ "misfit_ds", HB_MISFIT, 1, 100 },
+	{ "cpu7_tl", HB_PRIME, 1, 100 },
+	{ "watchdog_enable", HB_WATCHDOG, 1, 1 },
+	{ "slim_walt/slim_walt_ctrl", HB_TRACK, 0, 1 },
+	{ "slim_walt/slim_walt_policy", HB_POLICY, HB_RECENT, HB_AVG },
 #ifdef CONFIG_SCHED_HRTICK
 	{ "scx_shadow_tick_enable", HB_TICK, 0, 1 },
 #endif
@@ -718,6 +803,18 @@ static int hb_control_show(struct seq_file *m, void *unused)
 		break;
 	case HB_PULSE:
 		value = hb_heartbeat;
+		break;
+	case HB_TRACK:
+		value = hb_track;
+		break;
+	case HB_POLICY:
+		value = hb_policy;
+		break;
+	case HB_PRIME:
+		value = hb_prime_target;
+		break;
+	case HB_WATCHDOG:
+		value = 1;
 		break;
 	case HB_TICK:
 		value = hb_tick;
@@ -801,6 +898,19 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		atomic_long_set(&hb_expires, next);
 		break;
 	}
+	case HB_TRACK:
+		if (value && !hb_track)
+			WRITE_ONCE(hb_track_start, ktime_get_ns());
+		WRITE_ONCE(hb_track, value);
+		break;
+	case HB_POLICY:
+		WRITE_ONCE(hb_policy, value);
+		break;
+	case HB_PRIME:
+		WRITE_ONCE(hb_prime_target, value);
+		break;
+	case HB_WATCHDOG:
+		return -EPERM;
 	case HB_TICK:
 		WRITE_ONCE(hb_tick, value);
 		break;
@@ -825,6 +935,26 @@ static const struct proc_ops hb_proc_ops = {
 	.proc_lseek = seq_lseek,
 	.proc_release = single_release,
 };
+
+/* Diagnostic snapshots do not acquire rq locks or perturb frame accounting. */
+static int hb_history_show(struct seq_file *m, void *unused)
+{
+	int cpu, i;
+
+	guard(mutex)(&scx_ops_enable_mutex);
+	seq_printf(m, "tracking %u policy %u window_ns %llu\n",
+		   READ_ONCE(hb_track), READ_ONCE(hb_policy), hb_window_ns());
+	for_each_possible_cpu(cpu) {
+		struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+
+		seq_printf(m, "cpu %d frames %llu util %lu history", cpu,
+			   READ_ONCE(hc->frames), READ_ONCE(hc->util));
+		for (i = 0; i < HB_HISTORY; i++)
+			seq_printf(m, " %u", READ_ONCE(hc->history[i]));
+		seq_putc(m, '\n');
+	}
+	return 0;
+}
 
 static int hb_stats_show(struct seq_file *m, void *unused)
 {
@@ -873,11 +1003,14 @@ static int __init hb_proc_init(void)
 
 	for (i = 0; i < ARRAY_SIZE(hb_controls); i++) {
 		const struct hb_control *ctl = &hb_controls[i];
+		umode_t mode = ctl->knob == HB_WATCHDOG ? 0400 : 0600;
 
-		if (!proc_create_data(ctl->name, 0600, dir, &hb_proc_ops, (void *)ctl))
+		if (!proc_create_data(ctl->name, mode, dir, &hb_proc_ops, (void *)ctl))
 			goto fail;
 	}
 	if (!proc_create("session", 0200, dir, &hb_session_ops))
+		goto fail;
+	if (!proc_create_single("slim_walt/slim_walt_dump", 0400, dir, hb_history_show))
 		goto fail;
 	if (!proc_create_single("hmbird_stats", 0400, dir, hb_stats_show))
 		goto fail;

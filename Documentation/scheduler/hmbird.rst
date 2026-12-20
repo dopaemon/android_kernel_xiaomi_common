@@ -103,6 +103,34 @@ slim_freq_gov/scx_gov_ctrl
     estimates. The current governor remains selected. Set to 0 to remove
     this input.
 
+slim_walt/slim_walt_ctrl and slim_walt/slim_walt_policy
+    Tracking starts enabled. Write 0 to slim_walt_ctrl to stop the window
+    estimator and its governor contribution. A new run, an FPS change or a
+    long idle interval clears the previous history on the next update.
+    The per-task demand used for placement is independent of this switch.
+
+    Policy 0 uses the most recent complete frame. Policy 1 uses the maximum
+    of the last five frames, 2 uses the larger of the most recent frame and
+    the five-frame mean, and 3 uses the mean. As with the other HMBIRD
+    controls, these settings affect SCX tasks while HMBIRD owns the policy.
+    Each estimate accounts for bursts in the current frame and decays when
+    a CPU stops executing SCX tasks.
+
+slim_walt/slim_walt_dump
+    Read the frame count, last estimate and five completed frames per CPU,
+    newest first. Values use scheduler capacity units with 1024 at full
+    scale. This is a diagnostic snapshot. Offline CPUs can retain an old
+    sample. hmbird_stats shows the current input to the governors.
+
+cpu7_tl
+    Target load in percent for the highest-capacity CPUs on asymmetric
+    systems. 100 keeps the raw estimate. A lower value increases only the
+    HMBIRD contribution, up to scheduler capacity. The implementation uses
+    normalized capacity, so a device may number its prime CPU differently.
+
+watchdog_enable
+    Read-only. The SCX watchdog is compulsory while the policy is active.
+
 heartbeat_enable and heartbeat
     Optional, disabled at each exit. Arm by writing 1 to heartbeat_enable
     after starting HMBIRD. Any unsigned decimal value written to heartbeat
