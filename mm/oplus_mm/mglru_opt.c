@@ -14,23 +14,30 @@
 #include <linux/seq_file.h>
 #include <linux/sched.h>
 #include <linux/atomic.h>
+#include <linux/percpu.h>
 #include <trace/hooks/vmscan.h>
 #include <trace/hooks/mm.h>
 #include "../internal.h"
 #include "oplus_mem_proc.h"
 
 static atomic_t mglru_opt_enable = ATOMIC_INIT(0);
-static atomic64_t stat_lru_activate_bypass = ATOMIC64_INIT(0);
-static atomic64_t stat_fault_folio_activate = ATOMIC64_INIT(0);
-static atomic64_t stat_fault_cache_activate = ATOMIC64_INIT(0);
-static atomic64_t stat_unmap_deactivate = ATOMIC64_INIT(0);
+
+/* Keep the frequently updated counters local to the faulting CPU. */
+struct mglru_opt_stats {
+	u64 lru_activate_bypass;
+	u64 fault_folio_activate;
+	u64 fault_cache_activate;
+	u64 unmap_deactivate;
+};
+
+static DEFINE_PER_CPU(struct mglru_opt_stats, mglru_stats);
 
 static void oplus_folio_add_lru_folio_activate(void *data,
 					       struct folio *folio, bool *bypass)
 {
 	if (lru_gen_enabled()) {
 		*bypass = true;
-		atomic64_inc(&stat_lru_activate_bypass);
+		this_cpu_inc(mglru_stats.lru_activate_bypass);
 	}
 }
 
@@ -43,10 +50,10 @@ static void oplus_filemap_fault_folio_activate(void *data, struct folio *folio)
 	    !folio_test_unevictable(folio)) {
 		if (folio_test_lru(folio)) {
 			folio_activate(folio);
-			atomic64_inc(&stat_fault_folio_activate);
+			this_cpu_inc(mglru_stats.fault_folio_activate);
 		} else {
 			oplus_lru_cache_activate_folio(folio);
-			atomic64_inc(&stat_fault_cache_activate);
+			this_cpu_inc(mglru_stats.fault_cache_activate);
 		}
 	}
 }
@@ -56,7 +63,7 @@ static void oplus_hook_folio_remove_rmap_ptes(void *data, struct folio *folio)
 	/* Move unmapped file folios to the tail of min gen for fast reclaim */
 	if (lru_gen_enabled() && !folio_test_anon(folio) && !folio_mapped(folio)) {
 		deactivate_file_folio(folio);
-		atomic64_inc(&stat_unmap_deactivate);
+		this_cpu_inc(mglru_stats.unmap_deactivate);
 	}
 }
 
@@ -120,17 +127,29 @@ static void unregister_mglru_opt_vendor_hooks(void)
 
 static int mglru_proc_stat_show(struct seq_file *s, void *v)
 {
+	struct mglru_opt_stats total = {};
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct mglru_opt_stats *stats = per_cpu_ptr(&mglru_stats, cpu);
+
+		total.lru_activate_bypass += READ_ONCE(stats->lru_activate_bypass);
+		total.fault_folio_activate += READ_ONCE(stats->fault_folio_activate);
+		total.fault_cache_activate += READ_ONCE(stats->fault_cache_activate);
+		total.unmap_deactivate += READ_ONCE(stats->unmap_deactivate);
+	}
+
 	seq_printf(s, "mglru_opt_enabled %d\n",
 		   atomic_read(&mglru_opt_enable) && lru_gen_enabled());
 	seq_printf(s, "lru_gen_enabled %d\n", lru_gen_enabled());
-	seq_printf(s, "lru_activate_bypass %lld\n",
-		   atomic64_read(&stat_lru_activate_bypass));
-	seq_printf(s, "fault_folio_activate %lld\n",
-		   atomic64_read(&stat_fault_folio_activate));
-	seq_printf(s, "fault_cache_activate %lld\n",
-		   atomic64_read(&stat_fault_cache_activate));
-	seq_printf(s, "unmap_file_deactivate %lld\n",
-		   atomic64_read(&stat_unmap_deactivate));
+	seq_printf(s, "lru_activate_bypass %llu\n",
+		   total.lru_activate_bypass);
+	seq_printf(s, "fault_folio_activate %llu\n",
+		   total.fault_folio_activate);
+	seq_printf(s, "fault_cache_activate %llu\n",
+		   total.fault_cache_activate);
+	seq_printf(s, "unmap_file_deactivate %llu\n",
+		   total.unmap_deactivate);
 	return 0;
 }
 

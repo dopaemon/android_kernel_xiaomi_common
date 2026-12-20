@@ -26,7 +26,7 @@ module_param(background_ra_pages, uint, 0644);
 
 static inline bool is_key_task(struct task_struct *tsk)
 {
-	return test_task_ux(tsk) || ta_task(tsk) || rt_task(tsk);
+	return rt_task(tsk) || test_task_ux(tsk) || ta_task(tsk);
 }
 
 static inline bool is_lowmem(void)
@@ -38,32 +38,39 @@ static void adjust_readaround(void *data, unsigned int ra_pages, pgoff_t offset,
 			      pgoff_t *start, unsigned int *size,
 			      unsigned int *async_size)
 {
-	if (!dynamic_ra_enable || is_key_task(current))
+	unsigned int limit = READ_ONCE(background_ra_pages);
+
+	if (!READ_ONCE(dynamic_ra_enable) || !ra_pages || !*size)
 		return;
 
-	if (background_ra_pages || is_lowmem()) {
-		if (background_ra_pages)
-			ra_pages = background_ra_pages;
-		if (is_lowmem())
-			ra_pages /= 2;
-		*start = max_t(long, 0, (long)offset - (long)(ra_pages / 2));
-		*size = ra_pages;
-		*async_size = ra_pages / 4;
-	}
+	/* A background cap must never expand the mapping's read window. */
+	if (limit)
+		ra_pages = min(ra_pages, limit);
+	if (is_lowmem())
+		ra_pages = max(1U, ra_pages / 2);
+	if (ra_pages >= *size || is_key_task(current))
+		return;
+
+	*start = offset - min_t(pgoff_t, offset, ra_pages / 2);
+	*size = ra_pages;
+	*async_size = min(*async_size, ra_pages / 4);
 }
 
 static void adjust_readahead(void *data, struct readahead_control *ractl,
 			     unsigned long *max_pages)
 {
-	struct file_ra_state *ra = &ractl->file->f_ra;
+	unsigned long limit = READ_ONCE(background_ra_pages);
 
-	if (!dynamic_ra_enable || is_key_task(current))
+	if (!READ_ONCE(dynamic_ra_enable))
 		return;
 
-	if (background_ra_pages)
-		*max_pages = min_t(unsigned long, *max_pages, background_ra_pages);
-	if (is_lowmem())
-		*max_pages = min_t(unsigned long, *max_pages, ra->ra_pages / 2);
+	if (!limit)
+		limit = *max_pages;
+	/* ractl->file is optional. Use the state of this readahead request. */
+	if (is_lowmem() && ractl->ra && ractl->ra->ra_pages)
+		limit = min(limit, max(1UL, ractl->ra->ra_pages / 2));
+	if (limit < *max_pages && !is_key_task(current))
+		*max_pages = limit;
 }
 
 static int __init dynamic_readahead_init(void)
