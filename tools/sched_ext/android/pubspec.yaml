@@ -18,6 +18,7 @@ flutter:
     - assets/drake.webp
     - assets/kernel.json
     - assets/qemu.tsv
+    - assets/qemu-controls.tsv
     - assets/fonts/exo2-OFL.txt
     - assets/fonts/tomorrow-OFL.txt
   fonts:

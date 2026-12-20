@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **304 mẫu đường dẫn** thuộc 10 nhóm. Có 260 đường dẫn cố định, 39 mẫu dùng `#` cho chỉ số, 3 mẫu dùng `@` cho tên cache hoặc mã thiết bị và 2 mẫu dùng `**` cho cây thiết bị. Hai mẫu cuối chỉ nhận thuộc tính `power/control` và `power/async` của thiết bị có tệp `uevent`. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **406 mẫu đường dẫn** thuộc 10 nhóm. Có 300 đường dẫn cố định, 78 mẫu dùng `#` cho chỉ số, 25 mẫu dùng `@` cho tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
@@ -9,13 +9,13 @@
 | CPU | 51 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 6 | Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
-| Bộ nhớ | 76 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 43 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 69 | UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Bộ nhớ | 80 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Lưu trữ | 102 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Mạng | 107 | ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 19 | Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
-| Hệ thống | 26 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Hệ thống | 27 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
@@ -26,10 +26,10 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 ## Giới hạn theo driver
 
 - **CPU.** Mayfly bật `CONFIG_SCHED_BORE=y` và `CONFIG_SCHED_WALT=m`. Các nút WALT phụ thuộc vào module. Mã 4 của chính sách cửa sổ tải bị loại vì [walt.h](../../../kernel/sched/walt/walt.h#L458) định nghĩa nó là trạng thái không hợp lệ.
-- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh chính sách gộp yêu cầu I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
+- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
 - **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
 - **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
-- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
+- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài bốn quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
 
 ## Đối chiếu các điều khiển theo nhà sản xuất
 
@@ -66,3 +66,12 @@ Trong danh sách QEMU và đường dẫn thực, **Có quyền ghi** lọc theo
 quyền của tệp. **Có trình chỉnh** lọc các đường dẫn vừa có bit ghi vừa
 khớp quy tắc hoặc màn hình điều chỉnh riêng của ứng dụng. Dữ liệu QEMU
 luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
+
+
+## Các điều khiển có nhiều trường và giới hạn theo thiết bị
+
+- **TCP.** `tcp_rmem` và `tcp_wmem` dùng ba số byte cách nhau bằng dấu cách. Ba mức tối thiểu, mặc định, tối đa phải tăng dần hoặc bằng nhau. Giới hạn riêng của từng trường nằm trong cột thứ năm, ngăn cách bằng dấu phẩy.
+- **UKSM.** `eval_intervals` và `cpu_ratios` dùng bốn trường theo bốn cấp quét. Mỗi khoảng đánh giá từ 50 đến 60.000 ms. Mỗi tỷ lệ từ 1 đến 1.000 tính bằng 0,01% CPU hoặc `MAX/n` với n thuộc 1, 2, 4, 5, 10. Những số chia này cho phép đọc lại đúng sau khi [driver UKSM](../../../mm/uksm.c#L5319) quy đổi. Thời gian nghỉ có thể thay đổi trong lúc UKSM tự điều chỉnh.
+- **ARP và NDP.** Ghi một tham số cho một giao diện có thể ngắt kế thừa từ `default` đến khi giao diện được tạo lại, kể cả khi khôi phục số cũ. Thay đổi `default` có thể áp dụng cho nhiều giao diện. Xem [neigh_proc_update](../../../net/core/neighbour.c#L3572).
+- **Bộ nhớ đệm ghi.** Với BDI, 10.000 ppm tương đương 1%. Kernel kiểm tra tổng tỷ lệ tối thiểu của các thiết bị. Độ sâu hàng đợi loop chỉ được chỉnh khi bộ lập lịch I/O là `none` để tránh đặt lại tham số của bộ lập lịch khác.
+- **Tự ngủ.** [Driver nguồn](../../../drivers/base/power/sysfs.c#L182) có thể trả lỗi dù tệp tồn tại. Giá trị −1 ngăn thiết bị tự ngủ. Trong ảnh QEMU, chỉ 1 trong 209 đường dẫn cho đọc.

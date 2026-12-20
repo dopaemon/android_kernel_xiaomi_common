@@ -62,7 +62,8 @@ class ControlRule {
     final component = switch (token) {
       '#' => r'[0-9]+',
       '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
-      '@' => r'[0-9]+:[0-9]+',
+      '@' when path.contains('/bdi/') => r'[0-9]+:[0-9]+',
+      '@' => r'[a-zA-Z0-9_.-]{1,15}',
       _ => r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*',
     };
     return RegExp('^${path.split(token).map(RegExp.escape).join(component)}\$');
@@ -76,12 +77,49 @@ class ControlRule {
     return pattern.hasMatch(node);
   }
 
-  bool get numeric => spec.contains(':');
+  bool get vector => spec.contains(',');
+  bool get numeric => !vector && spec.contains(':');
+  bool get ordered => path.endsWith('/tcp_rmem') || path.endsWith('/tcp_wmem');
+  List<String> get fields => spec.split(',');
+
   bool accepts(String value) {
+    if (value.length > 64) return false;
+    if (vector) {
+      final parts = value.split(' ');
+      final bounds = fields;
+      if (parts.length != bounds.length) return false;
+      var previous = 0;
+      for (final (i, part) in parts.indexed) {
+        if (bounds[i] == 'ratio') {
+          if (const [
+            'MAX/1',
+            'MAX/2',
+            'MAX/4',
+            'MAX/5',
+            'MAX/10',
+          ].contains(part)) {
+            continue;
+          }
+          if (!_inRange(part, '1:1000')) return false;
+        } else {
+          if (!_inRange(part, bounds[i])) return false;
+          if (ordered) {
+            final number = int.parse(part);
+            if (number < previous) return false;
+            previous = number;
+          }
+        }
+      }
+      return true;
+    }
     if (!numeric) return spec.split('|').contains(value);
+    return _inRange(value, spec);
+  }
+
+  static bool _inRange(String value, String range) {
     if (!RegExp(r'^(0|-?[1-9][0-9]*)$').hasMatch(value)) return false;
     final number = int.tryParse(value);
-    final limits = spec.split(':');
+    final limits = range.split(':');
     return number != null &&
         number >= int.parse(limits.first) &&
         number <= int.parse(limits.last);
@@ -149,16 +187,20 @@ class KernelIndex {
   static Future<KernelIndex> load(String registry) async {
     final raw = await rootBundle.loadString('assets/kernel.json');
     final snapshot = await rootBundle.loadString('assets/qemu.tsv');
-    return compute(decodeWithSnapshot, (raw, registry, snapshot));
+    final scanned = await rootBundle.loadString('assets/qemu-controls.tsv');
+    return compute(decodeWithSnapshot, (raw, registry, snapshot, scanned));
   }
 
-  static KernelIndex decodeWithSnapshot((String, String, String) input) {
+  static KernelIndex decodeWithSnapshot(
+    (String, String, String, String) input,
+  ) {
     final catalog = decode((input.$1, input.$2));
+    final supported = const LineSplitter().convert(input.$4).toSet();
     catalog.datasets[Dataset.qemu] = parseLive((
       Dataset.qemu,
       input.$3,
       catalog.rules,
-    ));
+    ), scanned: supported);
     return catalog;
   }
 
@@ -194,7 +236,10 @@ class KernelIndex {
     for (final r in rules) EntryData(r.path, r.source, r.group, rule: r),
   ];
 
-  static List<EntryData> parseLive((Dataset, String, List<ControlRule>) input) {
+  static List<EntryData> parseLive(
+    (Dataset, String, List<ControlRule>) input, {
+    Set<String>? scanned,
+  }) {
     final (dataset, raw, rules) = input;
     final list = <EntryData>[];
     final exact = {
@@ -255,6 +300,13 @@ class KernelIndex {
           !deviceParents.contains(
             node.substring(0, node.lastIndexOf('/power/')),
           )) {
+        rule = null;
+      }
+      // The kernel creates autosuspend attributes even on devices whose
+      // driver always returns EIO. Only the controls scan tests readability.
+      if (rule != null &&
+          ((dataset == Dataset.qemu && scanned?.contains(line) != true) ||
+              (dataset == Dataset.sys && name == 'autosuspend_delay_ms'))) {
         rule = null;
       }
       list.add(

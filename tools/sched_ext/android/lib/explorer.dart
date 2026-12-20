@@ -359,19 +359,27 @@ class _ExplorerState extends State<KernelExplorer> {
                         ),
                         const SizedBox(height: 8),
                         Wrap(
-                          spacing: 7,
+                          alignment: WrapAlignment.center,
+                          spacing: 5,
                           runSpacing: 0,
                           children: [
                             for (final option in names)
                               ChoiceChip(
                                 key: Key('tab-${option.name}'),
                                 showCheckmark: false,
+                                labelPadding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                  vertical: 7,
+                                ),
                                 label: Text(
                                   option == Dataset.qemu
                                       ? 'QEMU'
                                       : option.label(c.vi),
                                   style: strong(
-                                    13,
+                                    12,
                                     color: option == selected
                                         ? context.scheme.onPrimary
                                         : context.dim,
@@ -514,25 +522,53 @@ class _ExplorerState extends State<KernelExplorer> {
                               )
                             else if (selected.paths &&
                                 (device || selected == Dataset.qemu)) ...[
-                              FilterChip(
-                                key: const Key('write-bit'),
-                                selected: writes,
-                                label: Text(l('Có quyền ghi', 'Write bit')),
-                                onSelected: (v) {
-                                  writes = v;
-                                  editorsOnly = false;
-                                  filter();
-                                },
-                              ),
-                              FilterChip(
-                                key: const Key('has-editor'),
-                                selected: editorsOnly,
-                                label: Text(l('Có trình chỉnh', 'Has editor')),
-                                onSelected: (v) {
-                                  editorsOnly = v;
-                                  writes = false;
-                                  filter();
-                                },
+                              Wrap(
+                                spacing: 6,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilterChip(
+                                    showCheckmark: false,
+                                    labelPadding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                      vertical: 6,
+                                    ),
+                                    key: const Key('write-bit'),
+                                    selected: writes,
+                                    label: Text(
+                                      l('Có bit ghi', 'Write bit'),
+                                      style: strong(12),
+                                    ),
+                                    onSelected: (v) {
+                                      writes = v;
+                                      editorsOnly = false;
+                                      filter();
+                                    },
+                                  ),
+                                  FilterChip(
+                                    key: const Key('has-editor'),
+                                    showCheckmark: false,
+                                    labelPadding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                      vertical: 6,
+                                    ),
+                                    selected: editorsOnly,
+                                    label: Text(
+                                      l('Có trình chỉnh', 'Has editor'),
+                                      style: strong(12),
+                                    ),
+                                    onSelected: (v) {
+                                      editorsOnly = v;
+                                      writes = false;
+                                      filter();
+                                    },
+                                  ),
+                                ],
                               ),
                             ],
                           ],
@@ -692,6 +728,12 @@ class _ExplorerState extends State<KernelExplorer> {
             'Ảnh chụp QEMU chỉ để đọc. Để chỉnh, mở Tinh chỉnh trên thiết bị DoraCore.',
             'Read-only QEMU snapshot. Open Controls on a DoraCore device to make changes.',
           )
+        else if (selected == Dataset.sys &&
+            row.name.endsWith('/power/autosuspend_delay_ms'))
+          l(
+            'Mở Tinh chỉnh để kiểm tra thiết bị có hỗ trợ tự ngủ hay không. Driver có thể tạo tệp này nhưng từ chối đọc.',
+            'Open Controls to check autosuspend support. The driver may expose this file but reject reads.',
+          )
         else if (selected.paths)
           r == null
               ? l(
@@ -727,6 +769,10 @@ String problem(Console c, String code) {
     'unavailable' => l(
       'Không thể đọc mục này trên thiết bị.',
       'Unavailable on this device.',
+    ),
+    'scheduler' => l(
+      'Chỉ chỉnh độ sâu hàng đợi loop khi bộ lập lịch I/O là none.',
+      'Loop queue depth requires the none I/O scheduler.',
     ),
     'busy' => l(
       'Đợi yêu cầu đang chạy rồi thử lại.',
@@ -825,6 +871,21 @@ class _NodeState extends State<_NodeSheet> {
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
           )
+        : widget.row.name.contains('/neigh/')
+        ? widget.row.name.contains('/neigh/default/')
+              ? l(
+                  'Giá trị mặc định có thể áp dụng cho nhiều giao diện mạng.',
+                  'Defaults can affect multiple network interfaces.',
+                )
+              : l(
+                  'Giao diện có thể ngừng kế thừa giá trị mặc định cho đến khi được tạo lại, kể cả khi bạn đặt lại số cũ.',
+                  'This interface may stop inheriting defaults until it is recreated, even after restoring the previous number.',
+                )
+        : rule.path.endsWith('/power/autosuspend_delay_ms')
+        ? l(
+            'Giá trị −1 ngăn thiết bị tự ngủ và có thể tăng mức tiêu thụ pin.',
+            'A value of −1 prevents autosuspend and can increase battery usage.',
+          )
         : rule.path.contains('/power/')
         ? l(
             'Cài đặt này có thể làm thay đổi mức tiêu thụ pin hoặc cách thiết bị ngủ.',
@@ -909,7 +970,14 @@ class _NodeState extends State<_NodeSheet> {
                   ),
                 )
               else ...[
-                if (rule.numeric)
+                if (rule.vector)
+                  _VectorFields(
+                    rule: rule,
+                    original: before!,
+                    vi: c.vi,
+                    onChanged: (value) => setState(() => input.text = value),
+                  )
+                else if (rule.numeric)
                   TextField(
                     controller: input,
                     onChanged: (_) => setState(() {}),
@@ -949,6 +1017,83 @@ class _NodeState extends State<_NodeSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _VectorFields extends StatefulWidget {
+  const _VectorFields({
+    required this.rule,
+    required this.original,
+    required this.vi,
+    required this.onChanged,
+  });
+  final ControlRule rule;
+  final String original;
+  final bool vi;
+  final ValueChanged<String> onChanged;
+  @override
+  State<_VectorFields> createState() => _VectorFieldsState();
+}
+
+class _VectorFieldsState extends State<_VectorFields> {
+  late final values = widget.original.split(' ');
+  @override
+  Widget build(BuildContext context) {
+    final rule = widget.rule;
+    final fields = rule.fields;
+    final vi = widget.vi;
+    final labels = vi
+        ? ['Tối thiểu', 'Mặc định', 'Tối đa']
+        : ['Minimum', 'Default', 'Maximum'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (rule.ordered)
+          Note(
+            vi
+                ? 'Nhập ba mức theo thứ tự tăng dần hoặc bằng nhau.'
+                : 'Enter three sizes in nondecreasing order.',
+          ),
+        if (fields.first == 'ratio')
+          Note(
+            vi
+                ? 'Đơn vị 0,01% CPU. MAX/n là giới hạn CPU chia cho n.'
+                : 'Units of 0.01% CPU. MAX/n divides the CPU budget by n.',
+          ),
+        for (final (i, spec) in fields.indexed)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: TextFormField(
+              key: Key('vector-$i'),
+              initialValue: values[i],
+              autocorrect: false,
+              keyboardType: spec == 'ratio'
+                  ? TextInputType.text
+                  : TextInputType.number,
+              decoration: InputDecoration(
+                border: const OutlineInputBorder(),
+                labelText: rule.ordered
+                    ? labels[i]
+                    : vi
+                    ? 'Cấp ${i + 1}'
+                    : 'Level ${i + 1}',
+                helperMaxLines: 3,
+                helperText: spec == 'ratio'
+                    ? '1 … 1000 · MAX/1, MAX/2, MAX/4, MAX/5, MAX/10'
+                    : '${spec.replaceAll(":", " … ")} ${rule.unit}',
+              ),
+              onChanged: (v) {
+                values[i] = v.trim();
+                widget.onChanged(
+                  values.any((v) => v.contains(RegExp(r'\s')))
+                      ? ''
+                      : values.join(' '),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

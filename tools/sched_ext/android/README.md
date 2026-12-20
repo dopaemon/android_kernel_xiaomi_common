@@ -36,9 +36,10 @@ tìm theo tên hoặc đường dẫn. **Tinh chỉnh nâng cao** ở cuối cá
 chức năng mở cùng trình duyệt với nhóm tương ứng.
 
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
-đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có quyền ghi**
+đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có bit ghi**
 lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
-quy tắc hoặc trang điều chỉnh tương ứng. Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
+quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 1.702
+mục trong ảnh chụp QEMU. Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 **Đổi mục** để chuyển sang module đã build, Kconfig hoặc khai báo mã nguồn.
 
 Nhấn biểu tượng tải xuống cạnh số kết quả để lưu danh sách đã lọc thành JSON.
@@ -52,9 +53,14 @@ hãy kiểm tra tên đường dẫn có chứa thông tin thiết bị hay khô
 - **Đã kết nối** có thể quét các file trên sysfs, sysctl, thư mục proc của
   hãng, module đang nạp và cấu hình kernel hiện tại nếu có. Nhấn nút làm mới
   để quét lại sau khi đổi governor hoặc nạp module. Cờ ghi là quyền của file.
-  Một driver vẫn có thể từ chối yêu cầu ghi.
+  Một driver vẫn có thể từ chối yêu cầu ghi. Với `autosuspend_delay_ms`,
+  dùng **Tinh chỉnh** để kiểm tra driver có cho đọc hay không. Trang `/sys`
+  liệt kê cả những tệp do driver tạo nhưng không hỗ trợ đọc.
 - **Tinh chỉnh** liệt kê các đường dẫn có quy tắc. Chạm một mục để đọc giá trị.
-  App so sánh với giá trị ban đầu trước khi ghi, đòi hỏi xác nhận rồi đọc lại.
+  Bộ đệm TCP dùng ba trường theo thứ tự tối thiểu, mặc định và tối đa.
+  UKSM dùng bốn trường cho các cấp đánh giá và tỷ lệ CPU. Mỗi lần xác nhận
+  sẽ gửi toàn bộ các trường cùng nhau. App kiểm tra lại giá trị cũ trước
+  khi ghi và đọc lại kết quả.
   Một dịch vụ khác vẫn có thể thay đổi giá trị giữa hai lần đọc. Những thay
   đổi nâng cao không được module Boot lưu lại. Các thiết lập của màn hình
   chính vẫn dùng cơ chế lưu cấu hình Toolkit.

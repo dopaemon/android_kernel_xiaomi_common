@@ -67,6 +67,25 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare([dict(report, rows=[{'/sys/a': 1, '644': 1}])])
 
+    def test_network_tunables_and_default_only_limits(self):
+        summary, _ = compare([
+            sample('sysctl', ('/proc/sys/net/ipv4/neigh/wlan0/gc_stale_time', '644'),
+                   ('/proc/sys/net/ipv6/neigh/default/interval_probe_time_ms', '644'),
+                   ('/proc/sys/net/ipv6/neigh/lo/interval_probe_time_ms', '644'),
+                   ('/proc/sys/net/ipv4/neigh/wlan0:0/gc_stale_time', '644')),
+            sample('sys', ('/sys/devices/virtual/net/rmnet_data0/gro_flush_timeout', '644'),
+                   ('/sys/devices/virtual/net/device_name_too_long/gro_flush_timeout', '644'))
+        ])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 3, 'metadata-only': 3})
+
+    def test_autosuspend_needs_readability_probe(self):
+        delay = ('/sys/devices/platform/test/power/autosuspend_delay_ms', '644')
+        sys = sample('sys', delay, ('/sys/devices/platform/test/uevent', '644'))
+        self.assertEqual(compare([sys])[0]['matched_templates'], 0)
+        probed, rows = compare([sys, sample('controls', delay)])
+        self.assertEqual(probed['matched_templates'], 1)
+        self.assertEqual(rows[0][2], 'advanced-rule')
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

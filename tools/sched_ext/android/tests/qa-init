@@ -252,6 +252,38 @@ if [ -f "$app/toolkit.sh" ]; then
     test "$($b cat "$node")" = "$saved"
     off
     test "$(seqno)" = "$before"
+    # Verify complete vector readback and reject unordered, partial, stale
+    # and noncanonical writes before changing any kernel value.
+    stage_set vector-controls
+    node=/proc/sys/net/ipv4/tcp_rmem
+    saved=$($b awk '{$1=$1;print}' "$node")
+    alternate='4096 131072 4194304'
+    if [ "$saved" = "$alternate" ]; then alternate='4096 131072 6291456'; fi
+    for bad in '4096 131072' '4096  131072 4194304' '4096 131072 65536' '4096 131072 999999999' '4096 131072 4194304 5'; do
+        if explore write "$node" "$bad" "$saved" > /tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=invalid
+    done
+    if explore write "$node" "$saved" "$alternate" > /tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=stale
+    test "$($b awk '{$1=$1;print}' "$node")" = "$saved"
+    explore write "$node" "$alternate" "$saved" > /tmp/qa-dump
+    expect_line "DC_VALUE=$alternate"
+    explore write "$node" "$saved" "$alternate" > /tmp/qa-dump
+    expect_line "DC_VALUE=$saved"
+    test "$($b awk '{$1=$1;print}' "$node")" = "$saved"
+    node=/sys/kernel/mm/uksm/cpu_ratios
+    saved=$($b awk '{$1=$1;print}' "$node")
+    for bad in '10 20 40' '10 20 40 MAX/0' '10 20 40 MAX/3' '10 20 40 10000'; do
+        if explore write "$node" "$bad" "$saved" > /tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=invalid
+    done
+    alternate='10 20 MAX/4 MAX/1'
+    explore write "$node" "$alternate" "$saved" > /tmp/qa-dump
+    expect_line "DC_VALUE=$alternate"
+    explore write "$node" "$saved" "$alternate" > /tmp/qa-dump
+    expect_line "DC_VALUE=$saved"
+    test "$($b awk '{$1=$1;print}' "$node")" = "$saved"
+    echo QA_VECTOR_PASS
     echo QA_EXPLORER_PASS
 
     # Overlay synthetic Android hardware only in this disposable guest.

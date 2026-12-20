@@ -28,15 +28,22 @@ family() {
             case "$instance" in ''|*/*|.|..) return 1 ;; esac
             [ ! -L "/sys/kernel/slab/$instance" ] || return 1
             template="/sys/kernel/slab/@/${1##*/}" ;;
-        /sys/devices/virtual/bdi/*/read_ahead_kb)
+        /sys/devices/virtual/bdi/*/read_ahead_kb|/sys/devices/virtual/bdi/*/min_ratio_fine|\
+        /sys/devices/virtual/bdi/*/max_ratio_fine|/sys/devices/virtual/bdi/*/strict_limit)
             instance=${1#/sys/devices/virtual/bdi/}
             instance=${instance%/*}
             case "$instance" in *[!0-9:]*|:*|*:|*:*:*) return 1 ;; *:*) ;; *) return 1 ;; esac
-            template=/sys/devices/virtual/bdi/@/read_ahead_kb ;;
-        /sys/devices/*/power/control|/sys/devices/*/power/async)
+            template="/sys/devices/virtual/bdi/@/${1##*/}" ;;
+        /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             parent=${1%/power/*}
             [ -f "$parent/uevent" ] || return 1
             template="/sys/devices/**/power/${1##*/}" ;;
+        /proc/sys/net/ipv[46]/neigh/*/*|/sys/devices/virtual/net/*/*)
+            parent=${1%/*}
+            instance=${parent##*/}
+            case "$instance" in ''|.|..|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+            [ "${#instance}" -le 15 ] || return 1
+            template="${parent%/*}/@/${1##*/}" ;;
         *) return 1 ;;
     esac
 }
@@ -52,7 +59,14 @@ numeric_matches() {
 
 control_paths() {
     registry | while IFS="$TAB" read -r key rest; do
-        case "$key" in ''|'#'*|*'/@/'*|*'/**/'*) continue ;; esac
+        case "$key" in ''|'#'*) continue ;;
+            /proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
+                for item in "${key%%@*}"*"${key#*@}"; do
+                    [ -f "$item" ] && in_scope "$item" && family "$item" || continue
+                    [ "$template" = "$key" ] && printf '%s\0' "$item"
+                done
+                continue ;;
+            *'/@/'*|*'/**/'*) continue ;; esac
         in_scope "$key" || return 1
         case "$key" in
             *'#'*) set -- "${key%%#*}"[0-9]*"${key#*#}" ;;
@@ -68,9 +82,16 @@ control_paths() {
     find /sys/kernel/slab /sys/devices -xdev -type f \
         '(' -path '/sys/kernel/slab/*/min_partial' -o -path '/sys/kernel/slab/*/cpu_partial' \
         -o -path '/sys/devices/virtual/bdi/*/read_ahead_kb' \
+        -o -path '/sys/devices/virtual/bdi/*/min_ratio_fine' -o -path '/sys/devices/virtual/bdi/*/max_ratio_fine' \
+        -o -path '/sys/devices/virtual/bdi/*/strict_limit' -o -path '*/power/autosuspend_delay_ms' \
         -o -path '*/power/control' -o -path '*/power/async' ')' -print0 |
     while IFS= read -r -d '' item; do
-        if in_scope "$item" && family "$item"; then printf '%s\0' "$item"; fi
+        in_scope "$item" && family "$item" || continue
+        # A driver may create this file but return EIO on every access.
+        case "$item" in
+            */power/autosuspend_delay_ms) IFS= read -r delay < "$item" || continue ;;
+        esac
+        printf '%s\0' "$item"
     done
 }
 
@@ -166,7 +187,12 @@ authorize() {
     case "$1" in *'#'*|*'/@/'*) fail invalid ;; esac
     template=$1
     case "$1" in
-        /sys/kernel/slab/*|/sys/devices/virtual/bdi/*|/sys/devices/*/power/control|/sys/devices/*/power/async)
+        /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
+            family "$1" || fail invalid ;;
+        /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
+        /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
+        /proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
+        /sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
     spec=$(registry | awk -F '\t' -v node="$template" '
@@ -178,7 +204,7 @@ authorize() {
                substr(node,length(p[1])+1,n)~/^[0-9]+$/ &&
                substr(node,length(p[1])+n+1)==p[2]) print $5
         }') || fail invalid
-    case "$spec" in ''|*[!A-Za-z0-9_'|':.+-]*) fail invalid ;; esac
+    case "$spec" in ''|*[!A-Za-z0-9_'|':.,+-]*) fail invalid ;; esac
     path=$(readlink -f "$1") || fail unavailable
     in_scope "$path" && [ -f "$path" ] || fail unavailable
     [ "$template" = "$1" ] || [ "$path" = "$1" ] || fail invalid
@@ -192,11 +218,34 @@ authorize() {
     mode=${metadata#* }
 }
 
+# Vector controls travel as one quoted argument with canonical single spaces.
+# Restrict MAX/n to divisors that round-trip through the UKSM ratio scale.
+valid_vector() {
+    case "$1" in ''|*[!0-9MAX/\ ]*) return 1 ;; esac
+    awk -v v="$1" -v fields="$spec" 'BEGIN {
+        count=split(fields,r,",")
+        if (split(v,a," ")!=count) exit 1
+        for (i=1;i<=count;i++) {
+            canonical=canonical (i==1 ? "" : " ") a[i]
+            if (r[i]=="ratio") {
+                if (a[i] ~ /^MAX\/(1|2|4|5|10)$/) continue
+                if (a[i] !~ /^[1-9][0-9]*$/ || a[i]+0 > 1000) exit 1
+            } else {
+                if (a[i] !~ /^[1-9][0-9]*$/ || split(r[i],b,":")!=2 ||
+                    a[i]+0 < b[1]+0 || a[i]+0 > b[2]+0) exit 1
+                if (count==3 && i>1 && a[i]+0 < a[i-1]+0) exit 1
+            }
+        }
+        exit !(v==canonical)
+    }'
+}
+
 # Check integer syntax before numeric conversion. Avoid mksh signed 32-bit
 # wraparound and awk automatic string coercion for enum tokens.
 valid() {
-    case "$1" in ''|*[!a-zA-Z0-9_.+-]*) return 1 ;; esac
     [ "${#1}" -le 64 ] || return 1
+    case "$spec" in *,*) valid_vector "$1"; return ;; esac
+    case "$1" in ''|*[!a-zA-Z0-9_.+-]*) return 1 ;; esac
     case "$spec" in
         *:*) awk -v v="$1" -v range="$spec" 'BEGIN {
                 if (split(range,b,":")!=2) exit 1
@@ -214,6 +263,12 @@ valid() {
 current() {
     value=$(head -c 256 "$path") || fail unavailable
     [ "${#value}" -lt 256 ] || fail invalid
+    case "$spec" in
+        *,*)
+            value=$(printf '%s\n' "$value" | awk 'NR != 1 {exit 1} { $1=$1; print }') || fail invalid
+            valid "$value" || fail invalid
+            return ;;
+    esac
     if [ "$path" = /proc/oplus_scheduler/sched_assist/sched_assist_enabled ]; then
         case "$value" in enabled=*) value=${value#enabled=} ;; *) fail invalid ;; esac
     fi
@@ -238,6 +293,12 @@ control() {
             echo "DC_VALUE=$value"
             fail stale
         fi
+        # Changing queue depth under an I/O scheduler can reset async_depth.
+        case "$path" in
+            /sys/devices/virtual/block/loop*/queue/nr_requests)
+                scheduler=$(cat "${path%/*}/scheduler") || fail unavailable
+                case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
+        esac
         printf '%s\n' "$3" > "$path" || fail write
     fi
     current

@@ -78,3 +78,10 @@ pairs from DoraCore 6.6.166-rc1 ARM64 on QEMU with two virtual CPUs. The file
 combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
+
+The separate `assets/qemu-controls.tsv` records the 1,691 paths and modes
+returned by the controls scan on that same two-CPU configuration. The
+offline index requires an exact match before showing an advanced editor.
+A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
+Use the controls scan to confirm its availability. Generic sysfs inventories
+only record metadata. The comparison tool follows this same distinction.

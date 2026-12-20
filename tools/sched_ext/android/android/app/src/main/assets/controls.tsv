@@ -302,3 +302,105 @@
 /sys/module/hid_magicmouse/parameters/scroll_speed	input	Magic Mouse scroll speed	Magic Mouse · Tốc độ cuộn	0:63	-	drivers/hid/hid-magicmouse.c:43
 /sys/module/hid_magicmouse/parameters/scroll_acceleration	input	Magic Mouse scroll acceleration	Magic Mouse · Tăng tốc cuộn	Y|N	-	drivers/hid/hid-magicmouse.c:47
 /sys/module/usb_storage/parameters/delay_use	storage	Delay before scanning USB storage	Độ trễ nhận bộ nhớ USB	0:10	s	drivers/usb/storage/usb.c:71
+/sys/devices/**/power/autosuspend_delay_ms	system	Device autosuspend delay	Độ trễ tự ngủ của thiết bị	-1:60000	ms	drivers/base/power/sysfs.c:192
+/sys/kernel/mm/uksm/sleep_millisecs	memory	UKSM scan sleep interval	UKSM · Khoảng nghỉ giữa các lần quét	100|200|300|400|500|800|1000|2000|5000|10000|30000|60000	ms	mm/uksm.c:5137
+/sys/kernel/mm/uksm/eval_intervals	memory	UKSM evaluation intervals by level	UKSM · Khoảng đánh giá từng cấp	50:60000,50:60000,50:60000,50:60000	ms	mm/uksm.c:5385
+/sys/kernel/mm/uksm/cpu_ratios	memory	UKSM CPU ratios by level	UKSM · Tỷ lệ CPU từng cấp	ratio,ratio,ratio,ratio	-	mm/uksm.c:5319
+/proc/sys/net/ipv4/tcp_rmem	network	TCP receive buffer sizes	TCP · Kích thước bộ đệm nhận	4096:262144,4096:4194304,65536:67108864	B	net/ipv4/sysctl_net_ipv4.c:1347
+/proc/sys/net/ipv4/tcp_wmem	network	TCP transmit buffer sizes	TCP · Kích thước bộ đệm gửi	4096:262144,4096:4194304,65536:67108864	B	net/ipv4/sysctl_net_ipv4.c:1339
+/proc/sys/net/ipv4/neigh/@/base_reachable_time_ms	network	IPv4 ARP base reachability time	IPv4 ARP · Thời gian cơ sở để coi thiết bị là kết nối được	10000|15000|20000|30000|45000|60000	ms	net/core/neighbour.c:3764
+/proc/sys/net/ipv4/neigh/@/delay_first_probe_time	network	IPv4 ARP delay before the first reachability check	IPv4 ARP · Thời gian chờ trước lần kiểm tra kết nối đầu tiên	2:15	s	net/core/neighbour.c:3753
+/proc/sys/net/ipv4/neigh/@/retrans_time_ms	network	IPv4 ARP probe retry interval	IPv4 ARP · Khoảng cách giữa các lần gửi lại yêu cầu	1000|1200|1500|2000|2500|3000	ms	net/core/neighbour.c:3763
+/proc/sys/net/ipv4/neigh/@/gc_stale_time	network	IPv4 ARP idle time before cache cleanup	IPv4 ARP · Thời gian không hoạt động trước khi dọn bộ nhớ đệm	30:300	s	net/core/neighbour.c:3756
+/proc/sys/net/ipv4/neigh/@/unres_qlen_bytes	network	IPv4 ARP queue limit per unresolved address	IPv4 ARP · Giới hạn hàng đợi cho mỗi địa chỉ chưa phân giải	65536:2097152	B	net/core/neighbour.c:3757
+/proc/sys/net/ipv4/neigh/@/mcast_solicit	network	IPv4 ARP broadcast address lookup attempts	IPv4 ARP · Số lần gửi yêu cầu quảng bá để phân giải địa chỉ	2:5	-	net/core/neighbour.c:3747
+/proc/sys/net/ipv4/neigh/@/ucast_solicit	network	IPv4 ARP unicast reachability checks	IPv4 ARP · Số lần gửi yêu cầu đơn hướng để kiểm tra kết nối	2:5	-	net/core/neighbour.c:3748
+/proc/sys/net/ipv4/neigh/@/mcast_resolicit	network	IPv4 ARP fallback broadcast checks	IPv4 ARP · Số lần kiểm tra lại bằng yêu cầu quảng bá	0:3	-	net/core/neighbour.c:3750
+/proc/sys/net/ipv4/neigh/default/interval_probe_time_ms	network	IPv4 ARP check interval for managed neighbors	IPv4 ARP · Chu kỳ kiểm tra các thiết bị lân cận được quản lý	2000|3000|5000|10000|15000|30000	ms	net/core/neighbour.c:3755
+/proc/sys/net/ipv4/neigh/default/gc_thresh1	network	IPv4 ARP minimum cache size for periodic cleanup	IPv4 ARP · Số mục tối thiểu để bắt đầu dọn bộ nhớ đệm định kỳ	64:256	-	net/core/neighbour.c:3772
+/proc/sys/net/ipv4/neigh/default/gc_thresh2	network	IPv4 ARP cache threshold for more frequent cleanup	IPv4 ARP · Ngưỡng số mục để tăng tần suất dọn bộ nhớ đệm	384:768	-	net/core/neighbour.c:3780
+/proc/sys/net/ipv4/neigh/default/gc_thresh3	network	IPv4 ARP maximum dynamic cache entries	IPv4 ARP · Số mục động tối đa trong bộ nhớ đệm	1024:2048	-	net/core/neighbour.c:3788
+/proc/sys/net/ipv6/neigh/@/base_reachable_time_ms	network	IPv6 NDP base reachability time	IPv6 NDP · Thời gian cơ sở để coi thiết bị là kết nối được	10000|15000|20000|30000|45000|60000	ms	net/core/neighbour.c:3764
+/proc/sys/net/ipv6/neigh/@/delay_first_probe_time	network	IPv6 NDP delay before the first reachability check	IPv6 NDP · Thời gian chờ trước lần kiểm tra kết nối đầu tiên	2:15	s	net/core/neighbour.c:3753
+/proc/sys/net/ipv6/neigh/@/retrans_time_ms	network	IPv6 NDP probe retry interval	IPv6 NDP · Khoảng cách giữa các lần gửi lại yêu cầu	1000|1200|1500|2000|2500|3000	ms	net/core/neighbour.c:3763
+/proc/sys/net/ipv6/neigh/@/gc_stale_time	network	IPv6 NDP idle time before cache cleanup	IPv6 NDP · Thời gian không hoạt động trước khi dọn bộ nhớ đệm	30:300	s	net/core/neighbour.c:3756
+/proc/sys/net/ipv6/neigh/@/unres_qlen_bytes	network	IPv6 NDP queue limit per unresolved address	IPv6 NDP · Giới hạn hàng đợi cho mỗi địa chỉ chưa phân giải	65536:2097152	B	net/core/neighbour.c:3757
+/proc/sys/net/ipv6/neigh/@/mcast_solicit	network	IPv6 NDP multicast address lookup attempts	IPv6 NDP · Số lần gửi yêu cầu đa hướng để phân giải địa chỉ	2:5	-	net/core/neighbour.c:3747
+/proc/sys/net/ipv6/neigh/@/ucast_solicit	network	IPv6 NDP unicast reachability checks	IPv6 NDP · Số lần gửi yêu cầu đơn hướng để kiểm tra kết nối	2:5	-	net/core/neighbour.c:3748
+/proc/sys/net/ipv6/neigh/@/mcast_resolicit	network	IPv6 NDP fallback multicast checks	IPv6 NDP · Số lần kiểm tra lại bằng yêu cầu đa hướng	0:3	-	net/core/neighbour.c:3750
+/proc/sys/net/ipv6/neigh/default/interval_probe_time_ms	network	IPv6 NDP check interval for managed neighbors	IPv6 NDP · Chu kỳ kiểm tra các thiết bị lân cận được quản lý	2000|3000|5000|10000|15000|30000	ms	net/core/neighbour.c:3755
+/proc/sys/net/ipv6/neigh/default/gc_thresh1	network	IPv6 NDP minimum cache size for periodic cleanup	IPv6 NDP · Số mục tối thiểu để bắt đầu dọn bộ nhớ đệm định kỳ	64:256	-	net/core/neighbour.c:3772
+/proc/sys/net/ipv6/neigh/default/gc_thresh2	network	IPv6 NDP cache threshold for more frequent cleanup	IPv6 NDP · Ngưỡng số mục để tăng tần suất dọn bộ nhớ đệm	384:768	-	net/core/neighbour.c:3780
+/proc/sys/net/ipv6/neigh/default/gc_thresh3	network	IPv6 NDP maximum dynamic cache entries	IPv6 NDP · Số mục động tối đa trong bộ nhớ đệm	1024:2048	-	net/core/neighbour.c:3788
+/proc/sys/net/core/somaxconn	network	Socket listen backlog limit	Giới hạn hàng đợi kết nối của socket lắng nghe	1024:8192	-	net/core/sysctl_net_core.c:682
+/proc/sys/net/core/txrehash	network	Allow new sockets to refresh their transmit hash	Cho phép socket mới đổi mã băm khi truyền dữ liệu	0|1	-	net/core/sysctl_net_core.c:690
+/proc/sys/net/ipv4/tcp_base_mss	network	TCP initial segment size for MTU probing	TCP · Kích thước phân đoạn ban đầu khi dò MTU	536:1220	B	net/ipv4/sysctl_net_ipv4.c:823
+/proc/sys/net/ipv4/tcp_probe_threshold	network	TCP MTU search stopping threshold	TCP · Độ rộng khoảng tìm kiếm để dừng dò MTU	4:64	B	net/ipv4/sysctl_net_ipv4.c:848
+/proc/sys/net/ipv4/tcp_probe_interval	network	TCP MTU recheck interval	TCP · Chu kỳ dò lại MTU	120:1800	s	net/ipv4/sysctl_net_ipv4.c:855
+/proc/sys/net/ipv4/tcp_keepalive_time	network	TCP idle time before the first keepalive	TCP · Thời gian rảnh trước lần kiểm tra kết nối đầu tiên	300:14400	s	net/ipv4/sysctl_net_ipv4.c:913
+/proc/sys/net/ipv4/tcp_keepalive_probes	network	TCP keepalive retry limit	TCP · Số lần kiểm tra tối đa khi duy trì kết nối	3:12	-	net/ipv4/sysctl_net_ipv4.c:920
+/proc/sys/net/ipv4/tcp_keepalive_intvl	network	TCP keepalive retry interval	TCP · Khoảng cách giữa các lần kiểm tra để duy trì kết nối	15:300	s	net/ipv4/sysctl_net_ipv4.c:927
+/proc/sys/net/ipv4/tcp_early_retrans	network	TCP tail loss probes	TCP · Dò mất gói ở cuối đợt truyền	0|3|4	-	net/ipv4/sysctl_net_ipv4.c:1124
+/sys/devices/virtual/net/@/gro_flush_timeout	network	GRO flush delay	Độ trễ trước khi chuyển tiếp các gói đã gộp bằng GRO	0|5000|10000|20000|30000|40000|50000|100000	ns	net/core/net-sysfs.c:405
+/sys/devices/virtual/net/@/napi_defer_hard_irqs	network	Empty NAPI polls before resuming interrupts	Số lần NAPI không nhận được gói trước khi bật lại ngắt	0:8	-	net/core/net-sysfs.c:422
+/sys/devices/virtual/net/@/tx_queue_len	network	Transmit queue length in packets	Số gói tối đa trong hàng đợi truyền	100:4096	-	net/core/net-sysfs.c:388
+/sys/devices/virtual/bdi/@/min_ratio_fine	storage	BDI · Minimum writeback cache share	BDI · Tỷ lệ bộ nhớ đệm ghi tối thiểu	0:50000	ppm	mm/backing-dev.c:181
+/sys/devices/virtual/bdi/@/max_ratio_fine	storage	BDI · Maximum writeback cache share	BDI · Tỷ lệ bộ nhớ đệm ghi tối đa	100000:1000000	ppm	mm/backing-dev.c:219
+/sys/devices/virtual/bdi/@/strict_limit	storage	BDI · Enforce device writeback limit early	BDI · Áp dụng sớm giới hạn ghi của thiết bị	0|1	-	mm/backing-dev.c:304
+/sys/devices/virtual/block/loop#/queue/nr_requests	storage	loop · Request queue depth	loop · Độ sâu hàng đợi yêu cầu	16:128	-	block/blk-sysfs.c:489
+/sys/block/sda/queue/iostats	storage	sda · I/O accounting	sda · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/block/sda/queue/iosched/async_depth	storage	sda · mq-deadline async and write depth	sda · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
+/sys/block/sda/queue/iosched/prio_aging_expire	storage	sda · mq-deadline low-priority wait limit	sda · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
+/sys/block/sda/queue/iosched/fifo_expire_sync	storage	sda · BFQ synchronous FIFO expiry	sda · BFQ · Thời hạn FIFO đồng bộ	32:500	ms	block/bfq-iosched.c:7631
+/sys/block/sda/queue/iosched/fifo_expire_async	storage	sda · BFQ asynchronous FIFO expiry	sda · BFQ · Thời hạn FIFO bất đồng bộ	64:1000	ms	block/bfq-iosched.c:7632
+/sys/block/sda/queue/iosched/max_budget	storage	sda · BFQ sector budget (0 = auto)	sda · BFQ · Hạn mức sector (0 = tự động)	0|1024|2048|4096|8192|16384|32768	-	block/bfq-iosched.c:7637
+/sys/block/sda/queue/iosched/timeout_sync	storage	sda · BFQ queue time limit	sda · BFQ · Thời gian phục vụ hàng đợi	40|60|80|100|120|124|160|200|240	ms	block/bfq-iosched.c:7638
+/sys/block/sda/queue/iosched/low_latency	storage	sda · BFQ low-latency mode	sda · BFQ · Ưu tiên độ trễ thấp	0|1	-	block/bfq-iosched.c:7640
+/sys/block/sda/queue/iosched/global_latency_window	storage	sda · ADIOS batch latency window	sda · ADIOS · Cửa sổ độ trễ của mỗi đợt	4000000:32000000	ns	block/adios.c:1915
+/sys/block/sda/queue/iosched/lat_model_latency_limit	storage	sda · ADIOS latency sample limit	sda · ADIOS · Giới hạn độ trễ mẫu	100000000:1000000000	ns	block/adios.c:1916
+/sys/block/sda/queue/iosched/compliance_flags	storage	sda · ADIOS fixed async ordering	sda · ADIOS · Giữ thứ tự I/O bất đồng bộ	0|1	-	block/adios.c:1918
+/sys/block/sda/queue/iosched/batch_limit_read	storage	sda · ADIOS reads per batch	sda · ADIOS · Số yêu cầu đọc mỗi đợt	8:64	-	block/adios.c:1920
+/sys/block/sda/queue/iosched/batch_limit_write	storage	sda · ADIOS writes per batch	sda · ADIOS · Số yêu cầu ghi mỗi đợt	16:128	-	block/adios.c:1921
+/sys/block/sda/queue/iosched/batch_limit_discard	storage	sda · ADIOS discards per batch	sda · ADIOS · Số yêu cầu thu hồi khối mỗi đợt	1:8	-	block/adios.c:1922
+/sys/block/sda/queue/iosched/shrink_at_kreqs	storage	sda · ADIOS small I/O history threshold	sda · ADIOS · Ngưỡng lịch sử I/O nhỏ	1000:10000	kreq	block/adios.c:1932
+/sys/block/sda/queue/iosched/shrink_at_gbytes	storage	sda · ADIOS large I/O history threshold	sda · ADIOS · Ngưỡng lịch sử I/O lớn	10:100	GiB	block/adios.c:1933
+/sys/block/sda/queue/iosched/shrink_resist	storage	sda · ADIOS history retention level	sda · ADIOS · Mức giữ lại lịch sử	1|2|3	-	block/adios.c:1934
+/sys/block/sda/queue/iosched/read_priority	storage	sda · ADIOS read priority	sda · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
+/sys/block/mmcblk#/queue/iostats	storage	mmcblk · I/O accounting	mmcblk · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/block/mmcblk#/queue/iosched/async_depth	storage	mmcblk · mq-deadline async and write depth	mmcblk · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
+/sys/block/mmcblk#/queue/iosched/prio_aging_expire	storage	mmcblk · mq-deadline low-priority wait limit	mmcblk · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
+/sys/block/mmcblk#/queue/iosched/fifo_expire_sync	storage	mmcblk · BFQ synchronous FIFO expiry	mmcblk · BFQ · Thời hạn FIFO đồng bộ	32:500	ms	block/bfq-iosched.c:7631
+/sys/block/mmcblk#/queue/iosched/fifo_expire_async	storage	mmcblk · BFQ asynchronous FIFO expiry	mmcblk · BFQ · Thời hạn FIFO bất đồng bộ	64:1000	ms	block/bfq-iosched.c:7632
+/sys/block/mmcblk#/queue/iosched/max_budget	storage	mmcblk · BFQ sector budget (0 = auto)	mmcblk · BFQ · Hạn mức sector (0 = tự động)	0|1024|2048|4096|8192|16384|32768	-	block/bfq-iosched.c:7637
+/sys/block/mmcblk#/queue/iosched/timeout_sync	storage	mmcblk · BFQ queue time limit	mmcblk · BFQ · Thời gian phục vụ hàng đợi	40|60|80|100|120|124|160|200|240	ms	block/bfq-iosched.c:7638
+/sys/block/mmcblk#/queue/iosched/low_latency	storage	mmcblk · BFQ low-latency mode	mmcblk · BFQ · Ưu tiên độ trễ thấp	0|1	-	block/bfq-iosched.c:7640
+/sys/block/mmcblk#/queue/iosched/global_latency_window	storage	mmcblk · ADIOS batch latency window	mmcblk · ADIOS · Cửa sổ độ trễ của mỗi đợt	4000000:32000000	ns	block/adios.c:1915
+/sys/block/mmcblk#/queue/iosched/lat_model_latency_limit	storage	mmcblk · ADIOS latency sample limit	mmcblk · ADIOS · Giới hạn độ trễ mẫu	100000000:1000000000	ns	block/adios.c:1916
+/sys/block/mmcblk#/queue/iosched/compliance_flags	storage	mmcblk · ADIOS fixed async ordering	mmcblk · ADIOS · Giữ thứ tự I/O bất đồng bộ	0|1	-	block/adios.c:1918
+/sys/block/mmcblk#/queue/iosched/batch_limit_read	storage	mmcblk · ADIOS reads per batch	mmcblk · ADIOS · Số yêu cầu đọc mỗi đợt	8:64	-	block/adios.c:1920
+/sys/block/mmcblk#/queue/iosched/batch_limit_write	storage	mmcblk · ADIOS writes per batch	mmcblk · ADIOS · Số yêu cầu ghi mỗi đợt	16:128	-	block/adios.c:1921
+/sys/block/mmcblk#/queue/iosched/batch_limit_discard	storage	mmcblk · ADIOS discards per batch	mmcblk · ADIOS · Số yêu cầu thu hồi khối mỗi đợt	1:8	-	block/adios.c:1922
+/sys/block/mmcblk#/queue/iosched/shrink_at_kreqs	storage	mmcblk · ADIOS small I/O history threshold	mmcblk · ADIOS · Ngưỡng lịch sử I/O nhỏ	1000:10000	kreq	block/adios.c:1932
+/sys/block/mmcblk#/queue/iosched/shrink_at_gbytes	storage	mmcblk · ADIOS large I/O history threshold	mmcblk · ADIOS · Ngưỡng lịch sử I/O lớn	10:100	GiB	block/adios.c:1933
+/sys/block/mmcblk#/queue/iosched/shrink_resist	storage	mmcblk · ADIOS history retention level	mmcblk · ADIOS · Mức giữ lại lịch sử	1|2|3	-	block/adios.c:1934
+/sys/block/mmcblk#/queue/iosched/read_priority	storage	mmcblk · ADIOS read priority	mmcblk · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
+/sys/block/dm-#/queue/iostats	storage	dm · I/O accounting	dm · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/block/zram#/queue/iostats	memory	zram · I/O accounting	zram · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/fs/f2fs/dm-#/gc_min_sleep_time	storage	F2FS · Minimum GC sleep	F2FS · Thời gian nghỉ ngắn nhất khi dọn rác	15000:30000	ms	fs/f2fs/sysfs.c:1165
+/sys/fs/f2fs/dm-#/gc_max_sleep_time	storage	F2FS · Maximum GC sleep	F2FS · Thời gian nghỉ dài nhất khi dọn rác	45000:90000	ms	fs/f2fs/sysfs.c:1166
+/sys/fs/f2fs/dm-#/gc_no_gc_sleep_time	storage	F2FS · Sleep when no GC is needed	F2FS · Thời gian nghỉ khi chưa cần dọn rác	120000:600000	ms	fs/f2fs/sysfs.c:1167
+/sys/fs/f2fs/dm-#/max_discard_request	storage	F2FS · Discard requests per round	F2FS · Số yêu cầu thu hồi khối mỗi lượt	2:16	-	fs/f2fs/sysfs.c:1184
+/sys/fs/f2fs/dm-#/min_discard_issue_time	storage	F2FS · Discard delay with pending work	F2FS · Độ trễ thu hồi khi có khối chờ xử lý	25:100	ms	fs/f2fs/sysfs.c:1185
+/sys/fs/f2fs/dm-#/mid_discard_issue_time	storage	F2FS · Discard delay while busy	F2FS · Độ trễ thu hồi khi thiết bị bận	250:1000	ms	fs/f2fs/sysfs.c:1186
+/sys/fs/f2fs/dm-#/max_discard_issue_time	storage	F2FS · Discard delay without pending work	F2FS · Độ trễ khi không còn khối chờ thu hồi	30000:120000	ms	fs/f2fs/sysfs.c:1187
+/sys/fs/f2fs/dm-#/discard_urgent_util	storage	F2FS · Space usage for urgent discard	F2FS · Ngưỡng dung lượng đã dùng để tăng tốc thu hồi khối	70:95	%	fs/f2fs/sysfs.c:1189
+/sys/fs/f2fs/dm-#/discard_io_aware	storage	F2FS · Defer discard during I/O	F2FS · Hoãn thu hồi khối khi có I/O	0|1	-	fs/f2fs/sysfs.c:1192
+/sys/fs/f2fs/dm-#/ram_thresh	storage	F2FS · Metadata cache memory limit	F2FS · Giới hạn RAM cho bộ nhớ đệm siêu dữ liệu	1:3	%	fs/f2fs/sysfs.c:1196
+/sys/fs/f2fs/dm-#/ra_nid_pages	storage	F2FS · Node ID read-ahead pages	F2FS · Số trang đọc trước khi tìm mã nút trống	0:32	-	fs/f2fs/sysfs.c:1197
+/sys/fs/f2fs/dm-#/dirty_nats_ratio	storage	F2FS · Dirty NAT entry threshold	F2FS · Ngưỡng mục chưa ghi trong bảng địa chỉ nút	5:20	%	fs/f2fs/sysfs.c:1198
+/sys/fs/f2fs/dm-#/idle_interval	storage	F2FS · Idle detection delay	F2FS · Thời gian chờ xác định trạng thái rảnh	2:15	s	fs/f2fs/sysfs.c:1205
+/sys/fs/f2fs/dm-#/discard_idle_interval	storage	F2FS · Idle delay before discard	F2FS · Thời gian rảnh trước khi thu hồi khối	2:15	s	fs/f2fs/sysfs.c:1206
+/sys/fs/f2fs/dm-#/gc_idle_interval	storage	F2FS · Idle delay before GC	F2FS · Thời gian rảnh trước khi dọn rác	2:15	s	fs/f2fs/sysfs.c:1207
+/sys/fs/f2fs/dm-#/max_victim_search	storage	F2FS · GC segment search limit	F2FS · Giới hạn số phân đoạn xét khi dọn rác	1024:8192	-	fs/f2fs/sysfs.c:1212
+/sys/fs/f2fs/dm-#/iostat_period_ms	storage	F2FS · I/O statistics interval	F2FS · Chu kỳ thống kê I/O	1000:30000	ms	fs/f2fs/sysfs.c:1218
+/sys/fs/f2fs/dm-#/max_read_extent_count	storage	F2FS · Cached read extents per inode	F2FS · Số vùng đọc lưu trong bộ nhớ đệm mỗi inode	2048:16384	-	fs/f2fs/sysfs.c:1246

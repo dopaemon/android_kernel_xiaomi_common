@@ -75,7 +75,12 @@ def compare(reports):
             token, expr = '#', r'[0-9]+'
         elif '/@/' in path:
             token = '@'
-            expr = r'[0-9]+:[0-9]+' if '/bdi/' in path else r'[a-zA-Z0-9_.:@,+ -]+'
+            if '/bdi/' in path:
+                expr = r'[0-9]+:[0-9]+'
+            elif '/slab/' in path:
+                expr = r'[a-zA-Z0-9_.:@,+ -]+'
+            else:
+                expr = r'[a-zA-Z0-9_.-]{1,15}'
         elif '/**/' in path:
             token, expr = '**', r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*'
         else:
@@ -102,7 +107,7 @@ def compare(reports):
             # A power attribute needs evidence of its device parent. The backend
             # checks for a uevent file before including it in the controls scan.
             parent = path.rsplit('/power/', 1)[0]
-            if parent + '/uevent' not in nodes:
+            if parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms'):
                 key = None
         editor = next((group for rx, group in editors if rx.fullmatch(path)), '')
         group = origin = ''

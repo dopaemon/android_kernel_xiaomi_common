@@ -39,3 +39,8 @@ trong danh mục nâng cao xuất hiện trên máy khách và kiểm tra phản
 Số mục đọc thành công được in ở dòng `QA_READ_COUNT`. Bộ thử ghi một
 giá trị BORE hợp lệ, đọc lại và khôi phục giá trị cũ. Các trường hợp giá trị
 ngoài giới hạn, giá trị đã thay đổi và đường dẫn ngoài danh mục phải bị từ chối.
+
+Mốc `QA_VECTOR_PASS` yêu cầu ghi và khôi phục cả ba trường `tcp_rmem`
+và cả bốn trường `cpu_ratios` của UKSM. Bộ thử kiểm tra từ chối chuỗi
+thiếu hoặc thừa trường, thứ tự sai, tỷ lệ không thể đọc lại chính xác và
+giá trị cũ đã thay đổi. Các lần ghi này chỉ chạy trong máy khách QEMU.

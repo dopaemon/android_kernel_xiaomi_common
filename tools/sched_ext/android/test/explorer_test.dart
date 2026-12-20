@@ -14,6 +14,7 @@ final catalog = KernelIndex.decodeWithSnapshot((
   File('assets/kernel.json').readAsStringSync(),
   File('android/app/src/main/assets/controls.tsv').readAsStringSync(),
   File('assets/qemu.tsv').readAsStringSync(),
+  File('assets/qemu-controls.tsv').readAsStringSync(),
 ));
 
 class ChannelConsole extends Console {
@@ -51,7 +52,11 @@ class Demo extends Console {
   }
 
   @override
-  Future<String> readNode(String path) async => '1';
+  Future<String> readNode(String path) async => path.endsWith('_time_ms')
+      ? '10000'
+      : path.endsWith('/tcp_rmem')
+      ? '4096 131072 6291456'
+      : '1';
   @override
   Future<String> changeNode(String path, String value, String previous) async {
     changes.add([path, value, previous]);
@@ -195,13 +200,18 @@ void main() {
         rule.matches(
           rule.path
               .replaceAll('#', '12')
-              .replaceAll('/@/', '/1:0/')
+              .replaceAll(
+                '/@/',
+                rule.path.contains('/bdi/') ? '/1:0/' : '/eth0/',
+              )
               .replaceAll('/**/', '/platform/device0/'),
         ),
         true,
       );
       expect(rule.matches('${rule.path}x'), false);
-      if (rule.numeric) {
+      if (rule.vector) {
+        expect(rule.accepts('1 2'), false);
+      } else if (rule.numeric) {
         final bounds = rule.spec.split(':').map(int.parse).toList();
         for (final n in bounds) {
           expect(rule.accepts(n.toString()), true);
@@ -217,6 +227,71 @@ void main() {
       }
       expect(rule.accepts(''), false);
     }
+  });
+
+  test('interface families restrict names and default-only leaves', () {
+    final accepted = [
+      '/proc/sys/net/ipv4/neigh/default/gc_thresh2',
+      '/proc/sys/net/ipv4/neigh/wlan0/gc_stale_time',
+      '/proc/sys/net/ipv6/neigh/rmnet_data1.20/base_reachable_time_ms',
+      '/sys/devices/virtual/net/ifb0/napi_defer_hard_irqs',
+      '/sys/devices/virtual/bdi/7:0/min_ratio_fine',
+    ];
+    final rejected = [
+      '/proc/sys/net/ipv4/neigh/wlan0/gc_thresh2',
+      '/proc/sys/net/ipv4/neigh/lo/interval_probe_time_ms',
+      '/proc/sys/net/ipv6/neigh/a/b/gc_stale_time',
+      '/proc/sys/net/ipv6/neigh/too_long_for_net/gc_stale_time',
+      '/proc/sys/net/ipv4/neigh/../gc_stale_time',
+      '/sys/devices/virtual/net/lo/flags',
+      '/sys/devices/virtual/bdi/7:/min_ratio_fine',
+    ];
+    for (final p in [...accepted, ...rejected]) {
+      expect(
+        catalog.rules.where((r) => r.matches(p)).length,
+        accepted.contains(p) ? 1 : 0,
+        reason: p,
+      );
+    }
+  });
+
+  test('QEMU editors match the complete controls scan by path and mode', () {
+    final rows = catalog.datasets[Dataset.qemu]!;
+    final scan = File('assets/qemu-controls.tsv').readAsLinesSync();
+    expect(
+      rows
+          .where((e) => e.rule != null)
+          .map((e) => '${e.tag}\t${e.name}')
+          .toSet(),
+      scan.toSet(),
+    );
+    final delays = rows.where((e) => e.name.endsWith('/autosuspend_delay_ms'));
+    expect(delays.length, 209);
+    expect(delays.where((e) => e.hasEditor).length, 1);
+  });
+
+  test('vector rules validate each field and canonical separators', () {
+    ControlRule findRule(String name) =>
+        catalog.rules.singleWhere((r) => r.path.endsWith('/$name'));
+    final sizes = findRule('tcp_wmem');
+    expect(sizes.accepts('4096 16384 4194304'), true);
+    for (final bad in [
+      '4096 65536',
+      '4096 131072 65536',
+      '4096  65536 131072',
+      '4096 65536 999999999',
+      '4096 65536 131072 1',
+      '4096 65536 +131072',
+    ]) {
+      expect(sizes.accepts(bad), false, reason: bad);
+    }
+    final ratios = findRule('cpu_ratios');
+    expect(ratios.accepts('10 20 MAX/2 MAX/1'), true);
+    expect(ratios.accepts('10 20 MAX/3 MAX/1'), false);
+    expect(ratios.accepts('10 20 40 0'), false);
+    final intervals = findRule('eval_intervals');
+    expect(intervals.accepts('2000 1000 1000 1000'), true);
+    expect(intervals.accepts('2000 1000 1000 49'), false);
   });
 
   test('device and cache families stay within path and leaf bounds', () {
@@ -293,7 +368,7 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1304);
+    expect(editable, 1702);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
@@ -391,6 +466,116 @@ void main() {
     await tester.tap(find.textContaining('Làm mượt').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('kernel/sched/bore.c'), findsOneWidget);
+    expect(c.changes, isEmpty);
+  });
+  testWidgets(
+    'TCP buffer form blocks unordered sizes and confirms all three together',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 840);
+      addTearDown(tester.view.reset);
+      final c = Demo()..root = true;
+      addTearDown(c.dispose);
+      const path = '/proc/sys/net/ipv4/tcp_rmem';
+      c.results[Dataset.controls] = Future.value(
+        ScanResult(
+          KernelIndex.parseLive((
+            Dataset.controls,
+            '644\t$path',
+            catalog.rules,
+          )),
+          false,
+        ),
+      );
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(path));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('vector-2'));
+      await tester.enterText(field, '65536');
+      await tester.pumpAndSettle();
+      final apply = find.widgetWithText(FilledButton, 'apply');
+      expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+      await tester.enterText(field, '4194304');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(c.changes, isEmpty);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(c.changes.single, [
+        path,
+        '4096 131072 4194304',
+        '4096 131072 6291456',
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  for (final pair in {
+    '/proc/sys/net/ipv4/neigh/default/interval_probe_time_ms':
+        'nhiều giao diện mạng',
+    '/proc/sys/net/ipv6/neigh/default/base_reachable_time_ms':
+        'nhiều giao diện mạng',
+    '/proc/sys/net/ipv4/neigh/wlan0/base_reachable_time_ms': 'ngừng kế thừa',
+  }.entries) {
+    testWidgets('neighbor warning for ${pair.key}', (tester) async {
+      final c = Demo()..root = true;
+      addTearDown(c.dispose);
+      c.results[Dataset.controls] = Future.value(
+        ScanResult(
+          KernelIndex.parseLive((
+            Dataset.controls,
+            '644\t${pair.key}',
+            catalog.rules,
+          )),
+          false,
+        ),
+      );
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(pair.key));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15000'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(pair.value), findsOneWidget);
+      expect(c.changes, isEmpty);
+    });
+  }
+
+  testWidgets('sysfs sends unprobed delays to the readable controls list', (
+    tester,
+  ) async {
+    const path = '/sys/devices/platform/example/power/autosuspend_delay_ms';
+    final c = Demo()..root = true;
+    addTearDown(c.dispose);
+    c.results[Dataset.controls] = Future.value(
+      ScanResult(
+        KernelIndex.parseLive((Dataset.controls, '644\t$path', catalog.rules)),
+        false,
+      ),
+    );
+    c.results[Dataset.sys] = Future.value(
+      ScanResult(
+        KernelIndex.parseLive((
+          Dataset.sys,
+          '644\t$path\n644\t/sys/devices/platform/example/uevent',
+          catalog.rules,
+        )),
+        false,
+      ),
+    );
+    await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Độ trễ tự ngủ'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tab-sys')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(path));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Mở Tinh chỉnh để kiểm tra'), findsOneWidget);
+    expect(find.text('apply'), findsNothing);
     expect(c.changes, isEmpty);
   });
   testWidgets('requires confirmation, compares old value and reports drift', (
