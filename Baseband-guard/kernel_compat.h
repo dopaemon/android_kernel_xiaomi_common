@@ -1,22 +1,4 @@
 #include <linux/blkdev.h>
-
-
-/* BBG 6.18 compat: blkdev_get_no_open declaration/arity (added by GKI_KernelSU_SUSFS) */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
-extern struct block_device *blkdev_get_no_open(dev_t dev, bool autoload);
-#else
-extern struct block_device *blkdev_get_no_open(dev_t dev);
-#endif
-extern void blkdev_put_no_open(struct block_device *bdev);
-
-static inline struct block_device *bbg_bdev_get_no_open(dev_t dev)
-{
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
-    return blkdev_get_no_open(dev, true);   /* true = legacy autoload behaviour */
-#else
-    return blkdev_get_no_open(dev);
-#endif
-}
 #include <linux/security.h>
 #include <linux/lsm_hooks.h>
 #include <linux/version.h>
@@ -79,34 +61,6 @@ static __maybe_unused bool bbg_is_named_device(dev_t dev, const char *name_prefi
     blkdev_put(bdev, FMODE_READ);
     return match;
 }
-#else
-
-static __maybe_unused bool bbg_is_named_device(dev_t dev, const char *name_prefix)
-{
-    struct block_device *bdev;
-    bool match = false;
-
-// https://github.com/torvalds/linux/commit/5f33b5226c9d92359e58e91ad0bf0c1791da36a1
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,15,0)
-    bdev = blkdev_get_no_open(dev);
-#else
-    bdev = blkdev_get_no_open(dev, true);
-#endif
-
-    if (IS_ERR(bdev))
-        return false;
-
-    if (bdev->bd_disk && name_prefix) {
-        const char *disk_name = bdev->bd_disk->disk_name;
-        size_t prefix_len = strlen(name_prefix);
-        match = (strncmp(disk_name, name_prefix, prefix_len) == 0);
-    }
-
-    blkdev_put_no_open(bdev);
-
-    return match;
-}
-
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)

@@ -11,58 +11,34 @@
 #include <linux/version.h>
 #include <linux/cred.h>
 #include <linux/dcache.h>
-#include <linux/hashtable.h>
+#include <linux/ratelimit.h>
 
 #include "kernel_compat.h"
 #include "baseband_guard.h"
 #include "tracing/tracing.h"
 #include "blkdev_helper.h"
 
-struct device_hash_node { dev_t dev; struct hlist_node h; };
-DEFINE_HASHTABLE(allowed_devs, 7);
-
-static bool allow_has(dev_t dev)
+/*
+ * A device number may be reused after hot removal. Use the block device
+ * pinned by an open file, or resolve it for a path-only operation.
+ */
+static bool bbg_allowed(struct file *file, dev_t dev)
 {
-	struct device_hash_node *p;
+	if (!dev)
+		return false;
 
-	hash_for_each_possible(allowed_devs, p, h, (u64)dev)
-		if (p->dev == dev) return true;
-	return false;
-}
+#ifdef BBG_COMPAT_HAS_BLOCK_DEVICE_API
+	if (file && file->f_op == &def_blk_fops &&
+	    sb_is_blkdev_sb(file->f_mapping->host->i_sb)) {
+		struct block_device *bdev = I_BDEV(file->f_mapping->host);
 
-static void allow_add(dev_t dev)
-{
-	struct device_hash_node *n;
-	if (!dev || allow_has(dev)) return;
-	n = kmalloc(sizeof(*n), GFP_ATOMIC);
-	if (!n) return;
-	n->dev = dev;
-	hash_add(allowed_devs, &n->h, (u64)dev);
-	bb_pr("allow-cache dev %u:%u\n", MAJOR(dev), MINOR(dev));
-}
-
-static bool is_zram_device(dev_t dev)
-{
-	bool is_zram = bbg_is_named_device(dev, "zram");
-	if (is_zram) {
-		bb_pr("zram dev %u:%u identified, whitelisting\n",
-				MAJOR(dev), MINOR(dev));
+		return bdev->bd_dev == dev && bbg_allowed_bdev(bdev);
 	}
-	return is_zram;
-}
-
-static bool reverse_allow_match_and_cache(dev_t cur)
-{
-	if (!cur) return false;
-	if (is_zram_device(cur)) {
-		allow_add(cur);
+#else
+	if (bbg_is_named_device(dev, "zram"))
 		return true;
-	}
-	if (is_allowed_partition_dev_resolve(cur)) {
-		allow_add(cur);
-		return true;
-	}
-	return false;
+#endif
+	return is_allowed_partition_dev_resolve(dev);
 }
 
 static const char *bbg_file_path(struct file *file, char *buf, int buflen)
@@ -97,8 +73,8 @@ static void bbg_log_deny_detail(const char *why, struct file *file, struct inode
 	const char *path = pathbuf ? bbg_file_path(file, pathbuf, PATH_BUFLEN) : NULL;
 	dev_t dev = inode ? inode->i_rdev : 0;
 
-	if (cmdbuf)
-		bbg_get_cmdline(cmdbuf, CMD_BUFLEN);
+	if (cmdbuf && bbg_get_cmdline(cmdbuf, CMD_BUFLEN) <= 0)
+		cmdbuf[0] = 0;
 
 	if (cmd_opt) {
 		pr_info(
@@ -120,8 +96,11 @@ static void bbg_log_deny_detail(const char *why, struct file *file, struct inode
 
 static int deny(const char *why, struct file *file, struct inode *inode, unsigned int cmd_opt)
 {
-	bbg_log_deny_detail(why, file, inode, cmd_opt);
-	bb_pr_rl("deny %s pid=%d comm=%s\n", why, current->pid, current->comm);
+	static DEFINE_RATELIMIT_STATE(deny_rs, DEFAULT_RATELIMIT_INTERVAL,
+				      DEFAULT_RATELIMIT_BURST);
+
+	if (__ratelimit(&deny_rs))
+		bbg_log_deny_detail(why, file, inode, cmd_opt);
 	if (!BB_ENFORCING) return 0;
 	return -EPERM;
 }
@@ -130,16 +109,13 @@ static int bb_file_permission(struct file *file, int mask)
 {
 	struct inode *inode;
 
-	if (likely(current_process_trusted()))
+	if (!(mask & MAY_WRITE) || !file || likely(current_process_trusted()))
 		return 0;
-
-	if (!(mask & MAY_WRITE)) return 0;
-	if (!file) return 0;
 
 	inode = file_inode(file);
 	if (likely(!S_ISBLK(inode->i_mode))) return 0;
 
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
+	if (bbg_allowed(file, inode->i_rdev))
 		return 0;
 
 	return deny("write to protected partition", file, inode, 0);
@@ -154,16 +130,13 @@ static int bb_inode_setattr(struct dentry *dentry, struct iattr *iattr)
 	struct inode *inode;
 
 	if (current_process_trusted())
-        return 0;
-	
-	inode = d_inode(dentry);
-
-	if (likely(!S_ISBLK(inode->i_mode))) return 0;
-
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
 		return 0;
 
-	return deny("setattr on protected partition", 0, inode, 0);
+	inode = d_inode(dentry);
+	if (likely(!S_ISBLK(inode->i_mode)) || bbg_allowed(NULL, inode->i_rdev))
+		return 0;
+
+	return deny("setattr on protected partition", NULL, inode, 0);
 }
 
 static inline bool is_destructive_ioctl(unsigned int cmd)
@@ -207,7 +180,7 @@ static int bb_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	if (likely(current_process_trusted()))
 		return 0;
 
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
+	if (bbg_allowed(file, inode->i_rdev))
 		return 0;
 
 	return deny("destructive ioctl on protected partition", file, inode, cmd);
@@ -244,7 +217,8 @@ static struct security_hook_list bb_hooks[] = {
 
 static int __init bbg_init(void)
 {
-	security_add_hooks_compat(bb_hooks, ARRAY_SIZE(bb_hooks)); // init lsm hooks and print version notice
+	bbg_init_slot_suffix();
+	security_add_hooks_compat(bb_hooks, ARRAY_SIZE(bb_hooks));
 	pr_info("baseband_guard power by https://t.me/qdykernel\n");
 	pr_info("baseband_guard repo: %s", __stringify(BBG_REPO));
 	pr_info("baseband_guard version: %s", __stringify(BBG_VERSION));

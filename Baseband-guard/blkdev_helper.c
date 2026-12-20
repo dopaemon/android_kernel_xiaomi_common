@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/init.h>
 #include <linux/version.h>
 #include <linux/blkdev.h>
 
@@ -24,115 +26,65 @@ static inline struct block_device *bbg_bdev_get_no_open(dev_t dev)
 #include "baseband_guard.h"
 #include "blkdev_helper.h"
 
-extern char *saved_command_line; 
-static const char *slot_suffix_from_cmdline(void)
+static const char *slot_suffix __ro_after_init;
+
+void __init bbg_init_slot_suffix(void)
 {
-	const char *p = saved_command_line;
-	if (!p) return NULL;
-	p = strstr(p, "androidboot.slot_suffix=");
-	if (!p) return NULL;
+	const char *p = strstr(saved_command_line, "androidboot.slot_suffix=");
+
+	if (!p)
+		return;
 	p += strlen("androidboot.slot_suffix=");
-	if (p[0] == '_' && (p[1] == 'a' || p[1] == 'b')) return (p[1] == 'a') ? "_a" : "_b";
-	return NULL;
-}
-
-static bool partition_name_matches(const char *partition_name,
-				   size_t partition_len,
-				   const char *base_name,
-				   const char *suffix)
-{
-	size_t base_len;
-	size_t suffix_len;
-
-	if (!partition_name || !base_name || !suffix)
-		return false;
-
-	base_len = strlen(base_name);
-	suffix_len = strlen(suffix);
-
-	if (partition_len != base_len + suffix_len)
-		return false;
-
-	return !memcmp(partition_name, base_name, base_len) &&
-	       !memcmp(partition_name + base_len, suffix, suffix_len);
+	if (p[0] == '_' && (p[1] == 'a' || p[1] == 'b'))
+		slot_suffix = p[1] == 'a' ? "_a" : "_b";
 }
 
 static bool partition_name_in_allowlist(const char *name, size_t max_len)
 {
-	const char *slot_suffix = slot_suffix_from_cmdline();
-	size_t name_len;
+	size_t len = strnlen(name, max_len);
 	size_t i;
 
-	if (!name || !max_len)
+	if (!len || len == max_len)
 		return false;
 
-	name_len = strnlen(name, max_len);
-	if (!name_len || name_len == max_len)
-		return false;
+	/* Normalize a valid slot once, before walking the unsuffixed names. */
+	if (len > 2 && name[len - 2] == '_' &&
+	    (name[len - 1] == 'a' || name[len - 1] == 'b')) {
+		if (slot_suffix && name[len - 1] != slot_suffix[1])
+			return false;
+		len -= 2;
+	}
 
 	for (i = 0; i < allowlist_cnt; i++) {
 		const char *allowed = allowlist_names[i];
-		size_t allowed_len;
 
-		if (!allowed)
-			continue;
-
-		allowed_len = strlen(allowed);
-
-		if (name_len == allowed_len &&
-		    !memcmp(name, allowed, name_len))
-			return true;
-
-		if (slot_suffix) {
-			if (partition_name_matches(name, name_len,
-						   allowed, slot_suffix))
-				return true;
-
-			continue;
-		}
-
-		if (partition_name_matches(name, name_len,
-					   allowed, "_a"))
-			return true;
-
-		if (partition_name_matches(name, name_len,
-					   allowed, "_b"))
+		if (strlen(allowed) == len && !memcmp(name, allowed, len))
 			return true;
 	}
-
 	return false;
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0) || defined(BBG_COMPAT_HAS_BLOCK_DEVICE_API)
 
-/*
- * Linux 5.11+：
- *
- * dev_t
- *   -> struct block_device
- *   -> bd_meta_info
- *   -> volname
- */
+bool bbg_allowed_bdev(struct block_device *bdev)
+{
+	const struct partition_meta_info *info;
+
+	if (bdev->bd_disk && str_has_prefix(bdev->bd_disk->disk_name, "zram"))
+		return true;
+	info = READ_ONCE(bdev->bd_meta_info);
+	return info && partition_name_in_allowlist(info->volname, sizeof(info->volname));
+}
+
 bool is_allowed_partition_dev_resolve(dev_t dev)
 {
-	struct block_device *bdev;
-	const struct partition_meta_info *info;
-	bool allowed = false;
+	struct block_device *bdev = bbg_bdev_get_no_open(dev);
+	bool allowed;
 
-	if (!dev)
-		return false;
-
-	bdev = bbg_bdev_get_no_open(dev);
 	if (IS_ERR_OR_NULL(bdev))
 		return false;
 
-	info = READ_ONCE(bdev->bd_meta_info);
-	if (info) {
-		allowed = partition_name_in_allowlist(
-			(const char *)info->volname,
-			sizeof(info->volname));
-	}
-
+	allowed = bbg_allowed_bdev(bdev);
 	blkdev_put_no_open(bdev);
 	return allowed;
 }

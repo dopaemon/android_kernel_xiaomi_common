@@ -3,7 +3,7 @@ menu "Baseband Security Guard Configuration"
 config BBG
        bool "Enable Baseband Guard (Anti-Format)" 
        default y
-       depends on SECURITY
+       depends on SECURITY_SELINUX && BLOCK
        help
           An Android baseband anti-formatting protector 
           module by Github@showdo, preventing malicious
