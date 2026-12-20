@@ -63,7 +63,9 @@ void main() {
       final status = summary['by_status'];
       expect(
         rows.values.where((r) => r.hasEditor).length,
-        status['advanced-rule'] + status['dedicated-editor'],
+        status['advanced-rule'] +
+            status['dedicated-editor'] +
+            (status['linked-editor'] ?? 0),
       );
       expect(
         rows.values.where((r) => r.action != null).length,

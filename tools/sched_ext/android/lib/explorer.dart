@@ -660,7 +660,11 @@ class _ExplorerState extends State<KernelExplorer> {
                     itemBuilder: (context, i) {
                       final row = visible[i];
                       final rule = row.rule;
-                      final label = row.queueLabel != null
+                      final label = row.preciseRatio != null
+                          ? '${row.detail} → ${row.controlPath.split("/").last}'
+                          : row.diskName != null
+                          ? '${row.diskName} · ${rule!.name(c.vi)}'
+                          : row.queueLabel != null
                           ? '${row.queueLabel} · ${rule!.name(c.vi)}'
                           : rule?.name(c.vi) ??
                                 row.action?.title(c.vi) ??
@@ -829,6 +833,46 @@ class _ExplorerState extends State<KernelExplorer> {
         'This timer uses per-interface settings. Search for this name under the interface.',
       );
     }
+    if (row.detail == 'events_poll_msecs') {
+      return l(
+        'Ổ phải hỗ trợ kiểm tra sự kiện. Giá trị −1 có thể là mặc định hoặc ổ không hỗ trợ.',
+        'Media event support is required. A value of −1 may indicate the default or an unsupported disk.',
+      );
+    }
+    if (row.metadataGroup == MetadataGroup.block) {
+      switch (row.detail) {
+        case 'nr_requests':
+          return l(
+            'Nhiều ổ SCSI có thể dùng chung tài nguyên hàng đợi. Đổi độ sâu trên một ổ có thể giới hạn cả ổ khác.',
+            'SCSI disks can share queue resources. Resizing one queue can limit other disks on the same host.',
+          );
+        case 'write_cache':
+          return l(
+            'Thay đổi cách kernel xử lý bộ đệm có thể khiến dữ liệu chưa được ghi xuống ổ khi mất điện.',
+            'Changing the kernel cache policy can leave data unwritten during a power loss.',
+          );
+        case 'max_sectors_kb':
+          return l(
+            'Số KiB được làm tròn xuống. Ghi lại số cũ có thể đổi giới hạn ẩn của driver.',
+            'The displayed KiB count rounds down. Writing it back can change a hidden driver limit.',
+          );
+        case 'discard_max_bytes':
+          return l(
+            'Có thể đọc giới hạn lớn hơn mức ghi tối đa 4.294.967.295 byte. Driver còn yêu cầu căn chỉnh theo từng ổ.',
+            'Readback may exceed the write limit of 4,294,967,295 bytes. Alignment also varies by disk.',
+          );
+        case 'wbt_lat_usec':
+          return l(
+            'Nếu WBT chưa khởi tạo, lần đọc đầu có thể lỗi và lần ghi đầu sẽ khởi tạo bộ điều tiết ghi.',
+            'An uninitialized WBT can reject reads. A first write may initialize writeback throttling.',
+          );
+        case 'slice_idle':
+          return l(
+            'Tìm slice_idle_us trên cùng ổ để chỉnh thời gian chờ BFQ theo micro giây.',
+            'Use slice_idle_us on this disk for the BFQ idle time in microseconds.',
+          );
+      }
+    }
     if (row.metadataGroup == MetadataGroup.block &&
         const {'io_poll', 'io_poll_delay'}.contains(row.detail)) {
       return l(
@@ -996,7 +1040,9 @@ class _ExplorerState extends State<KernelExplorer> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => _NodeSheet(c, row),
+      builder: (ctx) => _NodeSheet(c, row, () {
+        if (mounted && selected.live && c.root) load();
+      }),
     );
     if (mounted && (!c.root || rescan == true)) load();
   }
@@ -1013,9 +1059,13 @@ String problem(Console c, String code) {
       'Cache này chưa bật gỡ lỗi SLUB. Không thực hiện kiểm tra.',
       'SLUB debugging is off for this cache. Validation was not run.',
     ),
+    'bfq_idle' => l(
+      'Đặt slice_idle_us của ổ này từ 8.000 µs trước khi bật bảo đảm BFQ.',
+      'Set this disk’s slice_idle_us to at least 8,000 µs before enabling strict BFQ guarantees.',
+    ),
     'scheduler' => l(
-      'Chỉ chỉnh độ sâu hàng đợi loop khi bộ lập lịch I/O là none.',
-      'Loop queue depth requires the none I/O scheduler.',
+      'Chỉ chỉnh độ sâu hàng đợi khi bộ lập lịch I/O là none.',
+      'Queue depth requires the none I/O scheduler.',
     ),
     'busy' => l(
       'Đợi yêu cầu đang chạy rồi thử lại.',
@@ -1074,7 +1124,8 @@ String problem(Console c, String code) {
 }
 
 class _NodeSheet extends StatefulWidget {
-  const _NodeSheet(this.c, this.row);
+  const _NodeSheet(this.c, this.row, this.reload);
+  final VoidCallback reload;
   final Console c;
   final EntryData row;
   @override
@@ -1089,8 +1140,15 @@ class _NodeState extends State<_NodeSheet> {
   NodeReading? reading;
   String? get before => reading?.value;
   String display(String value) => rule.mask ? '0x$value' : value;
+  bool get scheduler => rule.path.endsWith('/queue/scheduler');
+  bool get depthLocked =>
+      rule.path.endsWith('/queue/nr_requests') && reading?.active != 'none';
   bool accepts(String value) =>
-      rule.accepts(value) && (!rule.mask || reading?.allows(value) == true);
+      rule.accepts(value) &&
+      (!rule.mask || reading?.allows(value) == true) &&
+      (!scheduler || reading?.schedulers.contains(value) == true) &&
+      !depthLocked &&
+      (widget.row.diskName == null || reading?.diskSeq != null);
   bool changedTarget = false;
   bool loading = true;
   String? error;
@@ -1192,6 +1250,21 @@ class _NodeState extends State<_NodeSheet> {
             'Chỉ áp dụng cho hàng đợi đã chọn. Giới hạn quá thấp có thể làm chậm công việc nền.',
             'Only the selected queue changes. Low limits can delay background work.',
           )
+        : rule.path.contains('/iosched/lat_target_')
+        ? l(
+            'Đổi thời hạn sẽ đặt lại mô hình độ trễ của loại I/O này. Khôi phục số cũ không phục hồi dữ liệu đã học.',
+            'Changing the deadline resets the latency model for this operation. Restoring the number does not recover learned data.',
+          )
+        : rule.path.endsWith('/events_dfl_poll_msecs')
+        ? l(
+            'Chỉ áp dụng cho ổ dùng bộ hẹn giờ mặc định. Chu kỳ ngắn có thể làm tăng mức tiêu thụ pin.',
+            'Applies only to disks using default event polling. Short intervals may increase power use.',
+          )
+        : rule.path.endsWith('/queue/nr_requests')
+        ? l(
+            'Thay đổi độ sâu có thể tạm dừng I/O. Driver có thể từ chối mức vượt khả năng của thiết bị.',
+            'Resizing may stall I/O. The driver may reject a value outside device capacity.',
+          )
         : rule.path.endsWith('/queue/scheduler')
         ? l(
             'Chỉ đổi ổ đang chọn. Việc đổi bộ lập lịch có thể đặt lại tham số I/O của ổ.',
@@ -1257,17 +1330,22 @@ class _NodeState extends State<_NodeSheet> {
     final route = ModalRoute.of(context)!;
     final name = rule.name(c.vi);
     final unit = rule.unit;
+    final refresh = scheduler ? widget.reload : null;
+    final diskPath = widget.row.preciseRatio ?? widget.row.name;
+    final formatHex = rule.mask;
     setState(() => loading = true);
     try {
       final value = await owner.changeNode(
         widget.row.controlPath,
         next,
         old,
-        target: reading!.ifindex == null
+        target: reading!.diskSeq != null
+            ? 'diskseq=${reading!.diskSeq}:$diskPath'
+            : reading!.ifindex == null
             ? widget.row.target
             : 'ifindex=${reading!.ifindex}',
       );
-      owner.feedback?.call('', '$name · ${display(value)} $unit');
+      owner.feedback?.call('', '$name · ${formatHex ? '0x' : ''}$value $unit');
       if (mounted && route.isCurrent) Navigator.pop(context);
     } catch (e) {
       final message = problem(owner, e.toString());
@@ -1281,6 +1359,8 @@ class _NodeState extends State<_NodeSheet> {
         changedTarget = e.toString() == 'changed_target';
         error = message;
       });
+    } finally {
+      refresh?.call();
     }
   }
 
@@ -1327,7 +1407,16 @@ class _NodeState extends State<_NodeSheet> {
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
-              if (!editable)
+              if (widget.row.preciseRatio != null)
+                Note(
+                  l(
+                    'Bạn đang chỉnh tỷ lệ chính xác trên cùng thiết bị. 10.000 ppm bằng 1%. Số byte thay đổi theo bộ nhớ hiện có.',
+                    'Editing the exact ratio for this device. 10,000 ppm equals 1%. The byte count varies with available memory.',
+                  ),
+                ),
+              if (depthLocked)
+                Note('${reading?.active ?? ""} · ${problem(c, "scheduler")}')
+              else if (!editable)
                 Note(
                   l(
                     'Giá trị hoặc quyền ghi chưa phù hợp để chỉnh.',
@@ -1388,7 +1477,15 @@ class _NodeState extends State<_NodeSheet> {
                       'RFS needs both the system table and the receive queue table. Set 0 to disable this table.',
                     ),
                   ),
-                if (rule.mask)
+                if (scheduler)
+                  _SchedulerChoices(
+                    rule: rule,
+                    reading: reading!,
+                    vi: c.vi,
+                    selected: input.text,
+                    onChanged: (text) => setState(() => input.text = text),
+                  )
+                else if (rule.mask)
                   _MaskFields(
                     rule: rule,
                     vi: c.vi,
@@ -1646,4 +1743,100 @@ class _MaskFields extends StatelessWidget {
       ],
     );
   }
+}
+
+class _SchedulerChoices extends StatelessWidget {
+  const _SchedulerChoices({
+    required this.rule,
+    required this.reading,
+    required this.vi,
+    required this.selected,
+    required this.onChanged,
+  });
+  final ControlRule rule;
+  final NodeReading reading;
+  final bool vi;
+  final String selected;
+  final ValueChanged<String> onChanged;
+
+  String hint(String name) => switch (name) {
+    'bfq' =>
+      vi
+          ? 'Chia băng thông giữa các tiến trình'
+          : 'Share bandwidth between processes',
+    'kyber' => vi ? 'Điều chỉnh theo độ trễ mục tiêu' : 'Use latency targets',
+    'adios' =>
+      vi ? 'Gom lô theo mô hình độ trễ' : 'Batch I/O using a latency model',
+    'mq-deadline' =>
+      vi
+          ? 'Đặt thời hạn cho yêu cầu đọc và ghi'
+          : 'Set read and write deadlines',
+    _ =>
+      vi
+          ? 'Chuyển trực tiếp yêu cầu cho driver'
+          : 'Send requests directly to the driver',
+  };
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final name in reading.schedulers.where(rule.accepts))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Semantics(
+            selected: selected == name,
+            button: true,
+            child: Material(
+              color: selected == name
+                  ? context.accent.withValues(alpha: .10)
+                  : context.page,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: selected == name ? context.accent : context.line,
+                ),
+              ),
+              child: InkWell(
+                onTap: () => onChanged(name),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected == name
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                        color: selected == name ? context.accent : context.dim,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(name, style: strong(16)),
+                            Text(
+                              hint(name),
+                              style: TextStyle(
+                                color: context.dim,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
 }

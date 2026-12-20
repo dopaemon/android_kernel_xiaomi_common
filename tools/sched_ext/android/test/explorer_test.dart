@@ -362,6 +362,7 @@ void main() {
           'data': {
             'DC_STATUS': 'ok',
             'DC_VALUE': args.first == 'read' ? '0' : '1',
+            'DC_DISKSEQ': '73',
           },
         };
       });
@@ -382,7 +383,7 @@ void main() {
       expect(calls.length, 1);
       await tester.tap(find.text('apply').last);
       await tester.pumpAndSettle();
-      expect(calls.last, ['write', alias, '1', '0', path]);
+      expect(calls.last, ['write', alias, '1', '0', 'diskseq=73:$path']);
     },
   );
 
@@ -409,7 +410,13 @@ void main() {
         }
         return {
           'error': '',
-          'data': {'DC_STATUS': 'ok', 'DC_VALUE': 'bfq'},
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': 'bfq',
+            'DC_DISKSEQ': '25',
+            'DC_ACTIVE': 'bfq',
+            'DC_SCHEDULERS': 'none kyber [bfq]',
+          },
         };
       });
       addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
@@ -425,7 +432,13 @@ void main() {
       c.fixture = '644\t$replacement\t$alias';
       await tester.tap(find.text('apply').last);
       await tester.pumpAndSettle();
-      expect(calls.last, ['write', alias, 'kyber', 'bfq', original]);
+      expect(calls.last, [
+        'write',
+        alias,
+        'kyber',
+        'bfq',
+        'diskseq=25:$original',
+      ]);
       expect(find.textContaining('Thiết bị đã thay đổi'), findsOneWidget);
       expect(find.text('Đọc lại'), findsNothing);
       await tester.tap(find.text('Quét lại'));
@@ -790,16 +803,277 @@ void main() {
     }
   });
 
+  test('only a matching writable BDI peer can supply the exact ratio editor', () {
+    const base = '/sys/devices/virtual/bdi';
+    for (final id in ['7:0', 'mtd-0']) {
+      final p = '$base/$id';
+      final rows = KernelIndex.parseLive((
+        Dataset.sys,
+        '644\t$p/min_bytes\n644\t$p/min_ratio\n644\t$p/min_ratio_fine\n644\t$p/max_ratio\n444\t$p/max_ratio_fine\n644\t$base/7:1/min_bytes',
+        catalog.rules,
+      ));
+      final linked = rows.where((r) => r.preciseRatio != null);
+      expect(
+        linked.map((r) => r.name),
+        unorderedEquals(['$p/min_bytes', '$p/min_ratio']),
+      );
+      for (final r in linked) {
+        expect(r.controlPath, '$p/min_ratio_fine');
+        expect(r.rule!.unit, 'ppm');
+        expect(r.target, isNull);
+      }
+      expect(
+        rows.singleWhere((r) => r.name == '$p/max_ratio').hasEditor,
+        isFalse,
+      );
+    }
+  });
+
+  test('schedulers and ADIOS are limited to supported whole disks', () {
+    for (final base in [
+      '/sys/block/sdb',
+      '/sys/block/mmcblk0',
+      '/sys/devices/virtual/block/loop11',
+    ]) {
+      final r = catalog.rules.singleWhere(
+        (r) => r.matches('$base/queue/iosched/lat_target_discard'),
+      );
+      expect(r.accepts('8000000000'), isTrue);
+      expect(r.accepts('16000000001'), isFalse);
+      expect(r.matches('${base}p1/queue/iosched/lat_target_discard'), isFalse);
+    }
+    for (final bad in ['sda1', 'mmcblk0boot0', 'loop0', 'dm-0', 'zram0']) {
+      expect(
+        catalog.rules.any((r) => r.matches('/sys/block/$bad/queue/scheduler')),
+        isFalse,
+      );
+    }
+  });
+
+  for (final vi in [true, false]) {
+    testWidgets(
+      'only advertised disk schedulers appear and selection reloads vi=$vi',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 690);
+        addTearDown(tester.view.reset);
+        const channel = MethodChannel('dev.doracore.scx/control');
+        const path = '/sys/devices/virtual/block/loop0/queue/scheduler';
+        final c = ChannelConsole()
+          ..vi = vi
+          ..root = true
+          ..fixture = '644\t$path';
+        addTearDown(c.dispose);
+        final bridge =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final calls = <List<String>>[];
+        bridge.setMockMethodCallHandler(channel, (call) async {
+          final args = List<String>.from(call.arguments['args'] as List);
+          calls.add(args);
+          if (args.first == 'write') {
+            c.fixture =
+                '644\t/sys/devices/virtual/block/loop0/queue/iosched/read_lat_nsec';
+            return {
+              'error': '',
+              'data': {'DC_STATUS': 'ok', 'DC_VALUE': 'kyber'},
+            };
+          }
+          return {
+            'error': '',
+            'data': {
+              'DC_STATUS': 'ok',
+              'DC_VALUE': 'none',
+              'DC_ACTIVE': 'none',
+              'DC_SCHEDULERS': '[none] kyber future',
+              'DC_DISKSEQ': '42',
+            },
+          };
+        });
+        addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(
+          MaterialApp(theme: toolkitTheme(vi), home: KernelExplorer(c)),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(path));
+        await tester.pumpAndSettle();
+        expect(find.text('bfq'), findsNothing);
+        expect(find.text('future'), findsNothing);
+        await tester.tap(find.text('kyber'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('apply'));
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        expect(calls, [
+          ['read', path],
+        ]);
+        await tester.tap(find.text('apply').last);
+        await tester.pumpAndSettle();
+        expect(calls.last, [
+          'write',
+          path,
+          'kyber',
+          'none',
+          'diskseq=42:$path',
+        ]);
+        expect(find.textContaining('/iosched/read_lat_nsec'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets(
+    'an active scheduler locks queue depth even when it exceeds the input range',
+    (tester) async {
+      const path = '/sys/devices/virtual/block/loop0/queue/nr_requests';
+      const channel = MethodChannel('dev.doracore.scx/control');
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$path';
+      addTearDown(c.dispose);
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': '256',
+            'DC_DISKSEQ': '17',
+            'DC_ACTIVE': 'mq-deadline',
+            'DC_SCHEDULERS': 'none [mq-deadline]',
+          },
+        },
+      );
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(path));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('mq-deadline ·'), findsOneWidget);
+      expect(find.text('apply'), findsNothing);
+    },
+  );
+
+  for (final fail in [false, true]) {
+    testWidgets(
+      'refresh after sheet dismissal during a scheduler switch fail=$fail',
+      (tester) async {
+        const path = '/sys/devices/virtual/block/loop0/queue/scheduler';
+        const channel = MethodChannel('dev.doracore.scx/control');
+        final c = ChannelConsole()
+          ..root = true
+          ..fixture = '644\t$path';
+        addTearDown(c.dispose);
+        final pending = Completer<void>();
+        final bridge =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        bridge.setMockMethodCallHandler(channel, (call) async {
+          if (call.arguments['args'].first == 'write') {
+            await pending.future;
+            c.fixture = '644\t/sys/devices/virtual/block/loop0/queue/iostats';
+            return {
+              'error': fail ? 'write' : '',
+              'data': {'DC_STATUS': 'ok', 'DC_VALUE': 'bfq'},
+            };
+          }
+          return {
+            'error': '',
+            'data': {
+              'DC_STATUS': 'ok',
+              'DC_VALUE': 'none',
+              'DC_DISKSEQ': '18',
+              'DC_ACTIVE': 'none',
+              'DC_SCHEDULERS': '[none] bfq',
+            },
+          };
+        });
+        addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(path));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('bfq'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        expect(find.byType(BottomSheet), findsNothing);
+        pending.complete();
+        await tester.pumpAndSettle();
+        expect(find.textContaining('/queue/iostats'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'BDI confirmation writes the fine sibling with the observed disk sequence',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      const p = '/sys/devices/virtual/bdi/7:0';
+      const fine = '$p/min_ratio_fine';
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$p/min_bytes\n644\t$fine';
+      addTearDown(c.dispose);
+      final calls = <List<String>>[];
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': args.first == 'read' ? '0' : '100',
+            'DC_DISKSEQ': '19',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sys')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('min_bytes → min_ratio_fine'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('10.000 ppm'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '100');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        ['read', fine],
+      ]);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(calls.last, ['write', fine, '100', '0', 'diskseq=19:$fine']);
+    },
+  );
   test('QEMU editors match the complete controls scan by path and mode', () {
     final rows = catalog.datasets[Dataset.qemu]!;
     final scan = File('assets/qemu-controls.tsv').readAsLinesSync();
     expect(
       rows
-          .where((e) => e.rule != null)
+          .where((e) => e.rule != null && e.preciseRatio == null)
           .map((e) => '${e.tag}\t${e.name}')
           .toSet(),
       scan.toSet(),
     );
+    final links = rows.where((e) => e.preciseRatio != null);
+    expect(links.length, 128);
+    for (final row in links) {
+      expect(scan, contains('${row.tag}\t${row.controlPath}'));
+      expect(row.alias, isNull);
+    }
     final delays = rows.where((e) => e.name.endsWith('/autosuspend_delay_ms'));
     expect(delays.length, 209);
     expect(delays.where((e) => e.hasEditor).length, 1);
@@ -903,13 +1177,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1983);
+    expect(editable, 2128);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3578,
+      'metadata': 3433,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -993,7 +1267,7 @@ void main() {
     expect(find.text('1668 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('1983 / 17779'), findsOneWidget);
+    expect(find.text('2128 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);

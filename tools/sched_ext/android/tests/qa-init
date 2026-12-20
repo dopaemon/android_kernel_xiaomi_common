@@ -356,6 +356,9 @@ if [ -f "$app/toolkit.sh" ]; then
         echo QA_SLAB_VALIDATE_DISABLED
     fi
     echo QA_SLAB_PASS
+    stage_set block-queues
+    ( . /qa-block )
+    echo QA_BLOCK_PASS
     if [ -f /qa-ufs ]; then
         stage_set ufs
         ( . /qa-ufs )

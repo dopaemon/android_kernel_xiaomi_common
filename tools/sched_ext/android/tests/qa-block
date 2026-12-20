@@ -1,0 +1,98 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The QEMU guest owns these unused loop devices. No filesystem is mounted.
+[ -f /qa-block ] && [ -f /qa-init ] || exit 1
+q=/sys/devices/virtual/block/loop0/queue
+seq=$($b cat "${q%/queue}/diskseq")
+test -n "$seq"
+test ! -e "${q%/queue}/loop/backing_file"
+write_disk() {
+    explore write "$q/$1" "$2" "$3" "diskseq=$seq:$q/$1" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+}
+bad_disk() {
+    if explore write "$q/$1" "$2" "$3" "diskseq=$seq:$q/$1" >/tmp/qa-dump; then exit 1; fi
+    expect_line "DC_ERROR=$4"
+}
+explore read "$q/scheduler" >/tmp/qa-dump
+expect_line DC_ACTIVE=none
+expect_line "DC_DISKSEQ=$seq"
+if explore write "$q/scheduler" bfq none "diskseq=0:$q/scheduler" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=changed_target
+if explore write "$q/scheduler" bfq none >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=changed_target
+bad_disk scheduler missing none invalid
+orig=$($b cat "$q/nr_requests")
+write_disk nr_requests 32 "$orig"
+write_disk nr_requests "$orig" 32
+active=none
+for sc in bfq mq-deadline kyber adios none; do
+    write_disk scheduler "$sc" "$active"
+    active=$sc
+    $b grep -Fq '[none]' /sys/devices/virtual/block/loop1/queue/scheduler
+    explore scan controls >/tmp/qa-dump
+    expect_line DC_STATUS=ok
+    $b grep -F "$q/" /tmp/qa-dump > /tmp/loop-list
+    while read -r mode entry; do
+        explore read "$entry" >/tmp/qa-dump
+        expect_line DC_STATUS=ok
+        expect_line "DC_DISKSEQ=$seq"
+        echo "QA_LOOP_READ $sc $entry"
+    done < /tmp/loop-list
+    case "$sc" in
+        bfq)
+            write_disk iosched/slice_idle_us 4000 8000
+            bad_disk iosched/strict_guarantees 1 0 bfq_idle
+            test "$($b cat "$q/iosched/slice_idle_us")" = 4000
+            write_disk iosched/slice_idle_us 8000 4000
+            write_disk iosched/strict_guarantees 1 0
+            write_disk iosched/strict_guarantees 0 1 ;;
+        mq-deadline)
+            write_disk iosched/read_expire 400 500
+            write_disk iosched/read_expire 500 400
+            n=$($b cat "$q/nr_requests")
+            async=$($b cat "$q/iosched/async_depth")
+            bad_disk nr_requests 32 "$n" scheduler
+            test "$($b cat "$q/nr_requests")" = "$n"
+            test "$($b cat "$q/iosched/async_depth")" = "$async"
+            echo "QA_DEPTH_REJECTED $n $async" ;;
+        kyber)
+            write_disk iosched/read_lat_nsec 3000000 2000000
+            write_disk iosched/read_lat_nsec 2000000 3000000 ;;
+        adios)
+            for op in read write discard; do
+                target=iosched/lat_target_$op
+                old=$($b cat "$q/$target")
+                write_disk "$target" 10000000 "$old"
+                write_disk "$target" "$old" 10000000
+            done
+            bad_disk iosched/lat_target_discard 16000000001 8000000000 invalid ;;
+    esac
+done
+node=/sys/module/block/parameters/events_dfl_poll_msecs
+old=$($b cat "$node")
+explore write "$node" 2000 "$old" >/tmp/qa-dump
+expect_line DC_VALUE=2000
+explore write "$node" "$old" 2000 >/tmp/qa-dump
+expect_line "DC_VALUE=$old"
+# Rebind an unused loop to a private RAM file with the same BDI ratio.
+test ! -e /sys/block/loop1/loop/backing_file
+bdi=/sys/devices/virtual/bdi/7:1/min_ratio_fine
+explore read "$bdi" >/tmp/qa-dump
+old=$($b cat "$bdi")
+prev=$($b cat /sys/block/loop1/diskseq)
+expect_line "DC_DISKSEQ=$prev"
+$b dd if=/dev/zero of=/tmp/test-loop.img bs=4096 count=128 2>/dev/null
+$b losetup /dev/loop1 /tmp/test-loop.img
+now=$($b cat /sys/block/loop1/diskseq)
+test "$prev" != "$now"
+test "$old" = "$($b cat "$bdi")"
+if explore write "$bdi" 100 "$old" "diskseq=$prev:$bdi" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=changed_target
+test "$old" = "$($b cat "$bdi")"
+explore write "$bdi" 100 "$old" "diskseq=$now:$bdi" >/tmp/qa-dump
+expect_line DC_VALUE=100
+explore write "$bdi" "$old" 100 "diskseq=$now:$bdi" >/tmp/qa-dump
+expect_line "DC_VALUE=$old"
+$b losetup -d /dev/loop1
+echo QA_BDI_REBIND_PASS

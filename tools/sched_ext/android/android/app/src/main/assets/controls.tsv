@@ -537,3 +537,47 @@
 /sys/devices/**/net/@/queues/rx-#/rps_cpus	network	RPS · CPUs for receive processing	RPS · CPU xử lý gói nhận	mask32	-	net/core/net-sysfs.c:990
 /sys/devices/**/net/@/queues/tx-#/xps_cpus	network	XPS · CPUs using this transmit queue	XPS · CPU dùng hàng đợi truyền này	mask32	-	net/core/net-sysfs.c:1565
 /sys/devices/**/net/@/queues/tx-#/xps_rxqs	network	XPS · Receive queues mapped to this transmit queue	XPS · Hàng đợi nhận ghép với hàng đợi truyền này	mask32	-	net/core/net-sysfs.c:1626
+/sys/block/@/queue/iosched/strict_guarantees	storage	SCSI · BFQ strict service guarantees	SCSI · BFQ · Bảo đảm phân chia thời gian I/O	0|1	-	block/bfq-iosched.c:7639
+/sys/block/@/queue/iosched/lat_target_read	storage	SCSI · ADIOS read deadline target	SCSI · ADIOS · Thời hạn đọc	100000:100000000	ns	block/adios.c:1928
+/sys/block/@/queue/iosched/lat_target_write	storage	SCSI · ADIOS write deadline target	SCSI · ADIOS · Thời hạn ghi	1000000:4000000000	ns	block/adios.c:1929
+/sys/block/@/queue/iosched/lat_target_discard	storage	SCSI · ADIOS discard deadline target	SCSI · ADIOS · Thời hạn discard	1000000:16000000000	ns	block/adios.c:1930
+/sys/block/mmcblk#/queue/scheduler	storage	eMMC · I/O scheduler for this disk	eMMC · Bộ lập lịch I/O của ổ này	none|mq-deadline|kyber|adios|bfq	-	block/blk-sysfs.c:496
+/sys/block/mmcblk#/queue/nr_requests	storage	eMMC · Request queue depth	eMMC · Độ sâu hàng đợi yêu cầu	4:1024	-	block/blk-sysfs.c:489
+/sys/block/mmcblk#/queue/iosched/strict_guarantees	storage	eMMC · BFQ strict service guarantees	eMMC · BFQ · Bảo đảm phân chia thời gian I/O	0|1	-	block/bfq-iosched.c:7639
+/sys/block/mmcblk#/queue/iosched/lat_target_read	storage	eMMC · ADIOS read deadline target	eMMC · ADIOS · Thời hạn đọc	100000:100000000	ns	block/adios.c:1928
+/sys/block/mmcblk#/queue/iosched/lat_target_write	storage	eMMC · ADIOS write deadline target	eMMC · ADIOS · Thời hạn ghi	1000000:4000000000	ns	block/adios.c:1929
+/sys/block/mmcblk#/queue/iosched/lat_target_discard	storage	eMMC · ADIOS discard deadline target	eMMC · ADIOS · Thời hạn discard	1000000:16000000000	ns	block/adios.c:1930
+/sys/devices/virtual/block/loop#/queue/iosched/read_expire	storage	loop deadline read expiry	loop · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
+/sys/devices/virtual/block/loop#/queue/iosched/write_expire	storage	loop deadline write expiry	loop · Thời hạn ghi	100|200|500|1000|2000|2500|3000|5000	ms	block/mq-deadline.c:1041
+/sys/devices/virtual/block/loop#/queue/iosched/writes_starved	storage	loop read batches before writes	loop · Số lượt đọc trước khi ghi	0:8	-	block/mq-deadline.c:1042
+/sys/devices/virtual/block/loop#/queue/iosched/front_merges	storage	loop front merges	loop · Gộp yêu cầu ở đầu	0|1	-	block/mq-deadline.c:1043
+/sys/devices/virtual/block/loop#/queue/iosched/fifo_batch	storage	loop deadline FIFO batch size	loop · Số yêu cầu mỗi đợt FIFO	1:64	-	block/mq-deadline.c:1045
+/sys/devices/virtual/block/loop#/queue/iosched/bq_refill_below_ratio	storage	loop ADIOS refill threshold	loop · Ngưỡng bổ sung hàng đợi ADIOS	0:100	%	block/adios.c:1914
+/sys/devices/virtual/block/loop#/queue/iosched/back_seek_max	storage	loop BFQ backward seek limit	loop · Giới hạn tìm lùi BFQ	0:65536	KiB	block/bfq-iosched.c:7633
+/sys/devices/virtual/block/loop#/queue/iosched/back_seek_penalty	storage	loop BFQ backward seek penalty	loop · Hệ số phạt tìm lùi BFQ	1:16	-	block/bfq-iosched.c:7634
+/sys/devices/virtual/block/loop#/queue/iosched/slice_idle_us	storage	loop BFQ idle slice	loop · Khoảng chờ BFQ	0:32000	us	block/bfq-iosched.c:7636
+/sys/devices/virtual/block/loop#/queue/iosched/read_lat_nsec	storage	loop Kyber read latency target	loop · Mục tiêu độ trễ đọc Kyber	100000:10000000	ns	block/kyber-iosched.c:893
+/sys/devices/virtual/block/loop#/queue/iosched/write_lat_nsec	storage	loop Kyber write latency target	loop · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
+/sys/devices/virtual/block/loop#/queue/iosched/async_depth	storage	loop · mq-deadline async and write depth	loop · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
+/sys/devices/virtual/block/loop#/queue/iosched/prio_aging_expire	storage	loop · mq-deadline low-priority wait limit	loop · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
+/sys/devices/virtual/block/loop#/queue/iosched/fifo_expire_sync	storage	loop · BFQ synchronous FIFO expiry	loop · BFQ · Thời hạn FIFO đồng bộ	32:500	ms	block/bfq-iosched.c:7631
+/sys/devices/virtual/block/loop#/queue/iosched/fifo_expire_async	storage	loop · BFQ asynchronous FIFO expiry	loop · BFQ · Thời hạn FIFO bất đồng bộ	64:1000	ms	block/bfq-iosched.c:7632
+/sys/devices/virtual/block/loop#/queue/iosched/max_budget	storage	loop · BFQ sector budget (0 = auto)	loop · BFQ · Hạn mức sector (0 = tự động)	0|1024|2048|4096|8192|16384|32768	-	block/bfq-iosched.c:7637
+/sys/devices/virtual/block/loop#/queue/iosched/timeout_sync	storage	loop · BFQ queue time limit	loop · BFQ · Thời gian phục vụ hàng đợi	40|60|80|100|120|124|160|200|240	ms	block/bfq-iosched.c:7638
+/sys/devices/virtual/block/loop#/queue/iosched/low_latency	storage	loop · BFQ low-latency mode	loop · BFQ · Ưu tiên độ trễ thấp	0|1	-	block/bfq-iosched.c:7640
+/sys/devices/virtual/block/loop#/queue/iosched/global_latency_window	storage	loop · ADIOS batch latency window	loop · ADIOS · Cửa sổ độ trễ của mỗi đợt	4000000:32000000	ns	block/adios.c:1915
+/sys/devices/virtual/block/loop#/queue/iosched/lat_model_latency_limit	storage	loop · ADIOS latency sample limit	loop · ADIOS · Giới hạn độ trễ mẫu	100000000:1000000000	ns	block/adios.c:1916
+/sys/devices/virtual/block/loop#/queue/iosched/compliance_flags	storage	loop · ADIOS fixed async ordering	loop · ADIOS · Giữ thứ tự I/O bất đồng bộ	0|1	-	block/adios.c:1918
+/sys/devices/virtual/block/loop#/queue/iosched/batch_limit_read	storage	loop · ADIOS reads per batch	loop · ADIOS · Số yêu cầu đọc mỗi đợt	8:64	-	block/adios.c:1920
+/sys/devices/virtual/block/loop#/queue/iosched/batch_limit_write	storage	loop · ADIOS writes per batch	loop · ADIOS · Số yêu cầu ghi mỗi đợt	16:128	-	block/adios.c:1921
+/sys/devices/virtual/block/loop#/queue/iosched/batch_limit_discard	storage	loop · ADIOS discards per batch	loop · ADIOS · Số yêu cầu thu hồi khối mỗi đợt	1:8	-	block/adios.c:1922
+/sys/devices/virtual/block/loop#/queue/iosched/shrink_at_kreqs	storage	loop · ADIOS small I/O history threshold	loop · ADIOS · Ngưỡng lịch sử I/O nhỏ	1000:10000	kreq	block/adios.c:1932
+/sys/devices/virtual/block/loop#/queue/iosched/shrink_at_gbytes	storage	loop · ADIOS large I/O history threshold	loop · ADIOS · Ngưỡng lịch sử I/O lớn	10:100	GiB	block/adios.c:1933
+/sys/devices/virtual/block/loop#/queue/iosched/shrink_resist	storage	loop · ADIOS history retention level	loop · ADIOS · Mức giữ lại lịch sử	1|2|3	-	block/adios.c:1934
+/sys/devices/virtual/block/loop#/queue/iosched/read_priority	storage	loop · ADIOS read priority	loop · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
+/sys/devices/virtual/block/loop#/queue/scheduler	storage	loop · I/O scheduler for this disk	loop · Bộ lập lịch I/O của ổ này	none|mq-deadline|kyber|adios|bfq	-	block/blk-sysfs.c:496
+/sys/devices/virtual/block/loop#/queue/iosched/strict_guarantees	storage	loop · BFQ strict service guarantees	loop · BFQ · Bảo đảm phân chia thời gian I/O	0|1	-	block/bfq-iosched.c:7639
+/sys/devices/virtual/block/loop#/queue/iosched/lat_target_read	storage	loop · ADIOS read deadline target	loop · ADIOS · Thời hạn đọc	100000:100000000	ns	block/adios.c:1928
+/sys/devices/virtual/block/loop#/queue/iosched/lat_target_write	storage	loop · ADIOS write deadline target	loop · ADIOS · Thời hạn ghi	1000000:4000000000	ns	block/adios.c:1929
+/sys/devices/virtual/block/loop#/queue/iosched/lat_target_discard	storage	loop · ADIOS discard deadline target	loop · ADIOS · Thời hạn discard	1000000:16000000000	ns	block/adios.c:1930
+/sys/module/block/parameters/events_dfl_poll_msecs	storage	Media event polling default	Chu kỳ mặc định kiểm tra thay đổi phương tiện lưu trữ	0|1000|2000|5000|10000|30000|60000	ms	block/disk-events.c:431

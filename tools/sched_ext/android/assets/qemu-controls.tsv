@@ -1463,6 +1463,7 @@
 644	/sys/devices/virtual/block/loop0/queue/nr_requests
 644	/sys/devices/virtual/block/loop0/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop0/queue/rq_affinity
+644	/sys/devices/virtual/block/loop0/queue/scheduler
 644	/sys/devices/virtual/block/loop1/power/async
 644	/sys/devices/virtual/block/loop1/power/control
 644	/sys/devices/virtual/block/loop1/queue/iostats
@@ -1470,6 +1471,7 @@
 644	/sys/devices/virtual/block/loop1/queue/nr_requests
 644	/sys/devices/virtual/block/loop1/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop1/queue/rq_affinity
+644	/sys/devices/virtual/block/loop1/queue/scheduler
 644	/sys/devices/virtual/block/loop10/power/async
 644	/sys/devices/virtual/block/loop10/power/control
 644	/sys/devices/virtual/block/loop10/queue/iostats
@@ -1477,6 +1479,7 @@
 644	/sys/devices/virtual/block/loop10/queue/nr_requests
 644	/sys/devices/virtual/block/loop10/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop10/queue/rq_affinity
+644	/sys/devices/virtual/block/loop10/queue/scheduler
 644	/sys/devices/virtual/block/loop11/power/async
 644	/sys/devices/virtual/block/loop11/power/control
 644	/sys/devices/virtual/block/loop11/queue/iostats
@@ -1484,6 +1487,7 @@
 644	/sys/devices/virtual/block/loop11/queue/nr_requests
 644	/sys/devices/virtual/block/loop11/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop11/queue/rq_affinity
+644	/sys/devices/virtual/block/loop11/queue/scheduler
 644	/sys/devices/virtual/block/loop12/power/async
 644	/sys/devices/virtual/block/loop12/power/control
 644	/sys/devices/virtual/block/loop12/queue/iostats
@@ -1491,6 +1495,7 @@
 644	/sys/devices/virtual/block/loop12/queue/nr_requests
 644	/sys/devices/virtual/block/loop12/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop12/queue/rq_affinity
+644	/sys/devices/virtual/block/loop12/queue/scheduler
 644	/sys/devices/virtual/block/loop13/power/async
 644	/sys/devices/virtual/block/loop13/power/control
 644	/sys/devices/virtual/block/loop13/queue/iostats
@@ -1498,6 +1503,7 @@
 644	/sys/devices/virtual/block/loop13/queue/nr_requests
 644	/sys/devices/virtual/block/loop13/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop13/queue/rq_affinity
+644	/sys/devices/virtual/block/loop13/queue/scheduler
 644	/sys/devices/virtual/block/loop14/power/async
 644	/sys/devices/virtual/block/loop14/power/control
 644	/sys/devices/virtual/block/loop14/queue/iostats
@@ -1505,6 +1511,7 @@
 644	/sys/devices/virtual/block/loop14/queue/nr_requests
 644	/sys/devices/virtual/block/loop14/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop14/queue/rq_affinity
+644	/sys/devices/virtual/block/loop14/queue/scheduler
 644	/sys/devices/virtual/block/loop15/power/async
 644	/sys/devices/virtual/block/loop15/power/control
 644	/sys/devices/virtual/block/loop15/queue/iostats
@@ -1512,6 +1519,7 @@
 644	/sys/devices/virtual/block/loop15/queue/nr_requests
 644	/sys/devices/virtual/block/loop15/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop15/queue/rq_affinity
+644	/sys/devices/virtual/block/loop15/queue/scheduler
 644	/sys/devices/virtual/block/loop2/power/async
 644	/sys/devices/virtual/block/loop2/power/control
 644	/sys/devices/virtual/block/loop2/queue/iostats
@@ -1519,6 +1527,7 @@
 644	/sys/devices/virtual/block/loop2/queue/nr_requests
 644	/sys/devices/virtual/block/loop2/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop2/queue/rq_affinity
+644	/sys/devices/virtual/block/loop2/queue/scheduler
 644	/sys/devices/virtual/block/loop3/power/async
 644	/sys/devices/virtual/block/loop3/power/control
 644	/sys/devices/virtual/block/loop3/queue/iostats
@@ -1526,6 +1535,7 @@
 644	/sys/devices/virtual/block/loop3/queue/nr_requests
 644	/sys/devices/virtual/block/loop3/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop3/queue/rq_affinity
+644	/sys/devices/virtual/block/loop3/queue/scheduler
 644	/sys/devices/virtual/block/loop4/power/async
 644	/sys/devices/virtual/block/loop4/power/control
 644	/sys/devices/virtual/block/loop4/queue/iostats
@@ -1533,6 +1543,7 @@
 644	/sys/devices/virtual/block/loop4/queue/nr_requests
 644	/sys/devices/virtual/block/loop4/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop4/queue/rq_affinity
+644	/sys/devices/virtual/block/loop4/queue/scheduler
 644	/sys/devices/virtual/block/loop5/power/async
 644	/sys/devices/virtual/block/loop5/power/control
 644	/sys/devices/virtual/block/loop5/queue/iostats
@@ -1540,6 +1551,7 @@
 644	/sys/devices/virtual/block/loop5/queue/nr_requests
 644	/sys/devices/virtual/block/loop5/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop5/queue/rq_affinity
+644	/sys/devices/virtual/block/loop5/queue/scheduler
 644	/sys/devices/virtual/block/loop6/power/async
 644	/sys/devices/virtual/block/loop6/power/control
 644	/sys/devices/virtual/block/loop6/queue/iostats
@@ -1547,6 +1559,7 @@
 644	/sys/devices/virtual/block/loop6/queue/nr_requests
 644	/sys/devices/virtual/block/loop6/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop6/queue/rq_affinity
+644	/sys/devices/virtual/block/loop6/queue/scheduler
 644	/sys/devices/virtual/block/loop7/power/async
 644	/sys/devices/virtual/block/loop7/power/control
 644	/sys/devices/virtual/block/loop7/queue/iostats
@@ -1554,6 +1567,7 @@
 644	/sys/devices/virtual/block/loop7/queue/nr_requests
 644	/sys/devices/virtual/block/loop7/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop7/queue/rq_affinity
+644	/sys/devices/virtual/block/loop7/queue/scheduler
 644	/sys/devices/virtual/block/loop8/power/async
 644	/sys/devices/virtual/block/loop8/power/control
 644	/sys/devices/virtual/block/loop8/queue/iostats
@@ -1561,6 +1575,7 @@
 644	/sys/devices/virtual/block/loop8/queue/nr_requests
 644	/sys/devices/virtual/block/loop8/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop8/queue/rq_affinity
+644	/sys/devices/virtual/block/loop8/queue/scheduler
 644	/sys/devices/virtual/block/loop9/power/async
 644	/sys/devices/virtual/block/loop9/power/control
 644	/sys/devices/virtual/block/loop9/queue/iostats
@@ -1568,6 +1583,7 @@
 644	/sys/devices/virtual/block/loop9/queue/nr_requests
 644	/sys/devices/virtual/block/loop9/queue/read_ahead_kb
 644	/sys/devices/virtual/block/loop9/queue/rq_affinity
+644	/sys/devices/virtual/block/loop9/queue/scheduler
 644	/sys/devices/virtual/block/ram0/power/async
 644	/sys/devices/virtual/block/ram0/power/control
 644	/sys/devices/virtual/block/ram0/queue/iostats
@@ -1897,6 +1913,7 @@
 644	/sys/kernel/mm/uksm/run
 644	/sys/kernel/mm/uksm/sleep_millisecs
 644	/sys/kernel/mm/uksm/thrash_threshold
+644	/sys/module/block/parameters/events_dfl_poll_msecs
 644	/sys/module/dynamic_readahead/parameters/background_ra_pages
 644	/sys/module/dynamic_readahead/parameters/enable
 644	/sys/module/hid_apple/parameters/fnmode

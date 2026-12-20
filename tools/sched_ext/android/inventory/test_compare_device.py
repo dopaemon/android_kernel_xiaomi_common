@@ -176,6 +176,19 @@ class ComparisonTests(unittest.TestCase):
         _, rows = compare([sample('sys', *((p, '644') for p in valid | invalid))])
         self.assertEqual({r[0] for r in rows if r[4]}, valid)
 
+    def test_bdi_precise_peer(self):
+        for name in ('mtd-0', '7:0'):
+            base = '/sys/devices/virtual/bdi/' + name + '/'
+            for side in ('min', 'max'):
+                forms = [(base + side + suffix, '644') for suffix in ('_bytes', '_ratio')]
+                fine = base + side + '_ratio_fine'
+                for siblings in [[], [(fine, '444')], [(fine, '200')]]:
+                    s, _ = compare([sample('sys', *forms, *siblings)])
+                    self.assertEqual(s['by_status']['metadata-only'], 2)
+                s, rows = compare([sample('sys', *forms, (fine, '644'))])
+                self.assertEqual(s['by_status'], {'advanced-rule': 1, 'linked-editor': 2})
+                self.assertEqual({row[4] for row in rows}, {fine.replace(name, '@')})
+
     def test_bql_needs_tx_queue_and_netdev(self):
         dev = '/sys/devices/platform/soc/0:0.1/net/wlan0'
         queue = dev + '/queues/tx-10/byte_queue_limits/'

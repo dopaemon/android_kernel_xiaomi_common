@@ -72,6 +72,9 @@ after switching governors or loading kernel modules. Different aliases can
 refer to one physical attribute. Counts are paths, not distinct actions.
 
 - `advanced-rule` identifies a match in controls.tsv.
+- `linked-editor` means that a BDI byte or whole-percent entry has a
+  readable and writable fine-ratio sibling in the sysfs scan. The app
+  edits that sibling in ppm. Count these paths separately from controls.
 - `dedicated-editor` identifies paths covered by another Toolkit page.
 - `action-candidate` marks the two per-cache SLUB operations. A mode match
   cannot prove the driver will accept a command. Live execution requires a
@@ -88,7 +91,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,972 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,989 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.

@@ -83,7 +83,12 @@ family() {
         /sys/devices/virtual/bdi/*/max_ratio_fine|/sys/devices/virtual/bdi/*/strict_limit)
             instance=${1#/sys/devices/virtual/bdi/}
             instance=${instance%/*}
-            case "$instance" in *[!0-9:]*|:*|*:|*:*:*) return 1 ;; *:*) ;; *) return 1 ;; esac
+            case "$instance" in
+                mtd-*) case "${instance#mtd-}" in ''|*[!0-9]*) return 1 ;; esac ;;
+                *[!0-9:]*|:*|*:|*:*:*) return 1 ;;
+                *:*) ;;
+                *) return 1 ;;
+            esac
             template="/sys/devices/virtual/bdi/@/${1##*/}" ;;
         /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             parent=${1%/power/*}
@@ -533,8 +538,36 @@ net_identity() {
     [ "$observed" = "$1" ] || fail changed_target
 }
 
+# Device names and symlink targets can both be reused after media changes.
+# The kernel increments diskseq even when the same loop name is rebound.
+disk_identity() {
+    if [ -n "$bdi_dir" ]; then
+        [ "$(readlink -f "/sys/dev/block/${bdi_dir##*/}")" = "$disk_dir" ] &&
+            [ "$(readlink -f "$disk_dir/bdi")" = "$bdi_dir" ] || fail changed_target
+    fi
+    observed_seq=$(cat "$disk_dir/diskseq") || fail changed_target
+    case "$observed_seq" in ''|0*|*[!0-9]*) fail changed_target ;; esac
+    [ "$observed_seq" = "$disk_seq" ] || fail changed_target
+}
+
 control() {
     authorize "$2"
+    disk_dir= bdi_dir=
+    case "$path" in
+        /sys/devices/*/block/*/queue/*) disk_dir=${path%/queue/*} ;;
+        /sys/devices/virtual/bdi/*:*/*)
+            bdi_dir=${path%/*}
+            bdi_dir=${bdi_dir%/power}
+            disk_dir=$(readlink -f "/sys/dev/block/${bdi_dir##*/}") || fail changed_target
+            case "$disk_dir" in /sys/devices/*/block/*) ;; *) fail changed_target ;; esac ;;
+    esac
+    if [ -n "$disk_dir" ]; then
+        disk_seq=$(cat "$disk_dir/diskseq") || fail changed_target
+        disk_identity
+        if [ "$1" = write ]; then
+            [ "$#" = 5 ] && [ "$5" = "diskseq=$disk_seq:$path" ] || fail changed_target
+        fi
+    fi
     net_dir=
     case "$path" in
         /sys/devices/*/net/*/queues/*) net_dir=${path%/queues/*} ;;
@@ -556,11 +589,16 @@ control() {
     else
         case "$1:$#" in
             read:3) [ "$path" = "$3" ] || fail changed_target ;;
-            write:5) [ "$path" = "$5" ] || fail changed_target ;;
+            write:5) [ -n "$disk_dir" ] || [ "$path" = "$5" ] || fail changed_target ;;
             write:4) [ "$path" = "$2" ] || fail changed_target ;;
         esac
     fi
     if [ "$1" = write ]; then
+        case "$path" in
+            /sys/devices/*/block/*/queue/nr_requests)
+                scheduler=$(cat "${path%/*}/scheduler") || fail unavailable
+                case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
+        esac
         valid "$3" && valid "$4" || fail invalid
         case "$mode" in *[2367]*) ;; *) fail write ;; esac
         current
@@ -609,16 +647,23 @@ control() {
         esac
         # Changing queue depth under an I/O scheduler can reset async_depth.
         case "$path" in
-            /sys/devices/*/block/sd*/queue/scheduler)
+            /sys/devices/*/block/*/queue/scheduler)
                 available=$(tr -d '[]' < "$path") || fail unavailable
                 case " $available " in *" $3 "*) ;; *) fail unavailable ;; esac ;;
             /sys/devices/system/cpu/cpuidle/current_governor)
                 available=$(cat "${path%/*}/available_governors") || fail unavailable
                 case " $available " in *" $3 "*) ;; *) fail unavailable ;; esac ;;
-            /sys/devices/virtual/block/loop*/queue/nr_requests)
+            /sys/devices/*/block/*/queue/iosched/strict_guarantees)
+                if [ "$3" = 1 ]; then
+                    idle=$(cat "${path%/*}/slice_idle_us") || fail unavailable
+                    case "$idle" in ''|*[!0-9]*) fail invalid ;; esac
+                    [ "$idle" -ge 8000 ] || fail bfq_idle
+                fi ;;
+            /sys/devices/*/block/*/queue/nr_requests)
                 scheduler=$(cat "${path%/*}/scheduler") || fail unavailable
                 case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
         esac
+        [ -z "$disk_dir" ] || disk_identity
         [ -z "$net_dir" ] || net_identity "$pinned"
         if ! printf '%s\n' "$3" > "$path"; then
             if [ "$spec" = mask32 ]; then
@@ -631,6 +676,26 @@ control() {
     fi
     current
     if [ "$spec" = mask32 ] && [ "$1" = read ]; then check_mask "$value" ""; fi
+    if [ -n "$disk_dir" ]; then
+        if [ "$1" = read ]; then
+            case "$path" in
+                */queue/scheduler|*/queue/nr_requests)
+                    schedulers=$(cat "$disk_dir/queue/scheduler") || fail unavailable
+                    case "$schedulers" in
+                        *'['*']'*) active=${schedulers#*'['}; active=${active%%']'*} ;;
+                        none) active=none ;;
+                        *) fail unavailable ;;
+                    esac
+                    case "$path" in
+                        */scheduler) [ "$active" = "$value" ] || fail stale ;;
+                    esac
+                    echo "DC_SCHEDULERS=$schedulers"
+                    echo "DC_ACTIVE=$active" ;;
+            esac
+        fi
+        disk_identity
+        echo "DC_DISKSEQ=$disk_seq"
+    fi
     if [ -n "$net_dir" ]; then
         net_identity "$pinned"
         echo "DC_IFINDEX=$pinned"

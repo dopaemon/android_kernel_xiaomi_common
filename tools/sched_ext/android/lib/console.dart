@@ -427,6 +427,27 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     if (index != null && !RegExp(r'^[1-9][0-9]*$').hasMatch(index)) {
       throw const ExploreFailure('changed_target');
     }
+    if ((path.contains('/block/') && path.contains('/queue/')) ||
+        path.startsWith('/sys/devices/virtual/bdi/') && path.contains(':')) {
+      final seq = r.data['DC_DISKSEQ'];
+      if (seq == null || !RegExp(r'^[1-9][0-9]*$').hasMatch(seq)) {
+        throw const ExploreFailure('changed_target');
+      }
+      final active = r.data['DC_ACTIVE'];
+      final schedulers = (r.data['DC_SCHEDULERS'] ?? '')
+          .replaceAll(RegExp(r'[\[\]]'), '')
+          .split(RegExp(r'\s+'))
+          .where((v) => v.isNotEmpty)
+          .toSet()
+          .toList();
+      if ((path.endsWith('/scheduler') || path.endsWith('/nr_requests')) &&
+          (active == null ||
+              !schedulers.contains(active) ||
+              (path.endsWith('/scheduler') && active != value))) {
+        throw const ExploreFailure('incomplete');
+      }
+      return NodeReading(value, const [], null, seq, schedulers, active);
+    }
     if (ids == null) return NodeReading(value, const [], index);
     final reading = NodeReading(value, [
       for (final id in ids.split(',')) int.tryParse(id) ?? -1,

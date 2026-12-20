@@ -122,7 +122,7 @@ def compare(reports):
         elif '/@/' in path:
             token = '@'
             if '/bdi/' in path:
-                expr = r'[0-9]+:[0-9]+'
+                expr = r'(?:[0-9]+:[0-9]+|mtd-[0-9]+)'
             elif path.startswith(('/sys/fs/ext4/', '/sys/devices/virtual/workqueue/')):
                 expr = r'[a-zA-Z0-9_.,:-]+'
             elif path.startswith('/sys/fs/erofs/'):
@@ -165,6 +165,12 @@ def compare(reports):
     results = []
     for path, (mode, sources) in sorted(nodes.items()):
         lookup = aliases.get(path, path)
+        precision = re.fullmatch(r'(/sys/devices/virtual/bdi/(?:[0-9]+:[0-9]+|mtd-[0-9]+)/(min|max))_(?:bytes|ratio)', path)
+        if precision and lookup == path:
+            fine = precision[1] + '_ratio_fine'
+            peer, origins = nodes.get(fine, ('0', set()))
+            if int(peer, 8) & 0o444 and int(peer, 8) & 0o222 and 'sys' in origins:
+                lookup = fine
         key = lookup if lookup in rules else next((p for rx, p in patterns if rx.fullmatch(lookup)), None)
         if '/@/' in lookup or '/**/' in lookup or '#' in lookup:
             key = None
@@ -202,7 +208,7 @@ def compare(reports):
             group = 'memory'
             origin = 'mm/slub.c:5931' if path.endswith('/shrink') else 'mm/slub.c:5888'
         elif key:
-            state = 'advanced-rule'
+            state = 'linked-editor' if precision and lookup != path else 'advanced-rule'
         elif editor:
             state = 'dedicated-editor'
         else:

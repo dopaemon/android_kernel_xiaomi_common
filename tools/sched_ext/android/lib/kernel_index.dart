@@ -41,7 +41,16 @@ enum Dataset {
 
 /// A mask is editable only with a complete list of choices from this read.
 class NodeReading {
-  const NodeReading(this.value, [this.choices = const [], this.ifindex]);
+  const NodeReading(
+    this.value, [
+    this.choices = const [],
+    this.ifindex,
+    this.diskSeq,
+    this.schedulers = const [],
+    this.active,
+  ]);
+  final String? diskSeq, active;
+  final List<String> schedulers;
   final String? ifindex;
   final String value;
   final List<int> choices;
@@ -88,7 +97,7 @@ class ControlRule {
         }
         if (path.startsWith('/sys/fs/erofs/')) return r'[a-zA-Z0-9_.:-]+';
         if (path.startsWith('/sys/block/')) return r'sd[a-z]+';
-        if (path.contains('/bdi/')) return r'[0-9]+:[0-9]+';
+        if (path.contains('/bdi/')) return r'(?:[0-9]+:[0-9]+|mtd-[0-9]+)';
         return r'[a-zA-Z0-9_.-]{1,15}';
       }
       return part.split('#').map(RegExp.escape).join(r'[0-9]+');
@@ -274,12 +283,26 @@ class EntryData {
     this.tag, {
     this.rule,
     this.alias,
+    this.preciseRatio,
     this.writable = false,
   });
   final String name, detail, tag;
   final ControlRule? rule;
   final String? alias;
-  String get controlPath => alias ?? name;
+  // A BDI byte count or integer ratio is a lossy view of its fine ratio.
+  // Keep the original path in exports. Only the exact sibling is editable.
+  final String? preciseRatio;
+  String get controlPath => preciseRatio ?? alias ?? name;
+  String? get diskName {
+    if (rule == null ||
+        !controlPath.contains('/queue/') ||
+        !controlPath.contains('/block/') ||
+        name == rule!.path) {
+      return null;
+    }
+    return controlPath.split('/queue/').first.split('/').last;
+  }
+
   MetadataGroup? get metadataGroup =>
       writable && readable && !hasEditor && action == null
       ? MetadataGroup.classify(name)
@@ -297,7 +320,11 @@ class EntryData {
   }
 
   String? get target => alias == null ? null : name;
-  String get displayPath => alias == null ? name : '$alias\n$name';
+  String get displayPath => preciseRatio != null
+      ? '$name\n→ $preciseRatio'
+      : alias == null
+      ? name
+      : '$alias\n$name';
   final bool writable;
   bool get readable => ((int.tryParse(tag, radix: 8) ?? 0) & 0x124) != 0;
   SlabAction? get action =>
@@ -404,8 +431,17 @@ class KernelIndex {
     final workqueues = <String>{};
     final byteQueues = <String>{};
     final netEvidence = <String>{};
+    final fineRatios = <String>{};
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
       for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('_ratio_fine') &&
+            line.contains('/sys/devices/virtual/bdi/')) {
+          final f = line.split('\t');
+          if (f.length == 2 && (scanned == null || scanned.contains(line))) {
+            final bits = int.tryParse(f[0], radix: 8) ?? 0;
+            if (bits & 0x124 != 0 && bits & 0x92 != 0) fineRatios.add(f[1]);
+          }
+        }
         if (line.endsWith('/ifindex') ||
             line.endsWith('/queues/tx-1/xps_cpus') ||
             line.endsWith('/queues/tx-1/xps_rxqs')) {
@@ -462,10 +498,26 @@ class KernelIndex {
               !f[2].split('/').skip(1).any(const {'', '.', '..'}.contains)
           ? f[2]
           : null;
-      final lookup = alias ?? node;
+      String? preciseRatio;
+      if (alias == null &&
+          node.startsWith('/sys/devices/virtual/bdi/') &&
+          const {
+            'min_ratio',
+            'min_bytes',
+            'max_ratio',
+            'max_bytes',
+          }.contains(name)) {
+        final sibling =
+            '${node.substring(0, node.lastIndexOf('/') + 1)}${name.substring(0, 3)}_ratio_fine';
+        if (fineRatios.contains(sibling)) preciseRatio = sibling;
+      }
+      final lookup = preciseRatio ?? alias ?? node;
       ControlRule? rule = exact[lookup];
       if (rule == null) {
-        for (final possible in [dynamicRules[name], dynamicRules['*']]) {
+        for (final possible in [
+          dynamicRules[preciseRatio == null ? name : lookup.split('/').last],
+          dynamicRules['*'],
+        ]) {
           if (possible == null) continue;
           for (final candidate in possible) {
             if (candidate.matches(lookup)) {
@@ -506,7 +558,9 @@ class KernelIndex {
       // The kernel creates autosuspend attributes even on devices whose
       // driver always returns EIO. Only the controls scan tests readability.
       if (rule != null &&
-          ((dataset == Dataset.qemu && scanned?.contains(line) != true) ||
+          ((dataset == Dataset.qemu &&
+                  preciseRatio == null &&
+                  scanned?.contains(line) != true) ||
               (dataset == Dataset.sys && name == 'autosuspend_delay_ms'))) {
         rule = null;
       }
@@ -516,6 +570,7 @@ class KernelIndex {
           name,
           f.first,
           alias: alias,
+          preciseRatio: rule == null ? null : preciseRatio,
           rule: rule,
           writable: mode & 0x92 != 0,
         ),

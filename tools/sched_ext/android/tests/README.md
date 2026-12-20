@@ -62,6 +62,15 @@ các mục nâng cao sau mỗi lần đổi bộ lập lịch. Xem `QA_UFS_ISOLA
 Có thể dùng `--accel hvf` trên máy Mac ARM64 có Hypervisor.framework.
 Khi đó QEMU chạy với CPU host. Mặc định vẫn là TCG với CPU max.
 
+Mốc `QA_BLOCK_PASS` dùng ổ loop0 trống và kiểm tra loop1 vẫn dùng
+`none`. Kernel cần hỗ trợ loop, diskseq, BFQ, mq-deadline, Kyber và ADIOS.
+Trong máy khách, bộ thử đổi lịch qua từng chế độ, đọc các mục được hỗ
+trợ, thử giới hạn BFQ, thời hạn ADIOS và từ chối chỉ số ổ sai.
+`QA_DEPTH_REJECTED` kiểm tra độ sâu và `async_depth` của mq-deadline
+được giữ nguyên. `QA_BDI_REBIND_PASS` thử gắn tệp RAM vào loop1 rồi
+từ chối lệnh dùng chỉ số ổ trước đó dù giá trị cũ vẫn khớp. Với
+`--ufs`, cả hai ổ đều phải từ chối đổi độ sâu hàng đợi SCSI.
+
 Mốc `QA_NETWORK_PASS` cần CONFIG_DUMMY, CONFIG_RPS và CONFIG_XPS.
 Trong máy khách, `qa-netdev` tạo giao diện dummy chưa bật với hai hàng
 đợi mỗi chiều. Bộ thử đọc, ghi và khôi phục 13 giá trị RPS, XPS, RFS,

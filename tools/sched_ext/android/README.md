@@ -39,8 +39,9 @@ chức năng mở cùng trình duyệt với nhóm tương ứng.
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
 đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có bit ghi**
 lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
-quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 1.983
-mục trong ảnh chụp QEMU. Nhấn **Tất cả nhóm** để xem số kết quả của
+quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 2.128
+mục trong ảnh chụp QEMU. Trong số này có 128 đường dẫn BDI dẫn đến
+trình chỉnh tỷ lệ chính xác trên cùng thiết bị. Nhấn **Tất cả nhóm** để xem số kết quả của
 từng nhóm theo từ khóa đang tìm. Chọn nhóm khác để giữ nguyên truy vấn.
 Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 **Đổi mục** để chuyển sang module đã build, Kconfig hoặc khai báo mã nguồn.
@@ -48,7 +49,7 @@ Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 Chọn **/sys → Lệnh SLUB** trên máy đã cấp root để thu hồi slab trống hoặc
 kiểm tra một cache. Mỗi lệnh cần xác nhận riêng. Kernel có thể từ chối
 kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫn lệnh thuộc
-273 cache. **Chưa hỗ trợ** lọc 3.578 tệp có bit đọc và ghi nhưng chưa có
+273 cache. **Chưa hỗ trợ** lọc 3.433 tệp có bit đọc và ghi nhưng chưa có
 trình chỉnh hay thao tác tương ứng. Chọn **Tất cả nhóm** để lọc theo
 loại tệp. Số bên cạnh mỗi nhóm được tính theo từ khóa tìm kiếm hiện tại.
 Chạm vào một đường dẫn để xem quyền và lý do app chỉ hiển thị thông tin.
@@ -57,6 +58,10 @@ Chạm vào một đường dẫn để xem quyền và lý do app chỉ hiển 
 và hàng đợi, sau đó chạm vào CPU hoặc hàng đợi nhận để tạo mặt nạ.
 Kiểm tra giá trị hiện tại và giá trị mới trước khi xác nhận. Bỏ chọn
 tất cả để xóa ánh xạ. RFS có hai bảng riêng cho hệ thống và hàng đợi nhận.
+
+**Lịch I/O.** Tìm `/queue/scheduler` rồi chọn đúng ổ. App liệt kê các lựa
+chọn được hỗ trợ trên ổ và quét lại sau khi đổi. Các thông số BFQ, ADIOS,
+Kyber và mq-deadline phụ thuộc vào bộ lập lịch đang chạy.
 
 **Ổ lưu trữ.** Chọn Tinh chỉnh rồi tìm `/sys/block/sdb/queue` để chỉ chỉnh
 ổ sdb, hoặc đổi tên ổ theo thiết bị đang dùng. Mỗi dòng hiển thị đường dẫn

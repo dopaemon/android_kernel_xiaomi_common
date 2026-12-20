@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **539 mẫu đường dẫn** thuộc 10 nhóm. Có 344 đường dẫn cố định, 90 mẫu chỉ dùng `#` cho chỉ số và 95 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **583 mẫu đường dẫn** thuộc 10 nhóm. Có 345 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 99 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -10,7 +10,7 @@
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 126 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Lưu trữ | 170 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 129 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
@@ -73,7 +73,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 - **TCP.** `tcp_rmem` và `tcp_wmem` dùng ba số byte cách nhau bằng dấu cách. Ba mức tối thiểu, mặc định, tối đa phải tăng dần hoặc bằng nhau. Giới hạn riêng của từng trường nằm trong cột thứ năm, ngăn cách bằng dấu phẩy.
 - **UKSM.** `eval_intervals` và `cpu_ratios` dùng bốn trường theo bốn cấp quét. Mỗi khoảng đánh giá từ 50 đến 60.000 ms. Mỗi tỷ lệ từ 1 đến 1.000 tính bằng 0,01% CPU hoặc `MAX/n` với n thuộc 1, 2, 4, 5, 10. Những số chia này cho phép đọc lại đúng sau khi [driver UKSM](../../../mm/uksm.c#L5319) quy đổi. Thời gian nghỉ có thể thay đổi trong lúc UKSM tự điều chỉnh.
 - **ARP và NDP.** Ghi một tham số cho một giao diện có thể ngắt kế thừa từ `default` đến khi giao diện được tạo lại, kể cả khi khôi phục số cũ. Thay đổi `default` có thể áp dụng cho nhiều giao diện. Xem [neigh_proc_update](../../../net/core/neighbour.c#L3572).
-- **Bộ nhớ đệm ghi.** Với BDI, 10.000 ppm tương đương 1%. Kernel kiểm tra tổng tỷ lệ tối thiểu của các thiết bị. Độ sâu hàng đợi loop chỉ được chỉnh khi bộ lập lịch I/O là `none` để tránh đặt lại tham số của bộ lập lịch khác.
+- **Bộ nhớ đệm ghi.** Với BDI, 10.000 ppm tương đương 1%. Kernel kiểm tra tổng tỷ lệ tối thiểu của các thiết bị. Độ sâu hàng đợi chỉ được chỉnh khi bộ lập lịch I/O là `none` để tránh đặt lại tham số của bộ lập lịch khác.
 - **Tự ngủ.** [Driver nguồn](../../../drivers/base/power/sysfs.c#L182) có thể trả lỗi dù tệp tồn tại. Giá trị −1 ngăn thiết bị tự ngủ. Trong ảnh QEMU, chỉ 1 trong 209 đường dẫn cho đọc.
 - **UCLAMP.** Hai giới hạn toàn hệ thống nằm trong khoảng 0 đến 1024. Khi giảm cả hai, hạ giới hạn min trước. Khi tăng cả hai, tăng max trước. Khôi phục giá trị cũ không tắt cơ chế theo dõi UCLAMP đã kích hoạt. Xem [sched/core.c](../../../kernel/sched/core.c#L1900).
 - **CPU idle.** Chỉ bộ điều phối có trong `available_governors` mới được chọn. Độ trễ đánh thức 0 bỏ giới hạn của CPU tương ứng. Giá trị `n/a` không thể chỉnh bằng quy tắc số.
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 539 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 583 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,8 +142,8 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 539 mẫu cho thấy 477 mẫu có đường dẫn tương ứng.
-51 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 583 mẫu cho thấy 479 mẫu có đường dẫn tương ứng.
+95 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
@@ -219,3 +219,33 @@ hãy quét lại. Các lần kiểm tra không khóa giao diện trong kernel.
   lắng nghe có thể làm chậm kết nối. IPv4 có thêm thời gian giữ ánh xạ
   `locktime`. Đơn vị cs bằng 10 ms. App chỉ cung cấp các mức đổi được
   chính xác ở HZ=250. Xem [neighbour.c](../../../net/core/neighbour.c#L3749).
+
+## Lịch I/O theo ổ
+
+Chọn `scheduler` của ổ loop, SCSI hoặc eMMC. App chỉ hiển thị các bộ lập
+lịch vừa đọc được trên ổ và có trong danh mục. Sau khi đổi, app quét lại
+để cập nhật các mục trong `iosched`. Việc đổi có thể làm mất tinh chỉnh
+của bộ lập lịch trước. App so sánh đường dẫn và `diskseq` trước khi ghi
+để phát hiện ổ đã bị thay thế. Thao tác này không khóa ổ trong kernel.
+
+- **Độ sâu hàng đợi** chỉ chỉnh trên loop và eMMC khi dùng `none`.
+  Với SCSI, các ổ có thể dùng chung tài nguyên của bộ điều khiển nên
+  app chỉ hiển thị thông tin. Driver còn kiểm tra số
+  thẻ dự trữ và giới hạn của thiết bị. [Hàm đổi độ sâu](../../../block/blk-mq.c#L4864)
+  có thể tạm dừng I/O.
+- **BFQ** yêu cầu đặt `slice_idle_us` từ 8.000 µs trước khi bật
+  `strict_guarantees` để [driver](../../../block/bfq-iosched.c#L7585)
+  không tự tăng thời gian chờ. Tắt tùy chọn không đặt lại thời gian chờ.
+- **ADIOS** có thời hạn riêng cho đọc, ghi và discard theo nano giây.
+  Đổi một thời hạn [đặt lại mô hình độ trễ](../../../block/adios.c#L1678)
+  của thao tác tương ứng. Ghi lại con số cũ không khôi phục dữ liệu đã học.
+- **Kiểm tra phương tiện lưu trữ** dùng `events_dfl_poll_msecs` cho các ổ
+  dùng chu kỳ mặc định và hỗ trợ kiểm tra định kỳ. 0 tắt bộ hẹn giờ chung.
+  Tệp `events_poll_msecs` của một ổ vẫn có thể xuất hiện dù ghi bị từ chối.
+- **Giới hạn BDI** có thể biểu diễn dưới dạng phần trăm nguyên, số byte
+  hoặc ppm. Các mục `min_ratio` và `min_bytes` mở `min_ratio_fine` của
+  cùng thiết bị. Hai mục tối đa cũng dùng `max_ratio_fine`. Chỉ tạo liên
+  kết khi có mục chính xác với cả bit đọc lẫn ghi. App chỉ ghi theo ppm.
+  Với thiết bị khối, app kiểm tra liên kết BDI và đối chiếu `diskseq`
+  của ổ gốc để từ chối ghi khi ổ đã thay đổi.
+  Giá trị byte phụ thuộc [ngưỡng ghi hiện tại](../../../mm/page-writeback.c#L695).
