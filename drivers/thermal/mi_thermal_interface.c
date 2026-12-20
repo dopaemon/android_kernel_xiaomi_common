@@ -27,7 +27,7 @@
 static struct drm_panel *prim_panel;
 #endif
 #define BOOST_BUFFER_SIZE 128
-#define BOARD__BUFFER_SIZE 128
+#define BOARD_TEMP_SIZE 128
 struct mi_thermal_device {
 	struct device *dev;
 	const struct class *class;
@@ -85,13 +85,14 @@ static atomic_t modem_rate = ATOMIC_INIT(0);
 static atomic_t modem_level = ATOMIC_INIT(0);
 static char boost_buf[128];
 const char *board_sensor;
-static char board_sensor_temp[128];
-static char board_sensor_second_temp[128];
-static char board_sensor_other_temp[128];
-static char ambient_sensor_temp[128];
+static DEFINE_MUTEX(sensor_temp_lock);
+static char board_sensor_temp[BOARD_TEMP_SIZE];
+static char board_sensor_second_temp[BOARD_TEMP_SIZE];
+static char board_sensor_other_temp[BOARD_TEMP_SIZE];
+static char ambient_sensor_temp[BOARD_TEMP_SIZE];
 const char *ambient_sensor;
 #ifdef CONFIG_HAVE_CHARGE_TEMP
-static char board_sensor_charge_temp[128];
+static char board_sensor_charge_temp[BOARD_TEMP_SIZE];
 #endif
 static LIST_HEAD(cpufreq_dev_list);
 static DEFINE_MUTEX(cpufreq_list_lock);
@@ -383,29 +384,43 @@ static ssize_t thermal_board_sensor_show(struct device *dev,
 
 static DEVICE_ATTR(board_sensor, 0664, thermal_board_sensor_show, NULL);
 
-static ssize_t thermal_board_sensor_temp_show(struct device *dev,
-					      struct device_attribute *attr,
-					      char *buf)
+static ssize_t sensor_temp_show(struct device *dev, struct device_attribute *attr,
+				char *buf)
 {
-	return sysfs_emit(buf, "%s\n", board_sensor_temp);
+	struct dev_ext_attribute *temp = container_of(attr, struct dev_ext_attribute, attr);
+
+	guard(mutex)(&sensor_temp_lock);
+	return sysfs_emit(buf, "%s\n", (char *)temp->var);
 }
 
-static ssize_t thermal_board_sensor_temp_store(struct device *dev,
-					       struct device_attribute *attr,
-					       const char *buf, size_t len)
+static ssize_t sensor_temp_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t len)
 {
+	struct dev_ext_attribute *temp = container_of(attr, struct dev_ext_attribute, attr);
 	size_t n = strcspn(buf, "\r\n");
 
-	if (!n || n >= sizeof(board_sensor_temp))
+	if (!n || n >= BOARD_TEMP_SIZE)
 		return -EINVAL;
-	memcpy(board_sensor_temp, buf, n);
-	board_sensor_temp[n] = '\0';
-
+	guard(mutex)(&sensor_temp_lock);
+	memcpy(temp->var, buf, n);
+	((char *)temp->var)[n] = '\0';
 	return len;
 }
 
-static DEVICE_ATTR(board_sensor_temp, 0664, thermal_board_sensor_temp_show,
-		   thermal_board_sensor_temp_store);
+#define MI_TEMP_ATTR(_name) \
+	static struct dev_ext_attribute dev_attr_##_name = { \
+		.attr = __ATTR(_name, 0664, sensor_temp_show, sensor_temp_store), \
+		.var = _name, \
+	}
+
+MI_TEMP_ATTR(board_sensor_temp);
+MI_TEMP_ATTR(board_sensor_second_temp);
+MI_TEMP_ATTR(board_sensor_other_temp);
+MI_TEMP_ATTR(ambient_sensor_temp);
+#ifdef CONFIG_HAVE_CHARGE_TEMP
+MI_TEMP_ATTR(board_sensor_charge_temp);
+#endif
+
 static ssize_t thermal_modem_rate_show(struct device *dev,
 				       struct device_attribute *attr, char *buf)
 {
@@ -445,47 +460,6 @@ static ssize_t thermal_modem_level_store(struct device *dev,
 
 static DEVICE_ATTR(modem_level, 0664, thermal_modem_level_show,
 		   thermal_modem_level_store);
-static ssize_t
-thermal_board_sensor_second_temp_show(struct device *dev,
-				      struct device_attribute *attr, char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, board_sensor_second_temp);
-}
-
-static ssize_t
-thermal_board_sensor_second_temp_store(struct device *dev,
-				       struct device_attribute *attr,
-				       const char *buf, size_t len)
-{
-	snprintf(board_sensor_second_temp, BOARD__BUFFER_SIZE, buf);
-
-	return len;
-}
-
-static DEVICE_ATTR(board_sensor_second_temp, 0664,
-		   thermal_board_sensor_second_temp_show,
-		   thermal_board_sensor_second_temp_store);
-
-static ssize_t
-thermal_board_sensor_other_temp_show(struct device *dev,
-				     struct device_attribute *attr, char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, board_sensor_other_temp);
-}
-
-static ssize_t
-thermal_board_sensor_other_temp_store(struct device *dev,
-				      struct device_attribute *attr,
-				      const char *buf, size_t len)
-{
-	snprintf(board_sensor_other_temp, BOARD__BUFFER_SIZE, buf);
-
-	return len;
-}
-
-static DEVICE_ATTR(board_sensor_other_temp, 0664,
-		   thermal_board_sensor_other_temp_show,
-		   thermal_board_sensor_other_temp_store);
 
 static ssize_t thermal_ambient_sensor_show(struct device *dev,
 					   struct device_attribute *attr,
@@ -495,46 +469,6 @@ static ssize_t thermal_ambient_sensor_show(struct device *dev,
 }
 
 static DEVICE_ATTR(ambient_sensor, 0664, thermal_ambient_sensor_show, NULL);
-static ssize_t thermal_ambient_sensor_temp_show(struct device *dev,
-						struct device_attribute *attr,
-						char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, ambient_sensor_temp);
-}
-
-static ssize_t thermal_ambient_sensor_temp_store(struct device *dev,
-						 struct device_attribute *attr,
-						 const char *buf, size_t len)
-{
-	snprintf(ambient_sensor_temp, BOARD__BUFFER_SIZE, buf);
-
-	return len;
-}
-
-static DEVICE_ATTR(ambient_sensor_temp, 0664, thermal_ambient_sensor_temp_show,
-		   thermal_ambient_sensor_temp_store);
-#ifdef CONFIG_HAVE_CHARGE_TEMP
-static ssize_t
-thermal_board_sensor_charge_temp_show(struct device *dev,
-				      struct device_attribute *attr, char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, board_sensor_charge_temp);
-}
-
-static ssize_t
-thermal_board_sensor_charge_temp_store(struct device *dev,
-				       struct device_attribute *attr,
-				       const char *buf, size_t len)
-{
-	snprintf(board_sensor_charge_temp, BOARD__BUFFER_SIZE, buf);
-
-	return len;
-}
-
-static DEVICE_ATTR(board_sensor_charge_temp, 0664,
-		   thermal_board_sensor_charge_temp_show,
-		   thermal_board_sensor_charge_temp_store);
-#endif
 
 static ssize_t thermal_modem_limit_show(struct device *dev,
 					struct device_attribute *attr,
@@ -784,9 +718,9 @@ static struct attribute *mi_thermal_dev_attr_group[] = {
 	&dev_attr_screen_state.attr,
 	&dev_attr_boost.attr,
 	&dev_attr_board_sensor.attr,
-	&dev_attr_board_sensor_temp.attr,
-	&dev_attr_board_sensor_second_temp.attr,
-	&dev_attr_board_sensor_other_temp.attr,
+	&dev_attr_board_sensor_temp.attr.attr,
+	&dev_attr_board_sensor_second_temp.attr.attr,
+	&dev_attr_board_sensor_other_temp.attr.attr,
 	&dev_attr_balance_mode.attr,
 	&dev_attr_modem_limit.attr,
 	&dev_attr_wifi_limit.attr,
@@ -799,9 +733,9 @@ static struct attribute *mi_thermal_dev_attr_group[] = {
 	&dev_attr_modem_rate.attr,
 	&dev_attr_modem_level.attr,
 	&dev_attr_ambient_sensor.attr,
-	&dev_attr_ambient_sensor_temp.attr,
+	&dev_attr_ambient_sensor_temp.attr.attr,
 #ifdef CONFIG_HAVE_CHARGE_TEMP
-	&dev_attr_board_sensor_charge_temp.attr,
+	&dev_attr_board_sensor_charge_temp.attr.attr,
 #endif
 #ifdef CONFIG_MI_THERMAL_MULTI_CHARGE
 	&dev_attr_charger_temp.attr,
@@ -863,9 +797,9 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		pr_debug("%s: %s, screen_light = %d, %s\n", __func__,
+		pr_debug("%s: %s, screen_light = %d\n", __func__,
 		       get_screen_state_name(notification->notif_type),
-		       screen_light, board_sensor_temp);
+		       screen_light);
 	}
 #if IS_ENABLED(CONFIG_HAVE_MULTI_SCREEN)
 	else if (tag == PANEL_EVENT_NOTIFICATION_SECONDARY) {
@@ -882,19 +816,19 @@ screen_state_for_thermal_callback(enum panel_event_notifier_tag tag,
 		default:
 			return;
 		}
-		pr_debug("%s: %s, sencondery_screen_light = %d, %s\n", __func__,
+		pr_debug("%s: %s, secondary_screen_light = %d\n", __func__,
 		       get_screen_state_name(notification->notif_type),
-		       screen_light, board_sensor_temp);
+		       screen_light);
 	}
 #endif
 	if (screen_light) {
 		screen_state = 1;
-		pr_debug("%s: screen_light = %d, so screen_state = %d, %s\n",
-		       __func__, screen_light, screen_state, board_sensor_temp);
+		pr_debug("%s: screen_light = %d, so screen_state = %d\n",
+		       __func__, screen_light, screen_state);
 	} else {
 		screen_state = 0;
-		pr_debug("%s: screen_light = %d, so screen_state = %d, %s\n",
-		       __func__, screen_light, screen_state, board_sensor_temp);
+		pr_debug("%s: screen_light = %d, so screen_state = %d\n",
+		       __func__, screen_light, screen_state);
 	}
 	if (mi_thermal_dev.dev && screen_last_status != screen_state) {
 		sysfs_notify(&mi_thermal_dev.dev->kobj, NULL, "screen_state");
