@@ -296,6 +296,8 @@ static struct zram_pp_ctl *init_pp_ctl(void)
 
 	init_completion(&ctl->all_done);
 	atomic_set(&ctl->num_pp_slots, 0);
+	atomic_set(&ctl->written, 0);
+	atomic_set(&ctl->error, 0);
 	for (idx = 0; idx < NUM_PP_BUCKETS; idx++)
 		INIT_LIST_HEAD(&ctl->pp_buckets[idx]);
 	return ctl;
@@ -772,83 +774,86 @@ static void read_from_bdev_async(struct zram *zram, struct page *page,
 	submit_bio(bio);
 }
 
+/*
+ * Account issued physical writes, including writes invalidated by a racing
+ * access. The device budget is expressed in 4 KiB units, even on 16 KiB
+ * kernels. Never let completions debit a newly installed budget.
+ */
+static bool zram_charge_write(struct zram *zram)
+{
+	const unsigned long units = PAGE_SIZE >> 12;
+
+	guard(spinlock)(&zram->wb_limit_lock);
+	if (!zram->wb_limit_enable)
+		return true;
+	if (zram->bd_wb_limit < units)
+		return false;
+	zram->bd_wb_limit -= units;
+	return true;
+}
+
 static int zram_writeback_slots(struct zram *zram, struct zram_pp_ctl *ctl)
 {
-    unsigned long blk_idx = 0;
-    struct zram_pp_slot *pps;
-    int ret = 0;
-    u32 index;
-    int nr_pps = atomic_read(&ctl->num_pp_slots);
-    int bucket = NUM_PP_BUCKETS - 1;
+	unsigned long blk_idx = 0;
+	struct zram_pp_slot *pps;
+	int nr_pps = atomic_read(&ctl->num_pp_slots);
+	int bucket = NUM_PP_BUCKETS - 1;
+	int ret = 0;
 
-    if (!nr_pps)
-        return 0;
+	if (!nr_pps)
+		return 0;
 
-    while ((pps = select_pp_slot(ctl, &bucket))) {
-        struct zram_wb_request *req;
-        struct page *page;
+	while ((pps = select_pp_slot(ctl, &bucket))) {
+		struct zram_wb_request *req;
+		struct page *page;
+		u32 index = pps->index;
 
-        spin_lock(&zram->wb_limit_lock);
-        if (zram->wb_limit_enable && !zram->bd_wb_limit) {
-            spin_unlock(&zram->wb_limit_lock);
-            ret = -EIO;
-            break;
-        }
-        spin_unlock(&zram->wb_limit_lock);
+		if (!blk_idx) {
+			blk_idx = alloc_block_bdev(zram);
+			if (!blk_idx) {
+				ret = -ENOSPC;
+				break;
+			}
+		}
 
-        if (!blk_idx) {
-            blk_idx = alloc_block_bdev(zram);
-            if (!blk_idx) {
-                ret = -ENOSPC;
-                break;
-            }
-        }
+		req = alloc_wb_request(zram, pps, ctl, blk_idx);
+		if (IS_ERR(req)) {
+			ret = PTR_ERR(req);
+			break;
+		}
+		page = bio_first_page_all(req->bio);
+		zram_slot_lock(zram, index);
+		if (!zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
+		    zram_test_flag(zram, index, ZRAM_WB)) {
+			zram_slot_unlock(zram, index);
+			release_pp_slot(zram, pps);
+			free_wb_request(req);
+			cond_resched();
+			continue;
+		}
 
-        req = alloc_wb_request(zram, pps, ctl, blk_idx);
-        if (IS_ERR(req)) {
-            ret = PTR_ERR(req);
-            break;
-        }
-        page = bio_first_page_all(req->bio);
+		ret = zram_read_from_zspool(zram, page, index);
+		zram_slot_unlock(zram, index);
+		if (ret || !zram_charge_write(zram)) {
+			free_wb_request(req);
+			ret = ret ?: -EIO;
+			break;
+		}
 
-        index = pps->index;
-        zram_slot_lock(zram, index);
-        /* Access or replacement invalidates a slot selected by the scan. */
-        if (!zram_test_flag(zram, index, ZRAM_PP_SLOT) ||
-            zram_test_flag(zram, index, ZRAM_WB))
-            goto next;
-        ret = zram_read_from_zspool(zram, page, index);
-        if (unlikely(ret)) {
-            zram_slot_unlock(zram, index);
-            free_wb_request(req);
-            break;
-        }
-        zram_slot_unlock(zram, index);
+		nr_pps--;
+		remove_pp_slot_from_ctl(pps);
+		blk_idx = 0;
+		submit_bio(req->bio);
+	}
 
-        nr_pps--;
-        remove_pp_slot_from_ctl(pps);
-        blk_idx = 0;
-        submit_bio(req->bio);
-        continue;
+	if (blk_idx)
+		free_block_bdev(zram, blk_idx);
 
-next:
-        zram_slot_unlock(zram, index);
-        release_pp_slot(zram, pps);
-        free_wb_request(req);
+	if (nr_pps && atomic_sub_and_test(nr_pps, &ctl->num_pp_slots))
+		complete(&ctl->all_done);
+	wait_for_completion(&ctl->all_done);
 
-        cond_resched();
-    }
-
-    if (blk_idx)
-        free_block_bdev(zram, blk_idx);
-
-    if (nr_pps && atomic_sub_and_test(nr_pps, &ctl->num_pp_slots))
-        complete(&ctl->all_done);
-
-    /* wait until all async bios completed */
-    wait_for_completion(&ctl->all_done);
-
-    return ret;
+	return ret ?: atomic_read(&ctl->error);
 }
 
 #define PAGE_WRITEBACK			0
@@ -3378,15 +3383,10 @@ static unsigned long zram_shrinker_scan(struct shrinker *shrinker, struct shrink
 	/* num_pp_slots drops to zero once writeback has completed */
 	collected = atomic_read(&ctl->num_pp_slots);
 	if (collected > 0) {
-		int writeback_result = zram_writeback_slots(zram, ctl);
-		
-		if (writeback_result) {
+		if (zram_writeback_slots(zram, ctl))
 			atomic64_inc(&zram->stats.reject_reclaim_fail);
-		} else {
-			// 成功回写了所有页面
-			pages_written = collected;
-			atomic64_add(pages_written, &zram->stats.written_back_pages);
-		}
+		pages_written = atomic_read(&ctl->written);
+		atomic64_add(pages_written, &zram->stats.written_back_pages);
 	}
 
 	release_pp_ctl(zram, ctl);

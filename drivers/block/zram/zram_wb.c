@@ -71,8 +71,10 @@ static void complete_wb_request(struct zram_wb_request *req)
 	unsigned long blk_idx = req->blk_idx;
 	struct bio *bio = req->bio;
 
-	if (bio->bi_status)
+	if (bio->bi_status) {
+		atomic_set(&ctl->error, blk_status_to_errno(bio->bi_status));
 		goto out_err;
+	}
 
 	atomic64_inc(&zram->stats.bd_writes);
 	zram_slot_lock(zram, index);
@@ -96,10 +98,7 @@ static void complete_wb_request(struct zram_wb_request *req)
 	atomic64_inc(&zram->stats.pages_stored);
 	zram_slot_unlock(zram, index);
 
-	spin_lock(&zram->wb_limit_lock);
-	if (zram->wb_limit_enable && zram->bd_wb_limit > 0)
-		zram->bd_wb_limit -=  1UL << (PAGE_SHIFT - 12);
-	spin_unlock(&zram->wb_limit_lock);
+	atomic_inc(&ctl->written);
 
 	/* zram_free_page() already cleared PP_SLOT under the slot lock. */
 	kfree(pps);
