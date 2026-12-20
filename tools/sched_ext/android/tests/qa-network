@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Sourced by PID 1 in an isolated guest. dctest0 is down and has no peers.
+[ "$$" = 1 ] && [ -x /qa-netdev ] || exit 1
+net=/sys/devices/virtual/net/dctest0
+test -d "$net/queues/tx-1"
+test -d "$net/queues/rx-1"
+explore scan controls > /tmp/qa-network
+network_write() {
+    case "$1" in
+        /proc/sys/net/core/*) explore write "$@" ;;
+        *) explore write "$@" "ifindex=$net_id" ;;
+    esac
+}
+net_id=$($b cat "$net/ifindex")
+expect_rejected() {
+    if network_write "$1" "$2" "$3" >/tmp/qa-dump; then exit 1; fi
+    expect_line "DC_ERROR=$4"
+}
+net_restore() {
+    $b grep -Fq "$1" /tmp/qa-network
+    explore read "$1" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    expect_rejected "$1" "$3" "$3" stale
+    network_write "$1" "$3" "$2" >/tmp/qa-dump
+    expect_line "DC_VALUE=$3"
+    network_write "$1" "$2" "$3" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    echo "QA_NETWORK_RESTORED $1"
+}
+# Same target name, identical initial value and queues, but a stale ifindex.
+for path in "$net/queues/tx-0/xps_cpus" "$net/queues/rx-0/rps_flow_cnt" /proc/sys/net/ipv4/neigh/dctest0/app_solicit; do
+    explore read "$path" >/tmp/qa-dump
+    expect_line DC_VALUE=0
+    expect_line "DC_IFINDEX=$net_id"
+    for pin in "" "ifindex=$((net_id+1))"; do
+        if explore write "$path" 1 0 "$pin" >/tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=changed_target
+        explore read "$path" >/tmp/qa-dump
+        expect_line DC_VALUE=0
+    done
+done
+if [ "$($b cat /sys/devices/system/cpu/isolated)" = 1 ]; then
+    default_mask=/proc/sys/net/core/rps_default_mask
+    network_write "$default_mask" 1 0 >/tmp/qa-dump
+    expect_rejected "$default_mask" 2 1 mask_changed
+    explore read "$default_mask" >/tmp/qa-dump
+    expect_line DC_VALUE=1
+    network_write "$default_mask" 0 1 >/tmp/qa-dump
+    echo QA_RPS_ISOLATION_PASS
+fi
+for path in /proc/sys/net/core/rps_default_mask "$net/queues/rx-1/rps_cpus" "$net/queues/tx-0/xps_cpus" "$net/queues/tx-1/xps_rxqs"; do
+    explore read "$path" >/tmp/qa-dump
+    $b cp /tmp/qa-dump /tmp/net-choices
+    case "$path" in
+        */xps_rxqs) expect_line DC_CHOICES=0,1 ;;
+        *) $b grep -Eq '^DC_CHOICES=0(,|$)' /tmp/qa-dump ;;
+    esac
+    for bad in 01 -1 0x1 A 100000000 '1 2' '1,0'; do
+        expect_rejected "$path" "$bad" 0 invalid
+    done
+    choices=$($b sed -n 's/^DC_CHOICES=//p' /tmp/net-choices)
+    case ",$choices," in
+        *,31,*) net_restore "$path" 0 80000000 ;;
+        *) expect_rejected "$path" 80000000 0 mask_changed ;;
+    esac
+    net_restore "$path" 0 1
+done
+expect_rejected "$net/queues/tx-0/xps_rxqs" 4 0 mask_changed
+for path in "$net/queues/rx-1/rps_flow_cnt" /proc/sys/net/core/rps_sock_flow_entries; do
+    expect_rejected "$path" 999 0 invalid
+    net_restore "$path" 0 1024
+done
+for path in "$net/queues/rx-1/xps_cpus" "$net/queues/tx-0/rps_cpus" "$net/queues/tx-1/tx_maxrate" \
+        /sys/devices/virtual/net/lo/queues/tx-0/xps_rxqs /proc/sys/net/ipv6/neigh/dctest0/locktime; do
+    if explore read "$path" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+done
+for proto in ipv4 ipv6; do
+    n=/proc/sys/net/$proto/neigh/dctest0
+    net_restore "$n/proxy_qlen" 64 32
+    net_restore "$n/proxy_delay" 80 40
+    net_restore "$n/app_solicit" 0 1
+    expect_rejected "$n/proxy_delay" 51 80 invalid
+done
+net_restore /proc/sys/net/ipv4/neigh/dctest0/locktime 100 120

@@ -61,14 +61,18 @@ class Demo extends Console {
     );
   }
 
+  List<int> choices = const [];
   @override
-  Future<String> readNode(String path, {String? target}) async =>
-      readings[path] ??
-      (path.endsWith('_time_ms')
-          ? '10000'
-          : path.endsWith('/tcp_rmem')
-          ? '4096 131072 6291456'
-          : '1');
+  Future<NodeReading> readNode(String path, {String? target}) async =>
+      NodeReading(
+        readings[path] ??
+            (path.endsWith('_time_ms')
+                ? '10000'
+                : path.endsWith('/tcp_rmem')
+                ? '4096 131072 6291456'
+                : '1'),
+        choices,
+      );
   @override
   Future<String> changeNode(
     String path,
@@ -244,7 +248,10 @@ void main() {
         true,
       );
       expect(rule.matches('${rule.path}x'), false);
-      if (rule.vector) {
+      if (rule.mask) {
+        expect(rule.accepts('ffffffff'), isTrue);
+        expect(rule.accepts('100000000'), isFalse);
+      } else if (rule.vector) {
         expect(rule.accepts('1 2'), false);
       } else if (rule.numeric) {
         final bounds = rule.spec.split(':').map(int.parse).toList();
@@ -493,6 +500,222 @@ void main() {
     },
   );
 
+  testWidgets(
+    'queue write stays pinned to the interface seen before confirmation',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      const path = '/sys/devices/virtual/net/dummy0/queues/tx-1/xps_cpus';
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$path';
+      addTearDown(c.dispose);
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <List<String>>[];
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        if (args.first == 'write') {
+          return {'error': 'changed_target', 'data': {}};
+        }
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': '1',
+            'DC_IFINDEX': '17',
+            'DC_CHOICES': '0,2,3',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(path));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mask-1')), findsNothing);
+      await tester.tap(find.byKey(const Key('mask-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0x1 → 0x5'), findsOneWidget);
+      expect(calls, [
+        ['read', path],
+      ]);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(calls.last, ['write', path, '5', '1', 'ifindex=17']);
+      expect(find.text('Quét lại'), findsOneWidget);
+      expect(find.byKey(const Key('mask-2')), findsNothing);
+    },
+  );
+
+  test('masks require canonical hex and a complete, bounded list', () {
+    final r = catalog.rules.firstWhere((r) => r.mask);
+    for (final s in ['0', '3', 'a', '80000000', 'ffffffff']) {
+      expect(r.accepts(s), true);
+    }
+    for (final s in [
+      '',
+      '00',
+      'aF',
+      '-1',
+      '0x1',
+      ' 1',
+      '1,0',
+      'ff\n',
+      '100000000',
+    ]) {
+      expect(r.accepts(s), false);
+    }
+    for (final ids in [
+      <int>[],
+      [0, 0],
+      [-1],
+      [32],
+    ]) {
+      expect(NodeReading('0', ids).allows('0'), false);
+    }
+    const sparse = NodeReading('0', [0, 3, 31]);
+    expect(sparse.allows('80000009'), true);
+    expect(sparse.allows('f'), false);
+  });
+
+  test('steering matches real network queues with the expected direction', () {
+    const dev = '/sys/devices/platform/soc/0:0.1/net/wlan0';
+    const q = '$dev/queues';
+    const valid = [
+      '$q/tx-0/xps_cpus',
+      '$q/tx-1/xps_cpus',
+      '$q/tx-1/xps_rxqs',
+      '$q/rx-1/rps_cpus',
+      '$q/rx-0/rps_flow_cnt',
+    ];
+    final items = KernelIndex.parseLive((
+      Dataset.sys,
+      [
+        ...valid,
+        '$dev/ifindex',
+        '$dev/uevent',
+        '$q/tx-10/rps_cpus',
+        '$q/rx-0/xps_rxqs',
+        '$q/tx-1/tx_maxrate',
+        '$q/tx-0x/xps_cpus',
+        '$q/rx-1/extra/rps_cpus',
+        '$q/rx-1/rps_cpus/other',
+        '/sys/devices/virtual/net/lo/uevent',
+        '/sys/devices/virtual/net/lo/ifindex',
+        '/sys/devices/virtual/net/lo/queues/tx-0/xps_cpus',
+        '/sys/devices/virtual/net/bad/queues/rx-0/rps_cpus',
+      ].map((p) => '644\t$p').join('\n'),
+      catalog.rules,
+    ));
+    expect(
+      items.where((r) => r.hasEditor).map((r) => r.name),
+      unorderedEquals(valid),
+    );
+    expect(
+      items.singleWhere((r) => r.name == valid[3]).queueLabel,
+      'wlan0 · rx-1',
+    );
+  });
+
+  test('EXT4 uses raw ticks and bounded log bursts', () {
+    for (final k in ['err', 'warning', 'msg']) {
+      for (final interval in [true, false]) {
+        final leaf = '${k}_ratelimit_${interval ? "interval_ms" : "burst"}';
+        final r = catalog.rules.singleWhere(
+          (r) => r.matches('/sys/fs/ext4/dm-2/$leaf'),
+        );
+        expect(r.matches('/sys/fs/ext4/features/$leaf'), false);
+        expect(r.matches('/sys/fs/ext4/dm-2/sub/$leaf'), false);
+        expect(r.unit, interval ? 'jiffies' : '');
+        expect(r.accepts(interval ? '1250' : '10'), true);
+        expect(r.accepts('0'), false);
+        expect(r.accepts('010'), false);
+      }
+    }
+  });
+
+  Future<Demo> openNode(
+    WidgetTester tester,
+    String path,
+    String value,
+    bool vi, [
+    List<int> choices = const [],
+  ]) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 690);
+    addTearDown(tester.view.reset);
+    final c = Demo()
+      ..vi = vi
+      ..root = true
+      ..choices = choices;
+    addTearDown(c.dispose);
+    c.readings[path] = value;
+    c.results[Dataset.controls] = Future.value(
+      ScanResult(
+        KernelIndex.parseLive((Dataset.controls, '644\t$path', catalog.rules)),
+        false,
+      ),
+    );
+    await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(path));
+    await tester.pumpAndSettle();
+    return c;
+  }
+
+  for (final vi in [true, false]) {
+    for (final rx in [true, false]) {
+      testWidgets(
+        'sparse ${rx ? "RX" : "CPU"} chips confirm correct bitmap vi=$vi',
+        (tester) async {
+          final path =
+              '/sys/devices/virtual/net/test0/queues/tx-0/${rx ? "xps_rxqs" : "xps_cpus"}';
+          final c = await openNode(tester, path, '1', vi, [0, 2, 3, 5, 7, 31]);
+          expect(find.text(rx ? 'RX 2' : 'CPU 2'), findsOneWidget);
+          expect(find.byKey(const Key('mask-1')), findsNothing);
+          await tester.tap(find.byKey(const Key('mask-0')));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(vi ? 'Tắt ánh xạ' : 'Mapping off'),
+            findsOneWidget,
+          );
+          for (final i in [3, 31]) {
+            final chip = find.byKey(Key('mask-$i'));
+            await tester.ensureVisible(chip);
+            await tester.tap(chip);
+            await tester.pumpAndSettle();
+          }
+          expect(find.textContaining('0x80000008'), findsOneWidget);
+          await tester.ensureVisible(find.text('apply'));
+          await tester.tap(find.text('apply'));
+          await tester.pumpAndSettle();
+          expect(c.changes, isEmpty);
+          await tester.tap(find.text('apply').last);
+          await tester.pumpAndSettle();
+          expect(c.changes.single, [path, '80000008', '1']);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+    testWidgets('EXT4 tick conversion vi=$vi', (tester) async {
+      await openNode(
+        tester,
+        '/sys/fs/ext4/dm-2/err_ratelimit_interval_ms',
+        '1250',
+        vi,
+      );
+      expect(find.textContaining('HZ=250'), findsOneWidget);
+      expect(find.textContaining(vi ? '5 giây' : '5 seconds'), findsOneWidget);
+    });
+  }
+  testWidgets('a mask without online IDs cannot be applied', (tester) async {
+    await openNode(tester, '/proc/sys/net/core/rps_default_mask', '0', true);
+    expect(find.text('apply'), findsNothing);
+    expect(find.byType(FilterChip), findsNothing);
+  });
   test('queue templates only match TX queues with netdev and BQL evidence', () {
     const dev = '/sys/devices/platform/soc/0:0.1/net/wlan0';
     const q = '$dev/queues/tx-10/byte_queue_limits';
@@ -680,13 +903,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1857);
+    expect(editable, 1983);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3704,
+      'metadata': 3578,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -765,12 +988,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('metadata-group')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sysctl mạng  ·  1768'));
+    await tester.tap(find.text('Sysctl mạng  ·  1668'));
     await tester.pumpAndSettle();
-    expect(find.text('1768 / 17779'), findsOneWidget);
+    expect(find.text('1668 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('1857 / 17779'), findsOneWidget);
+    expect(find.text('1983 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);

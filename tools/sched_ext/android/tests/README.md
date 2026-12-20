@@ -62,6 +62,15 @@ các mục nâng cao sau mỗi lần đổi bộ lập lịch. Xem `QA_UFS_ISOLA
 Có thể dùng `--accel hvf` trên máy Mac ARM64 có Hypervisor.framework.
 Khi đó QEMU chạy với CPU host. Mặc định vẫn là TCG với CPU max.
 
+Mốc `QA_NETWORK_PASS` cần CONFIG_DUMMY, CONFIG_RPS và CONFIG_XPS.
+Trong máy khách, `qa-netdev` tạo giao diện dummy chưa bật với hai hàng
+đợi mỗi chiều. Bộ thử đọc, ghi và khôi phục 13 giá trị RPS, XPS, RFS,
+ARP và NDP, đồng thời kiểm tra trường hợp sai chiều, sai bit, sai định
+dạng, chỉ số giao diện và giá trị cũ đã thay đổi. Không phát lưu lượng hay
+đo thông lượng. Với `--isolate-cpu1` và ít nhất hai CPU, kernel khởi động
+cùng `isolcpus=1`. Mốc `QA_RPS_ISOLATION_PASS` kiểm tra việc từ chối CPU
+bị cô lập vẫn giữ nguyên mặt nạ RPS mặc định khác 0.
+
 Mốc `QA_BQL_PASS` kiểm tra ba thiết lập BQL của hàng đợi TX loopback
 trên QEMU. Bộ thử từ chối giá trị cũ sai, giới hạn đảo ngược, giá trị vượt
 trần và thời gian ngoài danh sách. Sau khi thử, cả ba giá trị phải khớp

@@ -22,19 +22,33 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
-        /sys/devices/*/net/*/queues/tx-*/byte_queue_limits/*)
+        /sys/devices/*/net/*/queues/*)
             dir=${1%/*}
-            case "${1##*/}" in hold_time|limit_min|limit_max) ;; *) return 1 ;; esac
-            queue=${dir%/byte_queue_limits}
-            idx=${queue##*/tx-}
+            leaf=${1##*/}
+            case "$dir/$leaf" in
+                */queues/tx-*/byte_queue_limits/hold_time|*/queues/tx-*/byte_queue_limits/limit_min|*/queues/tx-*/byte_queue_limits/limit_max)
+                    [ -f "$dir/inflight" ] || return 1
+                    queue=${dir%/byte_queue_limits}
+                    kind=tx leaf=byte_queue_limits/$leaf ;;
+                */queues/tx-*/xps_cpus|*/queues/tx-*/xps_rxqs)
+                    queue=$dir kind=tx ;;
+                */queues/rx-*/rps_cpus|*/queues/rx-*/rps_flow_cnt)
+                    queue=$dir kind=rx ;;
+                *) return 1 ;;
+            esac
+            idx=${queue##*-}
             case "$idx" in ''|*[!0-9]*) return 1 ;; esac
-            parent=${queue%/queues/tx-*}
-            [ "$parent/queues/tx-$idx" = "$queue" ] || return 1
+            parent=${queue%/queues/*}
+            [ "$parent/queues/$kind-$idx" = "$queue" ] || return 1
             iface=${parent##*/}
             case "$iface" in ''|.|..|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
-            [ "${#iface}" -le 15 ] && [ -f "$parent/uevent" ] && [ -f "$dir/inflight" ] || return 1
+            [ "${#iface}" -le 15 ] && [ -f "$parent/uevent" ] || return 1
             case "${parent%/*}" in /sys/devices/*/net) ;; *) return 1 ;; esac
-            template="/sys/devices/**/net/@/queues/tx-#/byte_queue_limits/${1##*/}" ;;
+            case "$leaf" in
+                xps_*) [ -f "$parent/queues/tx-1/$leaf" ] && [ -f "$parent/ifindex" ] || return 1 ;;
+                rps_*) [ -f "$parent/ifindex" ] || return 1 ;;
+            esac
+            template="/sys/devices/**/net/@/queues/$kind-#/$leaf" ;;
         /sys/devices/virtual/workqueue/*/nice|/sys/devices/virtual/workqueue/*/max_active|\
         /sys/devices/virtual/workqueue/*/affinity_scope|/sys/devices/virtual/workqueue/*/affinity_strict|/sys/fs/ext4/*/*)
             parent=${1%/*}
@@ -141,6 +155,8 @@ control_paths() {
         -o -path '/sys/devices/virtual/bdi/*/read_ahead_kb' \
         -o -path '/sys/devices/virtual/bdi/*/min_ratio_fine' -o -path '/sys/devices/virtual/bdi/*/max_ratio_fine' \
         -o -path '/sys/devices/virtual/bdi/*/strict_limit' -o -path '*/power/autosuspend_delay_ms' \
+        -o -path '*/net/*/queues/tx-*/xps_cpus' -o -path '*/net/*/queues/tx-*/xps_rxqs' \
+        -o -path '*/net/*/queues/rx-*/rps_cpus' -o -path '*/net/*/queues/rx-*/rps_flow_cnt' \
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/hold_time' \
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_min' \
         -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_max' \
@@ -287,7 +303,7 @@ authorize() {
     case "$1" in *'#'*|*'/@/'*) fail invalid ;; esac
     template=$1
     case "$1" in
-        /sys/devices/*/net/*/queues/*/byte_queue_limits/*)
+        /sys/devices/*/net/*/queues/*)
             family "$1" || fail invalid ;;
         /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             family "$1" || fail invalid ;;
@@ -392,6 +408,11 @@ valid_vector() {
 # Check integer syntax before numeric conversion. Avoid mksh signed 32-bit
 # wraparound and awk automatic string coercion for enum tokens.
 valid() {
+    if [ "$spec" = mask32 ]; then
+        case "$1" in 0) return 0 ;; ''|0*|*[!0-9a-f]*) return 1 ;; esac
+        [ "${#1}" -le 8 ]
+        return
+    fi
     # Eight 10-digit nanosecond values and seven separators fit in 87 bytes.
     case "$spec" in *,*) [ "${#1}" -le 87 ] && valid_vector "$1"; return ;; esac
     [ "${#1}" -le 64 ] || return 1
@@ -413,6 +434,13 @@ valid() {
 current() {
     value=$(head -c 256 "$path") || fail unavailable
     [ "${#value}" -lt 256 ] || fail invalid
+    if [ "$spec" = mask32 ]; then
+        case "$value" in ''|*[!0-9a-f]*) fail invalid ;; esac
+        [ "${#value}" -le 8 ] || fail unavailable
+        while [ "${value#0}" != "$value" ]; do value=${value#0}; done
+        value=${value:-0}
+        return
+    fi
     case "$path" in
         */core_ctl/busy_up_thres|*/core_ctl/busy_down_thres)
             # core_ctl appends a space even for a one-CPU cluster.
@@ -446,13 +474,92 @@ current() {
     esac
 }
 
+# Return the available bit indices, never infer CPU count from the mask
+# width. Validate both masks immediately before a write, including on mksh
+# where signed arithmetic cannot represent a full 32-bit unsigned bitmap.
+mask_choices() {
+    case "$path" in
+        */xps_rxqs)
+            set -- "${path%/queues/*}"/queues/rx-[0-9]*
+            for rx do
+                [ -d "$rx" ] && [ ! -L "$rx" ] || return 1
+                echo "${rx##*-}"
+            done ;;
+        */rps_cpus|*/rps_default_mask)
+            # RPS filters both the scheduling domain and workqueue masks.
+            cpu_dir=/sys/devices/system/cpu
+            cat "$cpu_dir/online" || return 1
+            cat "$cpu_dir/isolated" || return 1
+            if [ -e "$cpu_dir/nohz_full" ]; then
+                cat "$cpu_dir/nohz_full" || return 1
+            fi ;;
+        *) cat /sys/devices/system/cpu/online ;;
+    esac
+}
+check_mask() {
+    case "$path" in */rps_cpus|*/rps_default_mask) rps=1 ;; *) rps=0 ;; esac
+    choices=$(mask_choices | awk -F, -v rps="$rps" -v old="$1" -v new="$2" '
+        function valid_bits(hex, i, j, n) {
+            for (i=length(hex); i>0; i--) {
+                n=index("0123456789abcdef",substr(hex,i,1))-1
+                for (j=0; j<4; j++) {
+                    if (n%2 && !allowed[4*(length(hex)-i)+j]) return 0
+                    n=int(n/2)
+                }
+            }
+            return 1
+        }
+        { for (i=1;i<=NF;i++) {
+            if ($i !~ /^[0-9]+(-[0-9]+)?$/) exit 1
+            count=split($i,b,"-")
+            lo=b[1]+0; hi=b[count]+0
+            if (lo>hi || hi>31) exit 1
+            for (j=lo;j<=hi;j++) allowed[j]=(!rps || NR==1)
+        } }
+        END {
+            if (!NR || !valid_bits(old) || !valid_bits(new)) exit 1
+            for (i=0;i<32;i++) if (allowed[i]) list=list (length(list) ? "," : "") i
+            if (!length(list)) exit 1
+            print list
+        }') || fail mask_changed
+    echo "DC_CHOICES=$choices"
+}
+
+# A recreated netdev can have the same name, queue IDs and initial value.
+# Pin the ifindex from the read, including for per-interface sysctls.
+net_identity() {
+    observed=$(cat "$net_dir/ifindex") || fail changed_target
+    case "$observed" in ''|0*|*[!0-9]*) fail changed_target ;; esac
+    [ "$observed" = "$1" ] || fail changed_target
+}
+
 control() {
     authorize "$2"
-    case "$1:$#" in
-        read:3) [ "$path" = "$3" ] || fail changed_target ;;
-        write:5) [ "$path" = "$5" ] || fail changed_target ;;
-        write:4) [ "$path" = "$2" ] || fail changed_target ;;
+    net_dir=
+    case "$path" in
+        /sys/devices/*/net/*/queues/*) net_dir=${path%/queues/*} ;;
+        /sys/devices/*/net/*/power/*) net_dir=${path%/power/*} ;;
+        /sys/devices/virtual/net/*/*) net_dir=${path%/*} ;;
+        /proc/sys/net/ipv[46]/neigh/default/*|/proc/sys/net/ipv[46]/conf/default/*) ;;
+        /proc/sys/net/ipv[46]/neigh/*/*|/proc/sys/net/ipv[46]/conf/*/*)
+            dir=${path%/*}
+            net_dir=/sys/class/net/${dir##*/} ;;
     esac
+    if [ -n "$net_dir" ]; then
+        [ "$path" = "$2" ] || fail changed_target
+        if [ "$1" = write ]; then
+            case "$5" in ifindex=*) pinned=${5#ifindex=} ;; *) fail changed_target ;; esac
+        else
+            pinned=$(cat "$net_dir/ifindex") || fail changed_target
+        fi
+        net_identity "$pinned"
+    else
+        case "$1:$#" in
+            read:3) [ "$path" = "$3" ] || fail changed_target ;;
+            write:5) [ "$path" = "$5" ] || fail changed_target ;;
+            write:4) [ "$path" = "$2" ] || fail changed_target ;;
+        esac
+    fi
     if [ "$1" = write ]; then
         valid "$3" && valid "$4" || fail invalid
         case "$mode" in *[2367]*) ;; *) fail write ;; esac
@@ -461,6 +568,7 @@ control() {
             echo "DC_VALUE=$value"
             fail stale
         fi
+        if [ "$spec" = mask32 ]; then check_mask "$4" "$3"; fi
         case "$path" in
             */byte_queue_limits/limit_min|*/byte_queue_limits/limit_max)
                 if [ "${path##*/}" = limit_min ]; then other=limit_max; else other=limit_min; fi
@@ -511,9 +619,22 @@ control() {
                 scheduler=$(cat "${path%/*}/scheduler") || fail unavailable
                 case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
         esac
-        printf '%s\n' "$3" > "$path" || fail write
+        [ -z "$net_dir" ] || net_identity "$pinned"
+        if ! printf '%s\n' "$3" > "$path"; then
+            if [ "$spec" = mask32 ]; then
+                current
+                echo "DC_VALUE=$value"
+                [ "$value" = "$4" ] || fail verify
+            fi
+            fail write
+        fi
     fi
     current
+    if [ "$spec" = mask32 ] && [ "$1" = read ]; then check_mask "$value" ""; fi
+    if [ -n "$net_dir" ]; then
+        net_identity "$pinned"
+        echo "DC_IFINDEX=$pinned"
+    fi
     echo "DC_VALUE=$value"
     if [ "$1" = write ] && [ "$value" != "$3" ]; then fail verify; fi
     echo DC_STATUS=ok

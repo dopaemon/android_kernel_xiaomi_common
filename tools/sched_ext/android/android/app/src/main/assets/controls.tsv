@@ -518,3 +518,22 @@
 /sys/module/lpass_cdc_va_macro_dlkm/parameters/va_tx_unmute_delay	input	LPASS VA · Microphone unmute delay	LPASS VA · Độ trễ mở tiếng mic	40:100	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-va-macro.c:63
 /sys/devices/platform/soc/9c0000.qcom,qupv3_0_geni_se/990000.spi/spi_master/spi4/spi4.0/grip_enable	input	FTS · Edge touch rejection	FTS · Chống chạm nhầm ở mép màn hình	0|1	-	drivers/input/touchscreen/fts_spi/fts.c:2974
 /sys/devices/platform/soc/9c0000.qcom,qupv3_0_geni_se/990000.spi/spi_master/spi4/spi4.0/grip_area	input	FTS · Edge rejection width	FTS · Chiều rộng vùng chống chạm nhầm	1:60	px	drivers/input/touchscreen/fts_spi/fts.c:3002
+/sys/fs/ext4/@/err_ratelimit_interval_ms	storage	EXT4 · Log period for errors	EXT4 · Chu kỳ ghi nhật ký lỗi	250:2500	jiffies	fs/ext4/sysfs.c:222
+/sys/fs/ext4/@/err_ratelimit_burst	storage	EXT4 · Maximum errors per period	EXT4 · Số lỗi tối đa mỗi chu kỳ	5:20	-	fs/ext4/sysfs.c:223
+/sys/fs/ext4/@/warning_ratelimit_interval_ms	storage	EXT4 · Log period for warnings	EXT4 · Chu kỳ ghi nhật ký cảnh báo	250:2500	jiffies	fs/ext4/sysfs.c:224
+/sys/fs/ext4/@/warning_ratelimit_burst	storage	EXT4 · Maximum warnings per period	EXT4 · Số cảnh báo tối đa mỗi chu kỳ	5:20	-	fs/ext4/sysfs.c:225
+/sys/fs/ext4/@/msg_ratelimit_interval_ms	storage	EXT4 · Log period for messages	EXT4 · Chu kỳ ghi nhật ký thông báo	250:2500	jiffies	fs/ext4/sysfs.c:226
+/sys/fs/ext4/@/msg_ratelimit_burst	storage	EXT4 · Maximum messages per period	EXT4 · Số thông báo tối đa mỗi chu kỳ	5:20	-	fs/ext4/sysfs.c:227
+/proc/sys/net/ipv4/neigh/@/proxy_qlen	network	ARP · Proxy request queue threshold	ARP · Ngưỡng hàng đợi yêu cầu proxy	16:128	-	net/core/neighbour.c:3758
+/proc/sys/net/ipv4/neigh/@/proxy_delay	network	ARP · Proxy reply delay ceiling	ARP · Giới hạn trễ phản hồi proxy	20|40|60|80|100	cs	net/core/neighbour.c:3760
+/proc/sys/net/ipv4/neigh/@/app_solicit	network	ARP · Userspace resolver probes	ARP · Số lần hỏi trình phân giải của hệ thống	0:2	-	net/core/neighbour.c:3749
+/proc/sys/net/ipv4/neigh/@/locktime	network	ARP · Hold time before replacing a mapping	ARP · Thời gian giữ ánh xạ hiện tại	50|80|100|120|150|200	cs	net/core/neighbour.c:3761
+/proc/sys/net/ipv6/neigh/@/proxy_qlen	network	NDP · Proxy request queue threshold	NDP · Ngưỡng hàng đợi yêu cầu proxy	16:128	-	net/core/neighbour.c:3758
+/proc/sys/net/ipv6/neigh/@/proxy_delay	network	NDP · Proxy reply delay ceiling	NDP · Giới hạn trễ phản hồi proxy	20|40|60|80|100	cs	net/core/neighbour.c:3760
+/proc/sys/net/ipv6/neigh/@/app_solicit	network	NDP · Userspace resolver probes	NDP · Số lần hỏi trình phân giải của hệ thống	0:2	-	net/core/neighbour.c:3749
+/proc/sys/net/core/rps_sock_flow_entries	network	RFS · System flow table size	RFS · Số mục trong bảng luồng toàn hệ thống	0|1|2|4|8|16|32|64|128|256|512|1024|2048|4096|8192|16384|32768|65536	-	net/core/sysctl_net_core.c:542
+/proc/sys/net/core/rps_default_mask	network	RPS · CPUs for new interfaces	RPS · CPU mặc định cho giao diện mới	mask32	-	net/core/sysctl_net_core.c:675
+/sys/devices/**/net/@/queues/rx-#/rps_flow_cnt	network	RFS · Receive queue flow table size	RFS · Số mục trong bảng luồng của hàng đợi nhận	0|1|2|4|8|16|32|64|128|256|512|1024|2048|4096|8192|16384|32768|65536	-	net/core/net-sysfs.c:993
+/sys/devices/**/net/@/queues/rx-#/rps_cpus	network	RPS · CPUs for receive processing	RPS · CPU xử lý gói nhận	mask32	-	net/core/net-sysfs.c:990
+/sys/devices/**/net/@/queues/tx-#/xps_cpus	network	XPS · CPUs using this transmit queue	XPS · CPU dùng hàng đợi truyền này	mask32	-	net/core/net-sysfs.c:1565
+/sys/devices/**/net/@/queues/tx-#/xps_rxqs	network	XPS · Receive queues mapped to this transmit queue	XPS · Hàng đợi nhận ghép với hàng đợi truyền này	mask32	-	net/core/net-sysfs.c:1626

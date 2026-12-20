@@ -860,8 +860,8 @@ class _ExplorerState extends State<KernelExplorer> {
         'Rate limiting requires driver support. The file alone does not establish that capability.',
       ),
       MetadataGroup.tx => l(
-        'Mặt nạ XPS phụ thuộc vào số CPU và hàng đợi của thiết bị. App chưa kiểm tra các tổ hợp hợp lệ.',
-        'XPS masks depend on the CPUs and queues available. The app does not validate these combinations yet.',
+        'XPS cần giao diện có nhiều hàng đợi truyền. Bản quét chưa xác nhận đủ hàng đợi hoặc thiếu thông tin giao diện.',
+        'XPS requires multiple transmit queues. This scan lacks evidence of a second queue or the network interface.',
       ),
       MetadataGroup.block => l(
         'Thuộc tính của hàng đợi I/O này chưa có quy tắc kiểm tra riêng cho driver.',
@@ -946,7 +946,15 @@ class _ExplorerState extends State<KernelExplorer> {
         row.displayPath,
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
-        if (r != null) ...[r.spec, r.source],
+        if (r != null) ...[
+          if (r.mask)
+            r.rxQueues
+                ? l('Chọn hàng đợi nhận', 'Select receive queues')
+                : l('Chọn CPU đang hoạt động', 'Select online CPUs')
+          else
+            '${r.spec} ${r.unit}'.trim(),
+          r.source,
+        ],
         if (action != null) action.description(c.vi),
         if (selected.paths && row.metadataGroup != null)
           row.metadataGroup!.title(c.vi),
@@ -1021,6 +1029,10 @@ String problem(Console c, String code) {
       'Giới hạn dưới không được vượt giới hạn trên của cùng hàng đợi.',
       'The minimum must not exceed this queue’s maximum.',
     ),
+    'mask_changed' => l(
+      'CPU hoặc hàng đợi đã thay đổi hay vượt phạm vi 0–31. Đọc lại trước khi chỉnh.',
+      'CPUs or queues changed or exceed IDs 0–31. Reload before editing.',
+    ),
     'cluster_bounds' => l(
       'Kiểm tra số mức của cụm. Ở mỗi mức, ngưỡng rảnh phải nhỏ hơn hoặc bằng ngưỡng bận.',
       'Check the cluster width. Each idle threshold must be at or below its busy threshold.',
@@ -1074,7 +1086,11 @@ class _NodeState extends State<_NodeSheet> {
   ControlRule get rule => widget.row.rule!;
   Console get c => widget.c;
   String l(String vi, String en) => c.l(vi, en);
-  String? before;
+  NodeReading? reading;
+  String? get before => reading?.value;
+  String display(String value) => rule.mask ? '0x$value' : value;
+  bool accepts(String value) =>
+      rule.accepts(value) && (!rule.mask || reading?.allows(value) == true);
   bool changedTarget = false;
   bool loading = true;
   String? error;
@@ -1096,7 +1112,7 @@ class _NodeState extends State<_NodeSheet> {
     setState(() {
       loading = true;
       error = null;
-      before = null;
+      reading = null;
     });
     final owner = c;
     try {
@@ -1107,8 +1123,8 @@ class _NodeState extends State<_NodeSheet> {
         target: widget.row.target,
       );
       if (mounted) {
-        before = value;
-        input.text = value;
+        reading = value;
+        input.text = value.value;
       }
     } catch (e) {
       changedTarget = e.toString() == 'changed_target';
@@ -1120,7 +1136,7 @@ class _NodeState extends State<_NodeSheet> {
   Future<void> apply() async {
     final old = before!;
     final next = input.text.trim();
-    if (old == next || !rule.accepts(next) || !rule.accepts(old)) return;
+    if (old == next || !accepts(next) || !accepts(old)) return;
     FocusScope.of(context).unfocus();
     final note = rule.path == '/sys/kernel/mm/uksm/cpu_governor'
         ? l(
@@ -1136,6 +1152,23 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Giữ màn hình sáng. App đọc lại bộ nhớ đệm của driver, nên hãy kiểm tra cảm ứng ở mép sau khi áp dụng.',
             'Keep the screen awake. Readback uses the driver cache. Test edge touches after applying.',
+          )
+        : rule.path.contains('_ratelimit_') &&
+              rule.path.startsWith('/sys/fs/ext4/')
+        ? l(
+            'Đổi giới hạn có thể làm mất thông báo chẩn đoán hoặc tạo quá nhiều nhật ký. Thiết lập chỉ áp dụng cho phân vùng này.',
+            'This limit can hide diagnostics or flood the log. Only this volume is affected.',
+          )
+        : rule.mask
+        ? l(
+            'Thay đổi cách phân tải mạng có thể ảnh hưởng độ trễ và mức tiêu thụ pin. Kernel có thể loại CPU không khả dụng.',
+            'Changing network steering can affect latency and battery life. The kernel may exclude unavailable CPUs.',
+          )
+        : rule.path.endsWith('/rps_flow_cnt') ||
+              rule.path.endsWith('/rps_sock_flow_entries')
+        ? l(
+            'Đổi kích thước sẽ xóa các ánh xạ luồng đã học. Khôi phục kích thước không khôi phục các ánh xạ này.',
+            'Resizing clears learned flow mappings. Restoring the size does not restore those mappings.',
           )
         : rule.path.startsWith('/sys/fs/ext4/') &&
               !rule.path.endsWith('/inode_readahead_blks')
@@ -1215,7 +1248,7 @@ class _NodeState extends State<_NodeSheet> {
       context,
       c,
       rule.name(c.vi),
-      '${widget.row.displayPath}\n\n$old → $next ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
+      '${widget.row.displayPath}\n\n${display(old)} → ${display(next)} ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
     );
     if (!mounted || !accepted || ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -1230,9 +1263,11 @@ class _NodeState extends State<_NodeSheet> {
         widget.row.controlPath,
         next,
         old,
-        target: widget.row.target,
+        target: reading!.ifindex == null
+            ? widget.row.target
+            : 'ifindex=${reading!.ifindex}',
       );
-      owner.feedback?.call('', '$name · $value $unit');
+      owner.feedback?.call('', '$name · ${display(value)} $unit');
       if (mounted && route.isCurrent) Navigator.pop(context);
     } catch (e) {
       final message = problem(owner, e.toString());
@@ -1241,7 +1276,7 @@ class _NodeState extends State<_NodeSheet> {
         return;
       }
       setState(() {
-        before = null;
+        reading = null;
         loading = false;
         changedTarget = e.toString() == 'changed_target';
         error = message;
@@ -1251,8 +1286,7 @@ class _NodeState extends State<_NodeSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final editable =
-        before != null && rule.accepts(before!) && widget.row.writable;
+    final editable = before != null && accepts(before!) && widget.row.writable;
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -1289,7 +1323,7 @@ class _NodeState extends State<_NodeSheet> {
               ),
             ] else ...[
               Text(
-                '${l("Hiện tại", "Current")}  ·  $before ${rule.unit}',
+                '${l("Hiện tại", "Current")}  ·  ${display(before!)} ${rule.unit}',
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
@@ -1329,7 +1363,40 @@ class _NodeState extends State<_NodeSheet> {
                       '0 automatic · 1 include small reads · 2 disable synchronous decompression. The kernel can switch 0 to 1.',
                     ),
                   ),
-                if (rule.vector)
+                if (rule.path.contains('_ratelimit_interval_ms') &&
+                    rule.path.startsWith('/sys/fs/ext4/'))
+                  Note(
+                    l(
+                      'Kernel này dùng jiffies dù tên tệp có _ms. Với HZ=250, 1.250 jiffies bằng 5 giây.',
+                      'This kernel uses jiffies despite the _ms suffix. At HZ=250, 1,250 jiffies equal 5 seconds.',
+                    ),
+                  ),
+                if (rule.path.endsWith('/app_solicit'))
+                  Note(
+                    l(
+                      'Nếu không có dịch vụ phân giải đang lắng nghe, tăng số lần hỏi có thể làm chậm kết nối.',
+                      'Extra probes can delay connections when no userspace resolver is listening.',
+                    ),
+                  ),
+                if (rule.unit == 'cs')
+                  Note(l('1 cs bằng 10 ms.', '1 cs equals 10 ms.')),
+                if (rule.path.endsWith('/rps_flow_cnt') ||
+                    rule.path.endsWith('/rps_sock_flow_entries'))
+                  Note(
+                    l(
+                      'RFS cần cả bảng toàn hệ thống và bảng của hàng đợi nhận. Đặt 0 để tắt bảng này.',
+                      'RFS needs both the system table and the receive queue table. Set 0 to disable this table.',
+                    ),
+                  ),
+                if (rule.mask)
+                  _MaskFields(
+                    rule: rule,
+                    vi: c.vi,
+                    choices: reading!.choices,
+                    value: input.text,
+                    onChanged: (text) => setState(() => input.text = text),
+                  )
+                else if (rule.vector)
                   _VectorFields(
                     rule: rule,
                     original: before!,
@@ -1365,8 +1432,7 @@ class _NodeState extends State<_NodeSheet> {
                 const SizedBox(height: 12),
                 FilledButton(
                   onPressed:
-                      input.text.trim() != before &&
-                          rule.accepts(input.text.trim())
+                      input.text.trim() != before && accepts(input.text.trim())
                       ? apply
                       : null,
                   child: Text(c.t('apply')),
@@ -1491,6 +1557,92 @@ class _VectorFieldsState extends State<_VectorFields> {
               },
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _MaskFields extends StatelessWidget {
+  const _MaskFields({
+    required this.rule,
+    required this.vi,
+    required this.choices,
+    required this.value,
+    required this.onChanged,
+  });
+  final ControlRule rule;
+  final bool vi;
+  final List<int> choices;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final bits = int.parse(value, radix: 16);
+    final rx = rule.rxQueues;
+    final help = rule.path.endsWith('/rps_default_mask')
+        ? (vi
+              ? 'Áp dụng cho hàng đợi nhận tạo sau khi thay đổi.'
+              : 'Applies to receive queues created after this change.')
+        : rule.path.endsWith('/rps_cpus')
+        ? (vi
+              ? 'Chọn CPU xử lý gói đến từ hàng đợi này.'
+              : 'Choose CPUs to process packets from this receive queue.')
+        : rx
+        ? (vi
+              ? 'Chọn hàng đợi nhận ghép với hàng đợi truyền này.'
+              : 'Choose receive queues to pair with this transmit queue.')
+        : (vi
+              ? 'Chọn CPU có thể dùng hàng đợi truyền này.'
+              : 'Choose CPUs that can use this transmit queue.');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Note(help),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final capacity = ((constraints.maxWidth + 8) / (90 * scale))
+                .floor()
+                .clamp(1, 4);
+            final columns = capacity == 3 && choices.length == 4 ? 2 : capacity;
+            final width = (constraints.maxWidth - 8 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 8,
+              children: [
+                for (final id in choices)
+                  SizedBox(
+                    width: width,
+                    child: FilterChip(
+                      key: Key('mask-$id'),
+                      showCheckmark: false,
+                      selected: bits & (1 << id) != 0,
+                      selectedColor: context.accent,
+                      labelStyle: strong(
+                        14,
+                        color: bits & (1 << id) != 0
+                            ? context.scheme.onPrimary
+                            : context.text,
+                      ),
+                      labelPadding: EdgeInsets.zero,
+                      label: Center(child: Text('${rx ? "RX" : "CPU"} $id')),
+                      onSelected: (_) =>
+                          onChanged((bits ^ (1 << id)).toRadixString(16)),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          bits == 0
+              ? (vi
+                    ? 'Không chọn · Tắt ánh xạ này'
+                    : 'None selected · Mapping off')
+              : '${vi ? "Mặt nạ mới" : "New mask"} · 0x$value',
+          style: strong(15, color: context.accent),
+        ),
       ],
     );
   }

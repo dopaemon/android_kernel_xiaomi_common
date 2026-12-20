@@ -150,6 +150,32 @@ class ComparisonTests(unittest.TestCase):
         summary, _ = compare([sample('sys', *rows)])
         self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2, 'no-write-bit': 1})
 
+    def test_queue_steering(self):
+        dev = '/sys/devices/platform/soc/0:0.1/net/wlan0'
+        q = dev + '/queues/'
+        valid = ['rx-1/rps_cpus', 'rx-1/rps_flow_cnt', 'tx-0/xps_cpus',
+                 'tx-1/xps_cpus', 'tx-1/xps_rxqs', 'tx-12/xps_rxqs']
+        invalid = ['tx-0/rps_cpus', 'rx-0/xps_rxqs', 'tx-1/tx_maxrate',
+                   'tx-a/xps_cpus', 'tx-1/sub/xps_rxqs']
+        nodes = [(dev + '/uevent', '644'), (dev + '/ifindex', '444')]
+        paths = [(q + leaf, '644') for leaf in valid + invalid]
+        for subset in [[], nodes[:1], nodes[1:]]:
+            summary, _ = compare([sample('sys', *(subset + paths))])
+            self.assertEqual(summary['matched_templates'], 0)
+        _, rows = compare([sample('sys', *(nodes + paths))])
+        self.assertEqual({r[0] for r in rows if r[4]}, {q + leaf for leaf in valid})
+        _, rows = compare([sample('sys', *nodes, (q + 'tx-0/xps_cpus', '644'))])
+        self.assertFalse(any(r[4] for r in rows))
+
+    def test_ext4_ratelimit_only_on_volumes(self):
+        leaves = [level + '_ratelimit_' + suffix for level in ('msg', 'warning', 'err')
+                  for suffix in ('burst', 'interval_ms')]
+        valid = {'/sys/fs/ext4/dm-2/' + name for name in leaves}
+        invalid = {'/sys/fs/ext4/features/' + name for name in leaves}
+        invalid.update(['/sys/fs/ext4/dm-2/inode_goal', '/sys/fs/ext4/dm-2/last_trim_minblks'])
+        _, rows = compare([sample('sys', *((p, '644') for p in valid | invalid))])
+        self.assertEqual({r[0] for r in rows if r[4]}, valid)
+
     def test_bql_needs_tx_queue_and_netdev(self):
         dev = '/sys/devices/platform/soc/0:0.1/net/wlan0'
         queue = dev + '/queues/tx-10/byte_queue_limits/'

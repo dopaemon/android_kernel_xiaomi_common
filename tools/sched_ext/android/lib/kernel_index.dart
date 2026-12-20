@@ -39,6 +39,26 @@ enum Dataset {
   };
 }
 
+/// A mask is editable only with a complete list of choices from this read.
+class NodeReading {
+  const NodeReading(this.value, [this.choices = const [], this.ifindex]);
+  final String? ifindex;
+  final String value;
+  final List<int> choices;
+
+  bool allows(String hex) {
+    if (choices.isEmpty ||
+        choices.length > 32 ||
+        choices.any((bit) => bit < 0 || bit >= 32) ||
+        choices.toSet().length != choices.length) {
+      return false;
+    }
+    final enabled = int.tryParse(hex, radix: 16);
+    final available = choices.fold<int>(0, (bits, bit) => bits | (1 << bit));
+    return enabled != null && enabled >= 0 && (enabled & ~available) == 0;
+  }
+}
+
 class ControlRule {
   ControlRule(List<String> fields)
     : path = fields[0],
@@ -91,12 +111,15 @@ class ControlRule {
     return pattern.hasMatch(node);
   }
 
+  bool get mask => spec == 'mask32';
+  bool get rxQueues => path.endsWith('/xps_rxqs');
   bool get vector => spec.contains(',');
   bool get numeric => !vector && spec.contains(':');
   bool get ordered => path.endsWith('/tcp_rmem') || path.endsWith('/tcp_wmem');
   List<String> get fields => spec.split(',');
 
   bool accepts(String value) {
+    if (mask) return RegExp(r'^(0|[1-9a-f][0-9a-f]{0,7})$').hasMatch(value);
     if (value.length > (vector ? 87 : 64)) return false;
     if (vector) {
       final parts = value.split(' ');
@@ -265,12 +288,12 @@ class EntryData {
       rule?.group ?? (hasEditor ? editorFor(controlPath) : null);
 
   String? get queueLabel {
-    if (rule?.path.contains('/byte_queue_limits/') != true ||
-        name == rule!.path) {
+    if (rule?.path.contains('/net/@/queues/') != true || name == rule!.path) {
       return null;
     }
     final parts = name.split('/');
-    return '${parts[parts.length - 5]} · ${parts[parts.length - 3]}';
+    final i = parts.lastIndexOf('queues');
+    return '${parts[i - 1]} · ${parts[i + 1]}';
   }
 
   String? get target => alias == null ? null : name;
@@ -380,8 +403,14 @@ class KernelIndex {
     final deviceParents = <String>{};
     final workqueues = <String>{};
     final byteQueues = <String>{};
+    final netEvidence = <String>{};
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
       for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('/ifindex') ||
+            line.endsWith('/queues/tx-1/xps_cpus') ||
+            line.endsWith('/queues/tx-1/xps_rxqs')) {
+          netEvidence.add(line.substring(line.indexOf('\t') + 1));
+        }
         if (line.endsWith('/byte_queue_limits/inflight')) {
           byteQueues.add(
             line.substring(line.indexOf('\t') + 1, line.lastIndexOf('/')),
@@ -450,12 +479,17 @@ class KernelIndex {
       if (dataset != Dataset.controls &&
           rule != null &&
           rule.path.contains('/**/')) {
+        final queue = rule.path.contains('/net/@/queues/');
         final bql = rule.path.contains('/byte_queue_limits/');
         final parent = node.substring(
           0,
-          node.lastIndexOf(bql ? '/queues/' : '/power/'),
+          node.lastIndexOf(queue ? '/queues/' : '/power/'),
         );
         if (!deviceParents.contains(parent) ||
+            (queue && !bql && !netEvidence.contains('$parent/ifindex')) ||
+            (queue &&
+                name.startsWith('xps_') &&
+                !netEvidence.contains('$parent/queues/tx-1/$name')) ||
             (bql &&
                 !byteQueues.contains(
                   node.substring(0, node.lastIndexOf('/')),

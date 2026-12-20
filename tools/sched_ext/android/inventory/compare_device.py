@@ -110,7 +110,7 @@ def compare(reports):
     rules = read_rules()
     patterns = []
     for path in rules:
-        if '/byte_queue_limits/' in path:
+        if '/net/@/queues/' in path:
             # Device directories allow a literal @. Expand their pattern last.
             pattern = re.escape(path).replace('/@/', r'/[a-zA-Z0-9_.-]{1,15}/')
             pattern = pattern.replace(re.escape('#'), r'[0-9]+')
@@ -177,9 +177,13 @@ def compare(reports):
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None
         if key and '/**/' in key and 'controls' not in sources:
+            queue = '/net/@/queues/' in key
             bql = '/byte_queue_limits/' in key
-            parent = path.rsplit('/queues/' if bql else '/power/', 1)[0]
+            leaf = path.rsplit('/', 1)[-1]
+            parent = path.rsplit('/queues/' if queue else '/power/', 1)[0]
             if (parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms')
+                    or (queue and not bql and parent + '/ifindex' not in nodes)
+                    or (queue and leaf.startswith('xps_') and parent + '/queues/tx-1/' + leaf not in nodes)
                     or (bql and path.rsplit('/', 1)[0] + '/inflight' not in nodes)):
                 key = None
         editor = next((group for rx, group in editors if rx.fullmatch(lookup)), '')

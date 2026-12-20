@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **520 mẫu đường dẫn** thuộc 10 nhóm. Có 342 đường dẫn cố định, 90 mẫu chỉ dùng `#` cho chỉ số và 82 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và ba mẫu BQL dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **539 mẫu đường dẫn** thuộc 10 nhóm. Có 344 đường dẫn cố định, 90 mẫu chỉ dùng `#` cho chỉ số và 95 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -10,8 +10,8 @@
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 120 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 116 | BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Lưu trữ | 126 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Mạng | 129 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 23 | FTS, LPASS, Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 520 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 539 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,19 +142,26 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 520 mẫu cho thấy 458 mẫu có đường dẫn tương ứng.
-32 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 539 mẫu cho thấy 477 mẫu có đường dẫn tương ứng.
+51 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
 
-Mười hai điều khiển EXT4 áp dụng riêng cho từng phân vùng. Ngoài đọc
+Mười tám điều khiển EXT4 áp dụng riêng cho từng phân vùng. Ngoài đọc
 trước inode và thống kê, app có thể chỉnh giới hạn quét tuyến tính, số
 cụm cấp phát trước, ngưỡng ghi số không và các tham số đọc trước bitmap.
 Giới hạn đọc trước bitmap có thể bị vượt trong các lượt tìm kiếm tốn kém.
 Việc khôi phục tham số không hoàn tác các khối đã cấp phát.
 Với hệ thống tệp gắn chỉ đọc, các tham số cấp phát có thể không ảnh hưởng
 đến tải thực tế. Xem [ext4/sysfs.c](../../../fs/ext4/sysfs.c#L209).
+
+Sáu mục giới hạn nhật ký kiểm soát số lỗi, cảnh báo và thông báo mỗi
+chu kỳ. Tên tệp có đuôi `_interval_ms` nhưng [EXT4](../../../fs/ext4/sysfs.c#L222)
+dùng trực tiếp số jiffies của [bộ giới hạn](../../../lib/ratelimit.c#L33).
+Với HZ=250, 1.250 jiffies tương ứng 5 giây. App chấp nhận 250–2.500
+jiffies và 5–20 thông báo. Giới hạn thấp có thể làm mất thông tin chẩn
+đoán. Giá trị cao có thể tạo quá nhiều nhật ký.
 
 Bốn điều khiển workqueue áp dụng cho từng hàng đợi có tệp `per_cpu`.
 `max_active` giới hạn công việc chạy đồng thời. Nếu giá trị hiện tại là 1,
@@ -165,7 +172,7 @@ có thể báo `default (cache)`. Xem [workqueue.c](../../../kernel/workqueue.c#
 
 Đã thử thay đổi rồi khôi phục từng mục trên QEMU bằng BusyBox và mksh.
 Trong dữ liệu mayfly đã lưu, 54 phân vùng EXT4 và 52 hàng đợi đóng góp
-856 đường dẫn khớp 16 mẫu này.
+1.180 đường dẫn khớp 22 mẫu này.
 
 Mức đọc trước thiết bị chấp nhận cả 4.096 và 8.192 KiB để có thể khôi phục
 giá trị khởi tạo theo [disk_update_readahead](../../../block/blk-settings.c#L462).
@@ -186,3 +193,29 @@ SCSI. Tùy chọn 8.192 KiB chưa bao quát thiết bị có kích thước I/O 
   giá trị không phục hồi lịch sử điều chỉnh của driver. Các mục chỉ có tác
   dụng nếu driver cập nhật lượng dữ liệu truyền cho BQL. Xem
   [net-sysfs.c](../../../net/core/net-sysfs.c#L1346).
+
+
+## Phân tải mạng và phân giải địa chỉ
+
+Trong Tinh chỉnh, tìm `rps_cpus`, `xps_cpus` hoặc `xps_rxqs` và chọn đúng
+giao diện cùng hàng đợi. Quy tắc `mask32` dùng mặt nạ hệ 16 tối đa 32 bit.
+Chạm từng CPU hoặc hàng đợi RX để bật hay tắt. Bỏ chọn tất cả để xóa ánh
+xạ. App loại CPU cô lập khỏi lựa chọn RPS, kiểm tra lại các bit trước
+khi ghi và đọc lại sau khi ghi. Khi chỉnh từng giao diện, app kiểm tra
+lại `ifindex` từ lần đọc trước. Nếu giao diện cùng tên đã đổi chỉ số,
+hãy quét lại. Các lần kiểm tra không khóa giao diện trong kernel.
+
+- **RPS** chọn CPU xử lý gói từ một hàng đợi nhận. Giá trị mặc định
+  `rps_default_mask` áp dụng cho hàng đợi tạo sau này.
+- **XPS** chọn CPU hoặc hàng đợi nhận ghép với hàng đợi truyền.
+  App yêu cầu có nhiều hàng đợi truyền. Driver có thể tự chọn hàng đợi.
+  Xem [net-sysfs.c](../../../net/core/net-sysfs.c#L1493).
+- **RFS** sử dụng cả bảng luồng chung và bảng của từng hàng đợi nhận.
+  App cho phép 0 để tắt hoặc lũy thừa của 2 đến 65.536 mục. Thay đổi
+  kích thước làm mất các ánh xạ đã học. Khôi phục số mục không phục hồi
+  các ánh xạ này.
+- **ARP và NDP** có ngưỡng hàng đợi proxy, độ trễ phản hồi proxy và số
+  lần truy vấn dịch vụ phân giải. Tăng `app_solicit` khi không có dịch vụ
+  lắng nghe có thể làm chậm kết nối. IPv4 có thêm thời gian giữ ánh xạ
+  `locktime`. Đơn vị cs bằng 10 ms. App chỉ cung cấp các mức đổi được
+  chính xác ở HZ=250. Xem [neighbour.c](../../../net/core/neighbour.c#L3749).

@@ -418,9 +418,21 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<String> readNode(String path, {String? target}) async {
+  Future<NodeReading> readNode(String path, {String? target}) async {
     final r = await _explore(['read', path, ?target]);
-    return r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
+    final value =
+        r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
+    final ids = r.data['DC_CHOICES'];
+    final index = r.data['DC_IFINDEX'];
+    if (index != null && !RegExp(r'^[1-9][0-9]*$').hasMatch(index)) {
+      throw const ExploreFailure('changed_target');
+    }
+    if (ids == null) return NodeReading(value, const [], index);
+    final reading = NodeReading(value, [
+      for (final id in ids.split(',')) int.tryParse(id) ?? -1,
+    ], index);
+    if (!reading.allows(value)) throw const ExploreFailure('mask_changed');
+    return reading;
   }
 
   Future<String> changeNode(

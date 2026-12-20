@@ -88,7 +88,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,846 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,972 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
@@ -116,6 +116,10 @@ BQL names use a recursive device path, a single network interface and a
 decimal TX queue index. For sysfs inventories, require both the interface
 uevent and the queue inflight entry. The controls scan checks these siblings
 on the running kernel. A rule match does not establish driver accounting.
+
+Steering controls require the interface uevent and ifindex entries. Both
+XPS masks also require the corresponding attribute on TX queue 1. RPS
+and RFS use RX queues. The offline capture only has single TX queues.
 
 For rows marked `metadata-only`, the group column describes the path type.
 The counts in `metadata_groups` cover only these rows. The category is a
