@@ -8,6 +8,7 @@
 
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
+#include <linux/cpufreq_health.h>
 #include <linux/module.h>
 #include <linux/pm_opp.h>
 #include <linux/sched/clock.h>
@@ -20,6 +21,13 @@ struct limit_state {
 	u64 time;
 	u64 count;
 };
+
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+struct boost_history {
+	struct limit_state active;
+	u64 start;
+};
+#endif
 
 struct limit_history {
 	struct limit_state *states;
@@ -45,6 +53,11 @@ struct cpufreq_stats {
 	struct limit_history floor;
 	struct limit_history ceiling;
 	u64 limit_start;
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+	raw_spinlock_t boost_lock;
+	struct boost_history new_task;
+	struct boost_history early;
+#endif
 #endif
 };
 
@@ -311,9 +324,74 @@ static ssize_t show_cpu_voltage(struct cpufreq_policy *policy, char *buf)
 cpufreq_freq_attr_ro(cpu_voltage);
 #endif
 
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+static void update_boost(struct boost_history *history, bool active, u64 now)
+{
+	if (active) {
+		history->start = now;
+		history->active.count++;
+	} else {
+		history->active.time += now - history->start;
+		history->start = 0;
+	}
+}
+
+/* WALT serializes writers under its policy lock and drains them on stop. */
+void cpufreq_stats_record_boost(struct cpufreq_policy *policy, bool new_task, bool early)
+{
+	struct cpufreq_stats *stats = policy->stats;
+	unsigned long flags;
+	u64 now;
+
+	if (!stats || !stats->floor.states)
+		return;
+	if (!!stats->new_task.start == new_task && !!stats->early.start == early)
+		return;
+
+	raw_spin_lock_irqsave(&stats->boost_lock, flags);
+	now = ktime_get_ns();
+	if (!!stats->new_task.start != new_task)
+		update_boost(&stats->new_task, new_task, now);
+	if (!!stats->early.start != early)
+		update_boost(&stats->early, early, now);
+	raw_spin_unlock_irqrestore(&stats->boost_lock, flags);
+}
+EXPORT_SYMBOL_GPL(cpufreq_stats_record_boost);
+
+static u64 boost_ticks(const struct boost_history *history, u64 now)
+{
+	u64 elapsed = history->start ? now - history->start : 0;
+
+	return nsec_to_clock_t(history->active.time + elapsed);
+}
+
+static ssize_t show_util_boost(struct cpufreq_policy *policy, char *buf)
+{
+	struct cpufreq_stats *stats = policy->stats;
+	struct boost_history new_task, early;
+	unsigned long flags;
+	u64 now;
+
+	raw_spin_lock_irqsave(&stats->boost_lock, flags);
+	now = ktime_get_ns();
+	new_task = stats->new_task;
+	early = stats->early;
+	raw_spin_unlock_irqrestore(&stats->boost_lock, flags);
+
+	return sysfs_emit(buf, "newtask_boost %llu %llu\nedtask_boost %llu %llu\nelapsed %llu\n",
+			  boost_ticks(&new_task, now), new_task.active.count,
+			  boost_ticks(&early, now), early.active.count,
+			  nsec_to_clock_t(now - stats->limit_start));
+}
+cpufreq_freq_attr_ro(util_boost);
+#endif
+
 static struct attribute *limit_attrs[] = {
 	&floor_limit.attr,
 	&ceiling_limit.attr,
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+	&util_boost.attr,
+#endif
 #if IS_ENABLED(CONFIG_PM_OPP)
 	&cpu_voltage.attr,
 #endif
@@ -336,6 +414,9 @@ static void create_limit_stats(struct cpufreq_policy *policy)
 	stats->ceiling.states = stats->floor.states + stats->state_num;
 	stats->floor.index = -1;
 	stats->ceiling.index = -1;
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+	raw_spin_lock_init(&stats->boost_lock);
+#endif
 	stats->limit_start = ktime_get_ns();
 	cpufreq_stats_record_limits(policy);
 	if (sysfs_create_group(&policy->kobj, &limit_group)) {

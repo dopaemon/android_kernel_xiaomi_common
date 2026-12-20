@@ -10,6 +10,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/cpufreq_health.h>
 #include <linux/kthread.h>
 #include <linux/sched/hmbird.h>
 #include <trace/events/power.h>
@@ -495,6 +496,11 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 	if (!waltgov_update_next_freq(wg_policy, time, final_freq, freq))
 		final_freq = 0;
 out:
+	cpufreq_stats_record_boost(policy,
+				   !wg_policy->thermal_isolated &&
+				   (wg_driv_cpu->reasons & CPUFREQ_REASON_NWD_BIT),
+				   !wg_policy->thermal_isolated &&
+				   (wg_driv_cpu->reasons & CPUFREQ_REASON_EARLY_DET_BIT));
 	trace_waltgov_next_freq(policy, util, max, raw_freq, freq,
 				wg_policy->cached_raw_freq, wg_policy->need_freq_update,
 				wg_policy->thermal_isolated,
@@ -1576,6 +1582,7 @@ static void waltgov_stop(struct cpufreq_policy *policy)
 		kthread_cancel_work_sync(&wg_policy->work);
 	}
 
+	cpufreq_stats_record_boost(policy, false, false);
 	waltgov_disabled = true;
 }
 

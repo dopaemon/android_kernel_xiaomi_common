@@ -339,6 +339,14 @@ are the following:
 	They report constraints including QoS requests and cooling limits.
 	Use stats/time_in_state for the actual operating frequencies.
 
+``cpufreq_health/util_boost``
+	With limit tracking and WALT, reports time in USER_HZ ticks and
+	entry counts for new-task and early-detection reasons on the CPU
+	driving each governor decision. The reasons may overlap. Switching
+	away from WALT or entering thermal isolation ends active intervals.
+	The final elapsed row covers the policy lifetime. These counters
+	observe requests and do not alter the requested frequency.
+
 ``cpufreq_health/cpu_voltage``
 	When both limit tracking and PM_OPP are enabled, this reports the
 	nominal voltage for each frequency in the policy table, one kHz and
