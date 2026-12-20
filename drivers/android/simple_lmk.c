@@ -42,7 +42,7 @@ static struct victim_info victims[MAX_VICTIMS] __cacheline_aligned_in_smp;
  */
 static struct task_struct *candidates[MAX_CANDIDATES] __cacheline_aligned;
 static u16 candidate_next[MAX_CANDIDATES];
-static u16 task_bucket[SHRT_MAX + 1] __cacheline_aligned;
+static u16 task_bucket[OOM_SCORE_ADJ_MAX + 1] __cacheline_aligned;
 static_assert(MAX_CANDIDATES < U16_MAX);
 static DECLARE_WAIT_QUEUE_HEAD(oom_waitq);
 static DECLARE_WAIT_QUEUE_HEAD(reaper_waitq);
@@ -59,7 +59,7 @@ static int victim_cmp(const void *lhs_ptr, const void *rhs_ptr)
 	const struct victim_info *lhs = (typeof(lhs))lhs_ptr;
 	const struct victim_info *rhs = (typeof(rhs))rhs_ptr;
 
-	return rhs->size - lhs->size;
+	return (rhs->size > lhs->size) - (rhs->size < lhs->size);
 }
 
 static void victim_swap(void *lhs_ptr, void *rhs_ptr, int size)
@@ -83,7 +83,7 @@ static unsigned long get_total_mm_pages(struct mm_struct *mm)
 
 static unsigned long find_victims(int *vindex)
 {
-	short i, min_adj = SHRT_MAX, max_adj = 0;
+	short i, min_adj = OOM_SCORE_ADJ_MAX, max_adj = 0;
 	unsigned long pages_found = 0;
 	struct task_struct *tsk;
 	int nr_cand = 0;
@@ -106,14 +106,15 @@ static unsigned long find_victims(int *vindex)
 		if (!sig)
 			continue;
 		adj = READ_ONCE(sig->oom_score_adj);
-		if (adj < 0 || sig->flags & SIGNAL_GROUP_EXIT ||
+		if (adj < 0 || adj > OOM_SCORE_ADJ_MAX ||
+		    sig->flags & SIGNAL_GROUP_EXIT ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
 			continue;
 
 		/* Make sure there's space left in the candidate array */
 		if (unlikely(nr_cand == MAX_CANDIDATES)) {
 			pr_warn_once("Too many processes, ignoring some\n");
-			continue;
+			break;
 		}
 
 		/* Store the task in a linked-list bucket based on its adj */
@@ -317,15 +318,13 @@ static void scan_and_kill(void)
 	/*
 	 * Sort the victims by descending order of anonymous pages so the reaper
 	 * thread can prioritize reaping the victims with the most anonymous
-	 * pages first. Then wake the reaper thread if it's asleep. The lock
-	 * orders the needs_reap store before waitqueue_active().
+	 * pages first. Then wake the reaper thread if it's asleep.
 	 */
 	write_lock(&mm_free_lock);
 	sort(victims, nr_to_kill, sizeof(*victims), victim_cmp, victim_swap);
 	atomic_set(&needs_reap, 1);
 	write_unlock(&mm_free_lock);
-	if (waitqueue_active(&reaper_waitq))
-		wake_up(&reaper_waitq);
+	wake_up(&reaper_waitq);
 
 	/* Wait until all the victims die or until the timeout is reached */
 	if (!wait_for_completion_timeout(&reclaim_done, RECLAIM_EXPIRES))
@@ -474,12 +473,8 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 static int simple_lmk_vmpressure_cb(struct notifier_block *nb,
 				    unsigned long pressure, void *data)
 {
-	if (pressure == 100) {
-		atomic_set(&needs_reclaim, 1);
-		smp_mb__after_atomic();
-		if (waitqueue_active(&oom_waitq))
-			wake_up(&oom_waitq);
-	}
+	if (pressure == 100 && !atomic_xchg(&needs_reclaim, 1))
+		wake_up(&oom_waitq);
 
 	return NOTIFY_OK;
 }
@@ -492,20 +487,40 @@ static struct notifier_block vmpressure_notif = {
 /* Initialize Simple LMK when lmkd in Android writes to the minfree parameter */
 static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
 {
-	static atomic_t init_done = ATOMIC_INIT(0);
-	struct task_struct *thread;
+	/* Parameter setters are serialized by kernel_param_lock(). */
+	static bool init_done;
+	struct task_struct *reaper, *reclaim;
+	int ret;
 
-	if (!atomic_cmpxchg(&init_done, 0, 1)) {
-		thread = kthread_run(simple_lmk_reaper_thread, NULL,
-				     "simple_lmkd_reaper");
-		BUG_ON(IS_ERR(thread));
-		thread = kthread_run(simple_lmk_reclaim_thread, NULL,
-				     "simple_lmkd");
-		BUG_ON(IS_ERR(thread));
-		BUG_ON(vmpressure_notifier_register(&vmpressure_notif));
+	if (init_done)
+		return 0;
+
+	/* Keep both workers stopped until registration succeeds. */
+	reaper = kthread_create(simple_lmk_reaper_thread, NULL,
+				"simple_lmkd_reaper");
+	if (IS_ERR(reaper))
+		return PTR_ERR(reaper);
+
+	reclaim = kthread_create(simple_lmk_reclaim_thread, NULL, "simple_lmkd");
+	if (IS_ERR(reclaim)) {
+		ret = PTR_ERR(reclaim);
+		goto stop_reaper;
 	}
 
+	ret = vmpressure_notifier_register(&vmpressure_notif);
+	if (ret) {
+		kthread_stop(reclaim);
+		goto stop_reaper;
+	}
+
+	wake_up_process(reaper);
+	wake_up_process(reclaim);
+	init_done = true;
 	return 0;
+
+stop_reaper:
+	kthread_stop(reaper);
+	return ret;
 }
 
 static const struct kernel_param_ops simple_lmk_init_ops = {
