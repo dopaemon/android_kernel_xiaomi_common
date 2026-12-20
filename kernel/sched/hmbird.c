@@ -51,6 +51,8 @@ static DEFINE_PER_CPU(struct hb_cpu, hb_cpus);
 static struct scx_dispatch_q *hb_queues[HB_LEVELS];
 static DEFINE_MUTEX(hb_control_lock);
 static struct pid __rcu *hb_game;
+static struct file *hb_session;
+static unsigned int hb_saved_partial;
 static unsigned int hb_fps = 120;
 static unsigned int hb_partial;
 static unsigned int hb_tick = 1;
@@ -500,6 +502,16 @@ static s32 hb_init(void)
 static void hb_exit(struct scx_exit_info *info)
 {
 	atomic_long_set(&hb_expires, 0);
+	if (hb_session) {
+		struct pid *game;
+
+		game = rcu_replace_pointer(hb_game, NULL, lockdep_is_held(&scx_ops_enable_mutex));
+		hb_session = NULL;
+		WRITE_ONCE(hb_partial, hb_saved_partial);
+		game_opt_hmbird_session(NULL);
+		synchronize_rcu();
+		put_pid(game);
+	}
 	WRITE_ONCE(hb_last_exit, info->kind);
 	memset(hb_queues, 0, sizeof(hb_queues));
 }
@@ -522,6 +534,9 @@ static int hb_set_game(unsigned int tgid)
 	struct pid *next = NULL, *old;
 	struct task_struct *task;
 
+	guard(mutex)(&scx_ops_enable_mutex);
+	if (hb_session)
+		return -EBUSY;
 	if (tgid) {
 		next = find_get_pid(tgid);
 		if (!next)
@@ -542,6 +557,108 @@ static int hb_set_game(unsigned int tgid)
 	}
 	return 0;
 }
+
+/* An open session owns only its own SCX registration. */
+static ssize_t hb_session_write(struct file *file, const char __user *buf,
+				size_t count, loff_t *ppos)
+{
+	struct pid *game;
+	struct task_struct *task;
+	unsigned int tgid;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!count || count > 12)
+		return -EINVAL;
+	ret = kstrtouint_from_user(buf, count, 10, &tgid);
+	if (ret || !tgid || tgid >= PID_MAX_LIMIT)
+		return -EINVAL;
+
+	guard(mutex)(&hb_control_lock);
+	if (file->private_data) {
+		guard(mutex)(&scx_ops_enable_mutex);
+		if (file != hb_session || scx_ops_enable_state() != SCX_OPS_ENABLED)
+			return -ENODEV;
+		game = rcu_dereference_protected(hb_game, lockdep_is_held(&scx_ops_enable_mutex));
+		rcu_read_lock();
+		ret = pid_task(game, PIDTYPE_TGID) && pid_vnr(game) == tgid ? 0 : -ESRCH;
+		rcu_read_unlock();
+		if (ret)
+			return ret;
+		atomic_long_set(&hb_expires, (jiffies + HB_HEARTBEAT) ?: 1);
+		return count;
+	}
+	if (scx_ops_enable_state() != SCX_OPS_DISABLED)
+		return -EBUSY;
+	if (rcu_access_pointer(hb_game)) {
+		rcu_read_lock();
+		game = rcu_dereference(hb_game);
+		ret = game && pid_task(game, PIDTYPE_TGID) ? -EBUSY : 0;
+		rcu_read_unlock();
+		if (ret)
+			return ret;
+		ret = hb_set_game(0);
+		if (ret)
+			return ret;
+	}
+	game = find_get_pid(tgid);
+	if (!game)
+		return -ESRCH;
+	task = get_pid_task(game, PIDTYPE_TGID);
+	if (!task || (task->flags & PF_KTHREAD)) {
+		if (task)
+			put_task_struct(task);
+		put_pid(game);
+		return -EINVAL;
+	}
+
+	hb_saved_partial = READ_ONCE(hb_partial);
+	WRITE_ONCE(hb_partial, 0);
+	ret = scx_ops_enable(&hmbird_ops);
+	if (!ret) {
+		guard(mutex)(&scx_ops_enable_mutex);
+		if (!hmbird_active() || scx_ops_enable_state() != SCX_OPS_ENABLED) {
+			ret = -ENODEV;
+		} else {
+			hb_session = file;
+			file->private_data = file;
+			rcu_assign_pointer(hb_game, game);
+			game_opt_hmbird_session(task);
+			atomic_long_set(&hb_expires, (jiffies + HB_HEARTBEAT) ?: 1);
+		}
+	}
+	put_task_struct(task);
+	if (ret) {
+		WRITE_ONCE(hb_partial, hb_saved_partial);
+		put_pid(game);
+		return ret;
+	}
+	return count;
+}
+
+static int hb_session_release(struct inode *inode, struct file *file)
+{
+	bool owner;
+
+	if (!file->private_data)
+		return 0;
+	guard(mutex)(&hb_control_lock);
+	mutex_lock(&scx_ops_enable_mutex);
+	owner = hb_session == file && hmbird_active();
+	if (owner)
+		scx_ops_disable(SCX_EXIT_UNREG);
+	mutex_unlock(&scx_ops_enable_mutex);
+	if (owner)
+		kthread_flush_work(&scx_ops_disable_work);
+	return 0;
+}
+
+static const struct proc_ops hb_session_ops = {
+	.proc_write = hb_session_write,
+	.proc_release = hb_session_release,
+	.proc_lseek = noop_llseek,
+};
 
 enum hb_knob {
 	HB_ENABLE, HB_PARTIAL, HB_GAME, HB_FPS, HB_TICK, HB_GOV, HB_MISFIT,
@@ -582,11 +699,11 @@ static int hb_control_show(struct seq_file *m, void *unused)
 		value = hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED;
 		break;
 	case HB_PARTIAL:
-		value = hb_partial;
+		value = READ_ONCE(hb_partial);
 		break;
 	case HB_GAME:
-		game = rcu_dereference_protected(hb_game, lockdep_is_held(&hb_control_lock));
 		rcu_read_lock();
+		game = rcu_dereference(hb_game);
 		value = game && pid_task(game, PIDTYPE_TGID) ? pid_vnr(game) : 0;
 		rcu_read_unlock();
 		break;
@@ -651,9 +768,9 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		}
 		break;
 	case HB_PARTIAL:
-		if (hmbird_active() && value != hb_partial)
-			return -EBUSY;
-		hb_partial = value;
+		if (hmbird_active())
+			return value == READ_ONCE(hb_partial) ? (ssize_t)count : -EBUSY;
+		WRITE_ONCE(hb_partial, value);
 		break;
 	case HB_GAME:
 		ret = hb_set_game(value);
@@ -672,6 +789,8 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		guard(mutex)(&scx_ops_enable_mutex);
 		if (!hmbird_active() || scx_ops_enable_state() != SCX_OPS_ENABLED)
 			return -ENODEV;
+		if (hb_session)
+			return -EBUSY;
 		if (ctl->knob == HB_PULSE) {
 			if (!atomic_long_read(&hb_expires))
 				return -EINVAL;
@@ -758,6 +877,8 @@ static int __init hb_proc_init(void)
 		if (!proc_create_data(ctl->name, 0600, dir, &hb_proc_ops, (void *)ctl))
 			goto fail;
 	}
+	if (!proc_create("session", 0200, dir, &hb_session_ops))
+		goto fail;
 	if (!proc_create_single("hmbird_stats", 0400, dir, hb_stats_show))
 		goto fail;
 	return 0;

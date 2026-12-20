@@ -21,7 +21,7 @@ USAGE
 	exit 2
 }
 
-set_game()
+resolve_game()
 {
 	case "$1" in
 	''|-*|*[!0-9A-Za-z_.:]*)
@@ -33,9 +33,10 @@ set_game()
 		''|*[!0-9]*) fail "Select one process by TGID" ;;
 		esac
 		;;
+	0) pids=0 ;;
+	0*) fail "Use a decimal PID without leading zeroes" ;;
 	*) pids=$1 ;;
 	esac
-	echo "$pids" > "$h/game_pid"
 }
 
 start()
@@ -48,18 +49,6 @@ start()
 	echo "$1" > "$h/partial_ctrl"
 	echo 1 > "$h/scx_enable"
 	[ "$(cat "$h/scx_enable")" = 1 ] || fail "HMBIRD did not start"
-}
-
-finish_session()
-{
-	trap - EXIT HUP INT TERM
-	if [ "$(cat "$h/scx_enable")" = 1 ] &&
-	   [ "$(cat "$s/enable_seq")" = "$sequence" ]; then
-		echo 0 > "$h/scx_enable"
-	fi
-	if [ "$(cat "$h/game_pid")" = "$game" ]; then
-		echo 0 > "$h/game_pid"
-	fi
 }
 
 [ -r "$h/scx_enable" ] || fail "HMBIRD controls unavailable or access denied"
@@ -89,27 +78,26 @@ fps)
 	;;
 game)
 	[ "$#" = 2 ] || usage
-	set_game "$2"
+	resolve_game "$2"
+	echo "$pids" > "$h/game_pid"
 	;;
 session)
 	[ "$#" = 2 ] && [ "$2" != 0 ] || usage
 	[ "$(cat "$s/state")" = disabled ] || fail "sched_ext is already in use"
 	[ "$(cat "$h/game_pid")" = 0 ] || fail "Clear the current game profile first"
-	[ -r "$s/enable_seq" ] || fail "Missing sched_ext generation counter"
-	set_game "$2"
-	game=$(cat "$h/game_pid")
-	[ "$game" != 0 ] || fail "Process exited"
-	sequence=none
-	trap finish_session EXIT
+	[ -w "$h/session" ] || fail "Session control unavailable"
+	resolve_game "$2"
+	# The open descriptor binds cleanup to this controller and registration.
+	exec 9>"$h/session"
+	trap 'exec 9>&-' EXIT
 	trap 'exit 1' HUP INT TERM
-	start 0
+	echo "$pids" >&9
 	sequence=$(cat "$s/enable_seq")
-	echo 1 > "$h/heartbeat_enable"
-	while [ "$(cat "$h/game_pid")" = "$game" ] &&
+	while [ "$(cat "$h/game_pid")" = "$pids" ] &&
 	      [ "$(cat "$s/enable_seq")" = "$sequence" ] &&
 	      [ "$(cat "$h/scx_enable")" = 1 ]; do
-		echo 1 > "$h/heartbeat"
-		sleep 2
+		echo "$pids" >&9
+		sleep 2 9>&-
 	done
 	;;
 *) usage ;;

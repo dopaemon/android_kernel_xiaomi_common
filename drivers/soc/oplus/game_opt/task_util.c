@@ -13,6 +13,7 @@
 #include <linux/proc_fs.h>
 #include <linux/cpufreq.h>
 #include <linux/sched/cpufreq.h>
+#include <linux/sched/hmbird.h>
 #include <trace/hooks/sched.h>
 #include <trace/events/task.h>
 
@@ -23,7 +24,8 @@ static int ui_assist_num = 0;
 static struct task_runtime_info child_threads[MAX_TID_COUNT];
 static struct thread_wake_info ui_assist_threads[MAX_UI_ASSIST_NUM];
 
-static struct task_struct *game_leader = NULL;
+static struct task_struct *game_leader;
+static bool session_leader;
 pid_t game_pid = -1;
 static int child_num;
 static u64 window_start;
@@ -32,11 +34,39 @@ static DEFINE_RAW_SPINLOCK(g_lock);
 atomic_t have_valid_game_pid = ATOMIC_INIT(0);
 atomic_t need_cnt_ui_assist = ATOMIC_INIT(0);
 
+/* Drop the old reference after leaving the non-sleeping critical section. */
+static void game_set_leader(struct task_struct *leader, bool session)
+{
+	struct task_struct *old;
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&g_lock, flags);
+	if (session && !session_leader && (game_leader || !leader)) {
+		raw_spin_unlock_irqrestore(&g_lock, flags);
+		return;
+	}
+	old = game_leader;
+	game_leader = leader ? get_task_struct(leader) : NULL;
+	session_leader = session && leader;
+	WRITE_ONCE(game_pid, leader ? leader->tgid : -1);
+	ui_assist_num = 0;
+	child_num = 0;
+	window_start = ktime_get_raw_ns();
+	atomic_set(&have_valid_game_pid, !!leader);
+	raw_spin_unlock_irqrestore(&g_lock, flags);
+	if (old)
+		put_task_struct(old);
+}
+
+void game_opt_hmbird_session(struct task_struct *leader)
+{
+	game_set_leader(leader, true);
+}
+
 static ssize_t game_pid_proc_write(struct file *file, const char __user *buf,
 				   size_t count, loff_t *ppos)
 {
-	struct task_struct *leader = NULL, *old;
-	unsigned long flags;
+	struct task_struct *leader = NULL;
 	int ret, pid;
 
 	if (!count || count > 16)
@@ -55,17 +85,9 @@ static ssize_t game_pid_proc_write(struct file *file, const char __user *buf,
 		}
 	}
 
-	raw_spin_lock_irqsave(&g_lock, flags);
-	old = game_leader;
-	game_leader = leader;
-	WRITE_ONCE(game_pid, leader ? leader->tgid : -1);
-	ui_assist_num = 0;
-	child_num = 0;
-	window_start = ktime_get_raw_ns();
-	atomic_set(&have_valid_game_pid, !!leader);
-	raw_spin_unlock_irqrestore(&g_lock, flags);
-	if (old)
-		put_task_struct(old);
+	game_set_leader(leader, false);
+	if (leader)
+		put_task_struct(leader);
 	return count;
 }
 

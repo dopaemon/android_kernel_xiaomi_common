@@ -26,9 +26,10 @@ to /data/local/tmp and the game process is already running::
 Use an exact process name or its thread group ID (TGID). Multiple matches
 require a numeric TGID. The session command runs in the foreground. It starts
 the full policy and sends a heartbeat every two seconds. When the process
-exits or the shell receives Ctrl-C, the script stops the policy. If the
-controller disappears, the kernel checks for a ten-second heartbeat timeout
-on the SCX watchdog interval (2.5 seconds). Use a single controller.
+exits or the shell receives Ctrl-C, the script closes the session file.
+The last close stops the owned policy even after the controller is killed.
+A ten-second timeout, checked every 2.5 seconds, covers stuck controllers.
+The script requires a free SCX instance and no live manual game selection.
 
 For interactive tuning without a session controller::
 
@@ -64,12 +65,21 @@ scx_enable and partial_ctrl
     tasks. Real-time and deadline scheduling retain their kernel classes.
     The SCX backport's cgroup limitations also apply in full mode.
 
+session
+    Open for writing and keep the descriptor open. Write a positive TGID
+    once to start a full session and repeat the same TGID on the same
+    descriptor to refresh the heartbeat. Closing a stale descriptor cannot
+    stop a later policy. Session exit restores the previous partial mode.
+    When GameOpt is available and idle, the session also sets its game
+    process and releases it on exit. A manual GameOpt selection takes
+    precedence. Inspect /proc/game_opt/heavy_task_info for runtime samples.
+
 game_pid
     Write a process leader's positive TGID in the writer's PID namespace,
     or 0 to clear. A held PID reference prevents priority inheritance by
     an unrelated process reusing that number. Reads return 0 after exit.
-    Use "game 0" to drop the reference. It is independent of the older
-    /proc/game_opt telemetry interface.
+    Use "game 0" to drop the reference. This manual control is independent
+    of GameOpt and cannot override an active session.
 
 slim_walt/frame_per_sec and slim_walt/follow_panel
     The primary Qualcomm panel sends the committed refresh rate on a mode
