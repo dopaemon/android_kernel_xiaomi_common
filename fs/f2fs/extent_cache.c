@@ -477,11 +477,22 @@ void f2fs_init_extent_tree(struct inode *inode)
 		__grab_extent_tree(inode, EX_BLOCK_AGE);
 }
 
+static inline void __touch_extent_node(struct extent_tree_info *eti,
+				struct extent_tree *et, struct extent_node *en)
+{
+	spin_lock(&eti->extent_lock);
+	if (!list_empty(&en->list)) {
+		if (!list_is_last(&en->list, &eti->extent_list))
+			list_move_tail(&en->list, &eti->extent_list);
+		et->cached_en = en;
+	}
+	spin_unlock(&eti->extent_lock);
+}
+
 static bool __lookup_extent_tree(struct inode *inode, pgoff_t pgofs,
 			struct extent_info *ei, enum extent_type type)
 {
 	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
-	struct extent_tree_info *eti = &sbi->extent_tree[type];
 	struct extent_tree *et = F2FS_I(inode)->extent_tree[type];
 	struct extent_node *en;
 	bool ret = false;
@@ -517,12 +528,7 @@ static bool __lookup_extent_tree(struct inode *inode, pgoff_t pgofs,
 		stat_inc_rbtree_node_hit(sbi, type);
 
 	*ei = en->ei;
-	spin_lock(&eti->extent_lock);
-	if (!list_empty(&en->list)) {
-		list_move_tail(&en->list, &eti->extent_list);
-		et->cached_en = en;
-	}
-	spin_unlock(&eti->extent_lock);
+	__touch_extent_node(&sbi->extent_tree[type], et, en);
 	ret = true;
 out:
 	stat_inc_total_hit(sbi, type);
@@ -540,7 +546,6 @@ static struct extent_node *__try_merge_extent_node(struct f2fs_sb_info *sbi,
 				struct extent_node *prev_ex,
 				struct extent_node *next_ex)
 {
-	struct extent_tree_info *eti = &sbi->extent_tree[et->type];
 	struct extent_node *en = NULL;
 
 	if (prev_ex && __is_back_mergeable(ei, &prev_ex->ei, et->type)) {
@@ -564,13 +569,7 @@ static struct extent_node *__try_merge_extent_node(struct f2fs_sb_info *sbi,
 		return NULL;
 
 	__try_update_largest_extent(et, en);
-
-	spin_lock(&eti->extent_lock);
-	if (!list_empty(&en->list)) {
-		list_move_tail(&en->list, &eti->extent_list);
-		et->cached_en = en;
-	}
-	spin_unlock(&eti->extent_lock);
+	__touch_extent_node(&sbi->extent_tree[et->type], et, en);
 	return en;
 }
 
