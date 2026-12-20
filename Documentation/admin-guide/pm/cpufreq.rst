@@ -322,6 +322,13 @@ are the following:
 	non-negative integer to it will cause a new limit to be set (it must not
 	be higher than the value of the ``scaling_max_freq`` attribute).
 
+``scaling_min_freq_limit``
+	Upper bound in kHz on the minimum requested through
+	``scaling_min_freq`` for this policy.  The default is 2147483647
+	(no cap).  Changing the bound reapplies the last userspace request.
+	Other frequency QoS clients can still request a higher minimum.
+	This attribute does not change ``scaling_max_freq``.
+
 ``scaling_setspeed``
 	This attribute is functional only if the `userspace`_ scaling governor
 	is attached to the given policy.

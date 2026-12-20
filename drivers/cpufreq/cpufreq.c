@@ -35,6 +35,19 @@
 
 static LIST_HEAD(cpufreq_policy_list);
 
+/* Private sysfs requests. Access to both values is serialized by policy->rwsem. */
+struct cpufreq_user_limits {
+	struct freq_qos_request min_req;
+	struct freq_qos_request max_req;
+	unsigned int requested_min;
+	unsigned int min_limit;
+};
+
+static struct cpufreq_user_limits *user_limits(struct cpufreq_policy *policy)
+{
+	return container_of(policy->min_freq_req, struct cpufreq_user_limits, min_req);
+}
+
 /* Macros to iterate over CPU policies */
 #define for_each_policy(__policy)	\
 	list_for_each_entry(__policy, &cpufreq_policy_list, policy_list)
@@ -782,25 +795,62 @@ static ssize_t show_scaling_cur_freq(struct cpufreq_policy *policy, char *buf)
 }
 
 /*
- * cpufreq_per_cpu_attr_write() / store_##file_name() - sysfs write access
+ * Limit only the userspace minimum. Other clients' QoS constraints still
+ * participate in aggregation, and lifting the cap restores the last request.
  */
-#define store_one(file_name, object)			\
-static ssize_t store_##file_name					\
-(struct cpufreq_policy *policy, const char *buf, size_t count)		\
-{									\
-	unsigned long val;						\
-	int ret;							\
-									\
-	ret = kstrtoul(buf, 0, &val);					\
-	if (ret)							\
-		return ret;						\
-									\
-	ret = freq_qos_update_request(policy->object##_freq_req, val);\
-	return ret >= 0 ? count : ret;					\
+static ssize_t show_scaling_min_freq_limit(struct cpufreq_policy *policy, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", user_limits(policy)->min_limit);
 }
 
-store_one(scaling_min_freq, min);
-store_one(scaling_max_freq, max);
+static ssize_t store_min_request(struct cpufreq_policy *policy, const char *buf,
+				 size_t count, bool set_limit)
+{
+	struct cpufreq_user_limits *limits = user_limits(policy);
+	unsigned int val, effective;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val > S32_MAX)
+		return -EINVAL;
+
+	effective = min(val, set_limit ? limits->requested_min : limits->min_limit);
+	ret = freq_qos_update_request(policy->min_freq_req, effective);
+	if (ret < 0)
+		return ret;
+	if (set_limit)
+		limits->min_limit = val;
+	else
+		limits->requested_min = val;
+	return count;
+}
+
+static ssize_t store_scaling_min_freq(struct cpufreq_policy *policy,
+				      const char *buf, size_t count)
+{
+	return store_min_request(policy, buf, count, false);
+}
+
+static ssize_t store_scaling_min_freq_limit(struct cpufreq_policy *policy,
+					    const char *buf, size_t count)
+{
+	return store_min_request(policy, buf, count, true);
+}
+
+static ssize_t store_scaling_max_freq(struct cpufreq_policy *policy,
+				      const char *buf, size_t count)
+{
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+	ret = freq_qos_update_request(policy->max_freq_req, val);
+	return ret >= 0 ? count : ret;
+}
 
 /*
  * show_cpuinfo_cur_freq - current CPU frequency as detected by hardware
@@ -989,6 +1039,7 @@ cpufreq_freq_attr_ro(bios_limit);
 cpufreq_freq_attr_ro(related_cpus);
 cpufreq_freq_attr_ro(affected_cpus);
 cpufreq_freq_attr_rw(scaling_min_freq);
+cpufreq_freq_attr_rw(scaling_min_freq_limit);
 cpufreq_freq_attr_rw(scaling_max_freq);
 cpufreq_freq_attr_rw(scaling_governor);
 cpufreq_freq_attr_rw(scaling_setspeed);
@@ -998,6 +1049,7 @@ static struct attribute *cpufreq_attrs[] = {
 	&cpuinfo_max_freq.attr,
 	&cpuinfo_transition_latency.attr,
 	&scaling_min_freq.attr,
+	&scaling_min_freq_limit.attr,
 	&scaling_max_freq.attr,
 	&affected_cpus.attr,
 	&related_cpus.attr,
@@ -1379,8 +1431,10 @@ static void cpufreq_policy_free(struct cpufreq_policy *policy)
 		freq_qos_remove_request(policy->max_freq_req);
 	}
 
-	freq_qos_remove_request(policy->min_freq_req);
-	kfree(policy->min_freq_req);
+	if (policy->min_freq_req) {
+		freq_qos_remove_request(policy->min_freq_req);
+		kfree(user_limits(policy));
+	}
 
 	cpufreq_policy_put_kobj(policy);
 	free_cpumask_var(policy->real_cpus);
@@ -1449,17 +1503,20 @@ static int cpufreq_policy_online(struct cpufreq_policy *policy,
 	cpumask_and(policy->cpus, policy->cpus, cpu_online_mask);
 
 	if (new_policy) {
+		struct cpufreq_user_limits *limits;
+
 		for_each_cpu(j, policy->related_cpus) {
 			per_cpu(cpufreq_cpu_data, j) = policy;
 			add_cpu_dev_symlink(policy, j, get_cpu_device(j));
 		}
 
-		policy->min_freq_req = kzalloc(2 * sizeof(*policy->min_freq_req),
-					       GFP_KERNEL);
-		if (!policy->min_freq_req) {
+		limits = kzalloc(sizeof(*limits), GFP_KERNEL);
+		if (!limits) {
 			ret = -ENOMEM;
 			goto out_destroy_policy;
 		}
+		limits->min_limit = S32_MAX;
+		policy->min_freq_req = &limits->min_req;
 
 		ret = freq_qos_add_request(&policy->constraints,
 					   policy->min_freq_req, FREQ_QOS_MIN,
@@ -1469,7 +1526,7 @@ static int cpufreq_policy_online(struct cpufreq_policy *policy,
 			 * So we don't call freq_qos_remove_request() for an
 			 * uninitialized request.
 			 */
-			kfree(policy->min_freq_req);
+			kfree(limits);
 			policy->min_freq_req = NULL;
 			goto out_destroy_policy;
 		}
@@ -1479,7 +1536,7 @@ static int cpufreq_policy_online(struct cpufreq_policy *policy,
 		 * freq_qos_remove_request() on uninitialized request in case
 		 * of errors.
 		 */
-		policy->max_freq_req = policy->min_freq_req + 1;
+		policy->max_freq_req = &limits->max_req;
 
 		ret = freq_qos_add_request(&policy->constraints,
 					   policy->max_freq_req, FREQ_QOS_MAX,
