@@ -1668,13 +1668,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 2381);
+    expect(editable, 2383);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3180,
+      'metadata': 3178,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -1758,7 +1758,7 @@ void main() {
     expect(find.text('1425 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('2381 / 17779'), findsOneWidget);
+    expect(find.text('2383 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);
@@ -1798,11 +1798,11 @@ void main() {
       await tester.tap(find.byKey(const Key('has-editor')));
       await tester.enterText(find.byType(TextField), '/proc/sys/vm/');
       await tester.pumpAndSettle(const Duration(milliseconds: 250));
-      expect(find.text('23 / 17779'), findsOneWidget);
+      expect(find.text('25 / 17779'), findsOneWidget);
       for (final pair in {
         'Bộ nhớ  ·  19': 19,
-        'system  ·  4': 4,
-        'Tất cả': 23,
+        'system  ·  6': 6,
+        'Tất cả': 25,
       }.entries) {
         await tester.tap(find.byKey(const Key('control-group')));
         await tester.pumpAndSettle();

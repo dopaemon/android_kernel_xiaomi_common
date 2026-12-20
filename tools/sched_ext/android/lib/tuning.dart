@@ -6,6 +6,7 @@ import 'console.dart';
 import 'explorer.dart';
 import 'f2fs_settings.dart';
 import 'parts.dart';
+import 'writeback.dart';
 
 Widget tuningPage(BuildContext context, Console c, void Function(String) go) {
   final page = _Tuning(context, c, go);
@@ -676,6 +677,12 @@ class _Tuning {
   }
 
   List<Widget> system() {
+    final recompress = Entry(
+      l('Nén lại ZRAM khi ghi', 'ZRAM compression retries'),
+      icon: LucideIcons.layers,
+      hint: l('Giới hạn số thuật toán bổ sung', 'Limit additional compressors'),
+      onTap: () => openExplorer(context, c, go, query: zramImmediate),
+    );
     final volume = Entry(
       'F2FS',
       icon: LucideIcons.layers,
@@ -715,6 +722,7 @@ class _Tuning {
               hint: "I/O, ${t('tcp')}",
               onTap: () => explain(context, c, 'io'),
             ),
+            recompress,
             volume,
             Entry(
               'IRQ · SBalance',
@@ -763,6 +771,7 @@ class _Tuning {
     ];
     final mm = c.words(d('zram.mm')).map((s) => int.tryParse(s) ?? 0).toList();
     final vm = [
+      recompress,
       if (c.has('vm.swappiness'))
         edit(
           t('swap'),
@@ -781,23 +790,12 @@ class _Tuning {
           0,
           1000,
         ),
-      if (c.has('vm.dirty'))
-        edit(
-          "${t('dirty')} (%)",
-          'dirty',
-          'vm.dirty',
-          '/proc/sys/vm/dirty_ratio',
-          1,
-          100,
-        ),
-      if (c.has('vm.dirtybg'))
-        edit(
-          "${t('dirtybg')} (%)",
-          'dirty',
-          'vm.dirtybg',
-          '/proc/sys/vm/dirty_background_ratio',
-          1,
-          100,
+      if (c.has('vm.dirty') || c.has('vm.bytes'))
+        WritebackEntry(c, WritebackLimit(false, d('vm.dirty'), d('vm.bytes'))),
+      if (c.has('vm.dirtybg') || c.has('vm.bgbytes'))
+        WritebackEntry(
+          c,
+          WritebackLimit(true, d('vm.dirtybg'), d('vm.bgbytes')),
         ),
       if (c.has('mglru'))
         flag(

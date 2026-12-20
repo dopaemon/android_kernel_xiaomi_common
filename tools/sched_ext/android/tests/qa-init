@@ -479,6 +479,109 @@ if [ -f "$app/toolkit.sh" ]; then
     $b grep -Fxq 'delete system peak_refresh_rate' /tmp/qa-reset
     echo QA_TOOLKIT_WRITES_PASS
 
+    stage_set writeback
+    wb_ratio=/proc/sys/vm/dirty_ratio
+    wb_bytes=/proc/sys/vm/dirty_bytes
+    bg_ratio=/proc/sys/vm/dirty_background_ratio
+    bg_bytes=/proc/sys/vm/dirty_background_bytes
+    wb_saved=$($b cat "$wb_ratio")
+    bg_saved=$($b cat "$bg_ratio")
+    expect_writeback() {
+        test "$($b cat "$wb_ratio")" = "$1"
+        test "$($b cat "$wb_bytes")" = "$2"
+        test "$($b cat "$bg_ratio")" = "$3"
+        test "$($b cat "$bg_bytes")" = "$4"
+        toolkit dump system > /tmp/qa-dump
+        expect_line "vm.dirty=$1"
+        expect_line "vm.bytes=$2"
+        expect_line "vm.dirtybg=$3"
+        expect_line "vm.bgbytes=$4"
+    }
+    expect_writeback_conf() {
+        test "$($b wc -l < "$conf")" -eq 2
+        $b grep -Fxq "$1" "$conf"
+        $b grep -Fxq "$2" "$conf"
+    }
+    reject_writeback() {
+        error=$1
+        shift
+        reject writeback "$@" > /tmp/qa-dump 2>&1
+        expect_line "DC_ERROR=dirty_$error"
+    }
+    expect_writeback "$wb_saved" 0 "$bg_saved" 0
+    reject set "$wb_bytes" 536870912
+    reject set "$bg_bytes" 1048576
+    reject set "$wb_bytes" 536870912 nopersist
+    reject set "$bg_bytes" 1048576 nopersist
+    reject_writeback invalid /proc/sys/vm/swappiness 10 "$wb_saved" 0
+    reject_writeback invalid "$wb_bytes" 1048576 "$wb_saved"
+    reject_writeback invalid "$wb_bytes" 1048575 "$wb_saved" 0
+    reject_writeback invalid "$bg_bytes" 536870913 "$bg_saved" 0
+    reject_writeback invalid "$wb_bytes" 01048576 "$wb_saved" 0
+    reject_writeback invalid "$wb_ratio" 0 "$wb_saved" 0
+    reject_writeback invalid "$bg_ratio" 101 "$bg_saved" 0
+    test ! -e "$conf"
+    expect_writeback "$wb_saved" 0 "$bg_saved" 0
+
+    # Start with legacy saved ratios. A stale peer alone must block a switch.
+    toolkit set "$wb_ratio" 100
+    toolkit set "$bg_ratio" 1
+    reject_writeback stale "$wb_bytes" 536870912 99 0
+    expect_writeback 100 0 1 0
+    expect_writeback_conf "$wb_ratio=100" "$bg_ratio=1"
+    toolkit writeback "$wb_bytes" 536870912 100 0
+    expect_writeback 0 536870912 1 0
+    expect_writeback_conf "$wb_bytes=536870912" "$bg_ratio=1"
+    toolkit writeback "$bg_bytes" 1048576 1 0
+    reject_writeback stale "$bg_ratio" "$bg_saved" 0 2097152
+    expect_writeback 0 536870912 0 1048576
+    expect_writeback_conf "$wb_bytes=536870912" "$bg_bytes=1048576"
+
+    # Simulate drift in both pairs. Only apply may restore the byte settings.
+    echo "$wb_saved" > "$wb_ratio"
+    echo "$bg_saved" > "$bg_ratio"
+    toolkit check > /tmp/qa-dump
+    expect_line 'Result: 0 OK, 2 failed'
+    expect_writeback "$wb_saved" 0 "$bg_saved" 0
+    toolkit apply
+    expect_writeback 0 536870912 0 1048576
+    toolkit check > /tmp/qa-dump
+    expect_line 'Result: 2 OK, 0 failed'
+    toolkit writeback "$wb_ratio" "$wb_saved" 0 536870912
+    expect_writeback_conf "$wb_ratio=$wb_saved" "$bg_bytes=1048576"
+    toolkit writeback "$bg_ratio" "$bg_saved" 0 1048576
+    expect_writeback_conf "$wb_ratio=$wb_saved" "$bg_ratio=$bg_saved"
+    toolkit reset
+    test ! -e "$conf"
+    expect_writeback "$wb_saved" 0 "$bg_saved" 0
+    # Reject either ordering of a pair saved by incompatible clients.
+    for mode in bytes-first ratio-first; do
+        if [ "$mode" = bytes-first ]; then
+            printf '%s\n' "$wb_bytes=1048576" "$wb_ratio=99" > "$conf"
+        else
+            printf '%s\n' "$wb_ratio=99" "$wb_bytes=1048576" > "$conf"
+        fi
+        reject apply >/tmp/qa-dump
+        expect_line 'Result: 0 OK, 2 failed'
+        expect_writeback "$wb_saved" 0 "$bg_saved" 0
+    done
+    $b rm "$conf"
+    # Simulate a failed rename after live verification on the RAM guest.
+    $b sed 's/^    mv -f .* || die STORAGE_ERROR$/    die STORAGE_ERROR/' "$app/toolkit.sh" >/tmp/qa-save-failure
+    if /bin/sh -s -- writeback "$wb_bytes" 1048576 "$wb_saved" 0 </tmp/qa-save-failure >/tmp/qa-dump 2>&1; then exit 1; fi
+    expect_line DC_ERROR=dirty_unsaved
+    expect_writeback 0 1048576 "$bg_saved" 0
+    test ! -e "$conf"
+    # A save-only retry should also work when the write operation is stubbed out.
+    $b sed '/^writeback() {/,/^}/s/^        printf .*dirty_verify$/        exit 1/' "$app/toolkit.sh" >/tmp/qa-save-only
+    $b grep -Fxq '        exit 1' /tmp/qa-save-only
+    /bin/sh -s -- writeback "$wb_bytes" 1048576 0 1048576 </tmp/qa-save-only
+    $b grep -Fxq "$wb_bytes=1048576" "$conf"
+    toolkit writeback "$wb_ratio" "$wb_saved" 0 1048576
+    toolkit reset
+    expect_writeback "$wb_saved" 0 "$bg_saved" 0
+    echo QA_WRITEBACK_PASS
+
     stage_set module-detection
     mod=/data/adb/modules/doracore_toolkit
     $b mkdir -p "$mod"
@@ -500,6 +603,12 @@ if [ -f "$app/toolkit.sh" ]; then
         dump_section meta 1 1
         companion=/data/adb/modules/doracore_toolkit_boot
         toolkit companion
+        expect_line meta.bytes_boot=1
+        $b cp "$companion/module.prop" /tmp/new-boot-prop
+        $b sed 's/versionCode=3/versionCode=2/' /tmp/new-boot-prop > "$companion/module.prop"
+        dump_section meta 1 1
+        expect_line meta.bytes_boot=0
+        $b cp /tmp/new-boot-prop "$companion/module.prop"
         $b rm "$mod/disable"
         reject companion
         $b touch "$mod/disable"
@@ -533,6 +642,17 @@ if [ -f "$app/toolkit.sh" ]; then
     echo QA_BOOT_COMPANION_PASS
     stage_set walt-fixtures
     . /qa-walt
+
+    # qa-walt has replaced /proc with a private tmpfs.
+    stage_set zram-fixture
+    node=/proc/sys/vm/zram_recomp_immediate
+    for level in 1 2 3; do
+        roundtrip "$node" 0 "$level"
+    done
+    invalid_change "$node" 4 0 invalid
+    invalid_change "$node" -1 0 invalid
+    invalid_change "$node" 3 1 stale
+    echo QA_ZRAM_FIXTURE_PASS
 fi
 echo QA_ALL_PASS
 trap - EXIT

@@ -622,3 +622,4 @@
 /sys/fs/f2fs/@/min_hot_blocks	storage	F2FS · Hot writeback threshold	F2FS · Ngưỡng ghi dữ liệu nóng	8:32	pages	fs/f2fs/sysfs.c:1178
 /sys/fs/f2fs/@/min_seq_blocks	storage	F2FS · Sequential writeback threshold	F2FS · Ngưỡng ghi tuần tự	128:2048	pages	fs/f2fs/sysfs.c:1177
 /sys/fs/f2fs/@/cp_interval	storage	F2FS · Periodic checkpoint interval	F2FS · Khoảng thời gian giữa các checkpoint	30:120	s	fs/f2fs/sysfs.c:1204
+/proc/sys/vm/zram_recomp_immediate	memory	ZRAM · Immediate compression retries	ZRAM · Số mức nén thêm khi ghi	0|1|2|3	-	drivers/block/zram/zram_drv.c:107

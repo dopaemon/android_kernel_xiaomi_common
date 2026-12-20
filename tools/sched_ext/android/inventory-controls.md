@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **624 mẫu đường dẫn** thuộc 10 nhóm. Có 355 đường dẫn cố định, 109 mẫu chỉ dùng `#` cho chỉ số và 148 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **625 mẫu đường dẫn** thuộc 10 nhóm. Có 356 đường dẫn cố định, 109 mẫu chỉ dùng `#` cho chỉ số và 148 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -9,7 +9,7 @@
 | CPU | 105 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 13 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
-| Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Bộ nhớ | 97 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 187 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 145 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
@@ -26,7 +26,7 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 ## Giới hạn theo driver
 
 - **CPU.** Mayfly bật `CONFIG_SCHED_BORE=y` và `CONFIG_SCHED_WALT=m`. Các nút WALT phụ thuộc vào module. Mã 4 của chính sách cửa sổ tải bị loại vì [walt.h](../../../kernel/sched/walt/walt.h#L458) định nghĩa nó là trạng thái không hợp lệ.
-- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh đọc trước, chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
+- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục cho chỉnh đọc trước, chính sách gộp yêu cầu, thống kê I/O và giới hạn nén bổ sung khi ghi.
 - **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
 - **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
 - **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài 23 quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 624 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 625 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,9 +142,33 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 624 mẫu cho thấy 520 mẫu có đường dẫn tương ứng.
-136 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 625 mẫu cho thấy 521 mẫu có đường dẫn tương ứng.
+137 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
+
+## Ngưỡng ghi và ZRAM
+
+Trong **Hệ thống → VM · ZRAM**, hai hàng điều chỉnh ngưỡng để bắt đầu
+ghi nền và ngưỡng làm chậm tiến trình ghi. Mỗi hàng có hai đơn vị loại
+trừ nhau. App cho nhập 1–100% hoặc 1.048.576–536.870.912 byte. Các mức
+MiB chỉ điền giá trị vào ô. App yêu cầu xác nhận rồi đối chiếu cả phần
+trăm lẫn số byte, đọc lại sau ghi và chỉ lưu khóa đang dùng. Các mục
+này có trình chỉnh riêng, không tính trong 625 mẫu. Nếu lưu thất bại sau
+khi áp dụng, chọn **Lưu giá trị hiện tại** để kiểm tra và lưu lại mà
+không ghi lại sysctl. Nếu tệp cũ có cả hai đơn vị của cùng một ngưỡng,
+app bỏ qua cả hai khi áp dụng. Chọn lại ngưỡng cần lưu để xóa xung đột.
+DoraCore Toolkit Boot 2.3 hỗ trợ khôi phục byte. Module gốc được ưu tiên
+nếu cùng bật và có thể chưa hỗ trợ các khóa mới. Xem
+[page-writeback.c](../../../mm/page-writeback.c#L516).
+Nếu đặt ngưỡng nền bằng hoặc cao hơn ngưỡng chính, kernel có thể dùng
+một nửa ngưỡng chính để ghi nền. Giới hạn trên giao diện là giới hạn
+ứng dụng, không đại diện cho mọi giá trị kernel chấp nhận.
+
+Mục `zram_recomp_immediate` dùng cho tất cả ổ ZRAM có hỗ trợ nén nhiều
+thuật toán. Giá trị 0 chỉ thử thuật toán chính. Mức 1–3 cho phép thử
+thêm các thuật toán đã cấu hình nếu trang mới vẫn quá lớn. Đây là thay
+đổi cho phiên hiện tại. App không nén lại trang cũ hay khởi tạo lại ổ.
+Xem [zram_drv.c](../../../drivers/block/zram/zram_drv.c#L1824).
 
 ## F2FS theo phân vùng
 

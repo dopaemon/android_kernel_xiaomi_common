@@ -88,6 +88,22 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     ),
     'attach' ||
     'binary' => l('Không nạp được scx_simple.', 'Could not load scx_simple.'),
+    'dirty_unsaved' => l(
+      'Ngưỡng đang có hiệu lực nhưng chưa lưu được. Mở lại và chọn Lưu giá trị hiện tại.',
+      'The limit is active but was not saved. Reopen it and choose Save current value.',
+    ),
+    'dirty_stale' => l(
+      'Ngưỡng ghi đã đổi. Kiểm tra lại trước khi áp dụng.',
+      'The writeback limit changed. Check the new values before applying.',
+    ),
+    'dirty_invalid' => l(
+      'Cần kiểm tra lại ngưỡng theo byte và phần trăm.',
+      'Check the byte and percentage limits.',
+    ),
+    'dirty_verify' => l(
+      'Đã gửi thay đổi nhưng chưa xác nhận được cả hai ngưỡng.',
+      'Change sent. The two limits could not be verified.',
+    ),
     'storage' => l(
       'Không thể lưu cấu hình.',
       'Unable to save the configuration.',
@@ -325,7 +341,12 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
             (!scheduler && result.error == 'kernel')) {
           _disconnect(result);
         }
-        _report(_message(result.error), result.output);
+        if (command.first == 'writeback' && root) {
+          _report(_message(result.error), '');
+          if (!_disposed) await _readRoot();
+        } else {
+          _report(_message(result.error), result.output);
+        }
         return;
       }
       if (scheduler) {

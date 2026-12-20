@@ -26,7 +26,7 @@ EDITORS = {
     'display': (r'/sys/class/backlight/panel0-backlight/brightness',
                 r'/sys/devices/virtual/touch/touch_dev/gesture_double_tap_enabled'),
     'system': (
-        r'/proc/sys/vm/(?:swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)',
+        r'/proc/sys/vm/(?:swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio|dirty_bytes|dirty_background_bytes)',
         r'/proc/sys/net/ipv4/tcp_congestion_control',
         r'/sys/kernel/mm/lru_gen/enabled', r'/sys/module/sbalance/parameters/enabled',
         r'/sys/module/oom_protect/parameters/(?:apps|unkillable)',

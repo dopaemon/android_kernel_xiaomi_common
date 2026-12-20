@@ -25,7 +25,7 @@ identify() {
     fi
 
     # If both are present, defer to the original module for boot and display events.
-    module=0 boot=0 provider=
+    module=0 boot=0 bytes_boot=0 provider=
     for id in doracore_toolkit doracore_toolkit_boot; do
         mod=$MODULES/$id
         [ -f "$mod/module.prop" ] && grep -qx "id=$id" "$mod/module.prop" || continue
@@ -33,6 +33,11 @@ identify() {
         if [ "$identity" = node ] && [ ! -e "$mod/disable" ] && [ ! -e "$mod/remove" ] &&
            [ -f "$mod/dc.sh" ] && [ -f "$mod/service.sh" ] && [ -f "$mod/post-fs-data.sh" ]; then
             boot=1 provider=$id
+            if [ "$id" = doracore_toolkit_boot ] &&
+                grep -qx 'versionCode=3' "$mod/module.prop" &&
+                grep -q '^writeback() {' "$mod/dc.sh"; then
+                bytes_boot=1
+            fi
             break
         fi
     done
@@ -98,7 +103,7 @@ save_pair() {
     tmp=$(mktemp "$DIR/.config.XXXXXX") || die STORAGE_ERROR
     {
         if [ -f "$1" ]; then
-            awk -F= -v k="$2" -v other="$4" '$1!=k && $1!=other' "$1" || die STORAGE_ERROR
+            awk -F= -v k="$2" -v other="$4" -v drop="$5" '$1!=k && $1!=other && $1!=drop' "$1" || die STORAGE_ERROR
         fi
         if [ "$1" != "$IRQCONF" ] || [ "$3" != auto ]; then
             [ -z "$4" ] || printf '%s=%s\n' "$4" "$3" || die STORAGE_ERROR
@@ -134,7 +139,49 @@ nodes() {
         fi
     done
 }
+# A byte ceiling and a percentage are two representations of one limit.
+# Never persist both keys. The kernel resets the other value on change.
+dirty_paths() {
+    case "$1" in
+        /proc/sys/vm/dirty_ratio|/proc/sys/vm/dirty_bytes) stem=/proc/sys/vm/dirty ;;
+        /proc/sys/vm/dirty_background_ratio|/proc/sys/vm/dirty_background_bytes) stem=/proc/sys/vm/dirty_background ;;
+        *) return 1 ;;
+    esac
+    ratio_file=${stem}_ratio
+    bytes_file=${stem}_bytes
+    case "$1" in
+        "$ratio_file") inactive=$bytes_file; number "$2" 1 100 ;;
+        *) inactive=$ratio_file; number "$2" 1048576 536870912 ;;
+    esac
+}
+dirty_matches() {
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$inactive")" = 0 ]
+}
+writeback() {
+    dirty_paths "$1" "$2" || die DC_ERROR=dirty_invalid
+    if [ "$#" = 4 ]; then
+        number "$3" 0 100 && { [ "$4" = 0 ] || number "$4" 1048576 536870912; } &&
+            { [ "$3" = 0 ] || [ "$4" = 0 ]; } || die DC_ERROR=dirty_invalid
+        [ "$(cat "$ratio_file")" = "$3" ] && [ "$(cat "$bytes_file")" = "$4" ] ||
+            die DC_ERROR=dirty_stale
+        if [ "$1" = "$ratio_file" ]; then old=$3; else old=$4; fi
+    fi
+    # A retry can save a verified live value without writing the sysctl again.
+    if [ "$#" != 4 ] || [ "$2" != "$old" ]; then
+        printf '%s\n' "$2" > "$1" || die DC_ERROR=dirty_verify
+    fi
+    dirty_matches "$1" "$2" || die DC_ERROR=dirty_verify
+    if [ "$#" = 4 ] || [ "$3" != nopersist ]; then
+        (trap '[ -z "$tmp" ] || rm -f "$tmp"' EXIT
+         save_pair "$SYSCONF" "$1" "$2" "" "$inactive") || die DC_ERROR=dirty_unsaved
+    fi
+}
 set_node() {
+    case "$1" in
+        /proc/sys/vm/dirty_ratio|/proc/sys/vm/dirty_background_ratio)
+            writeback "$1" "$2" "$3"
+            return ;;
+    esac
     other=
     # Move a conflicting limit first, just like the WebUI. Save both limits together.
     case "${1##*/}" in
@@ -280,6 +327,7 @@ kv() {
 }
 dump() {
     printf 'meta.module=%s\nmeta.boot=%s\nmeta.identity=%s\n' "$module" "$boot" "$identity"
+    echo "meta.bytes_boot=$bytes_boot"
     case "$1" in
         meta) ;;
         cpu)
@@ -364,6 +412,8 @@ dump() {
             kv vm.vfs     /proc/sys/vm/vfs_cache_pressure
             kv vm.dirty   /proc/sys/vm/dirty_ratio
             kv vm.dirtybg /proc/sys/vm/dirty_background_ratio
+            kv vm.bytes   /proc/sys/vm/dirty_bytes
+            kv vm.bgbytes /proc/sys/vm/dirty_background_bytes
             kv mglru      /sys/kernel/mm/lru_gen/enabled
             pgrep -x sbalanced >/dev/null 2>&1 && echo "sb.running=1"
             kv sb.enabled /sys/module/sbalance/parameters/enabled
@@ -417,7 +467,21 @@ saved_settings() {
                 mark 1 "$path"
                 continue
             fi
-            if [ "$1" = check ]; then
+            if dirty_paths "$path" "$val"; then
+                # Older modules could append a ratio without deleting bytes.
+                # Reject duplicates and both orders of a contradictory pair.
+                if ! awk -F= -v r="$ratio_file" -v b="$bytes_file" '
+                    $1==r || $1==b {n++} END {exit (n!=1)}
+                ' "$SYSCONF"; then
+                    mark 1 "$path (conflicting limits)"
+                    continue
+                fi
+                if [ "$1" = check ]; then
+                    dirty_matches "$path" "$val"
+                else
+                    (writeback "$path" "$val" nopersist)
+                fi
+            elif [ "$1" = check ]; then
                 nodes "$path" "$val" check
             else
                 # As with a manual change, adjust paired limits in the right order.
@@ -466,6 +530,8 @@ main() {
         dump:2) dump "$2"; exit $? ;;
         check:1) saved_settings check; exit $? ;;
         set:3|irq:3|display:2|display:3|display:4|bright:2|apply:1|reset:1) ;;
+        writeback:5) ;;
+        writeback:*) die DC_ERROR=dirty_invalid ;;
         set:4) [ "$4" = nopersist ] || die BAD_ARGUMENT ;;
         force:2)
             [ "$boot" = 1 ] || { [ "$2" = off ] && [ -f "$FORCECONF" ]; } || die MODULE_REQUIRED ;;
@@ -479,6 +545,7 @@ main() {
         tmp=
         trap '[ -z "$tmp" ] || rm -f "$tmp"' EXIT
         case "$1" in
+            writeback) writeback "$2" "$3" "$4" "$5" ;;
             set) set_node "$2" "$3" "$4" ;;
             irq) irq "$2" "$3" write || die IRQ_FAILED
                  save_pair "$IRQCONF" "$2" "$3" ;;

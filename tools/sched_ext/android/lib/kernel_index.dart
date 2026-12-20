@@ -268,7 +268,7 @@ final _editorPatterns = <String, RegExp>{
     r'^/sys/(class/backlight/panel0-backlight/brightness|devices/virtual/touch/touch_dev/gesture_double_tap_enabled)$',
   ),
   'system': RegExp(
-    r'^(/proc/sys/vm/(swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)|/proc/sys/net/ipv4/tcp_congestion_control|/sys/kernel/mm/lru_gen/enabled|/sys/module/sbalance/parameters/enabled|/sys/module/oom_protect/parameters/(apps|unkillable))$',
+    r'^(/proc/sys/vm/(swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio|dirty_bytes|dirty_background_bytes)|/proc/sys/net/ipv4/tcp_congestion_control|/sys/kernel/mm/lru_gen/enabled|/sys/module/sbalance/parameters/enabled|/sys/module/oom_protect/parameters/(apps|unkillable))$',
   ),
 };
 

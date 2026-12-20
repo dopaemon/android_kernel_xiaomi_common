@@ -10,6 +10,7 @@ import 'parts.dart';
 import 'network_settings.dart';
 import 'game_settings.dart';
 import 'f2fs_settings.dart';
+import 'writeback.dart';
 
 Future<void> openExplorer(
   BuildContext context,
@@ -1009,6 +1010,21 @@ class _ExplorerState extends State<KernelExplorer> {
         'This timer uses per-interface settings. Search for this name under the interface.',
       );
     }
+    if (row.name.startsWith('/proc/sys/net/') && row.name.contains('/neigh/')) {
+      if (row.detail == 'interval_probe_time_ms' &&
+          !row.name.contains('/neigh/default/')) {
+        return l(
+          'Kernel này dùng bộ hẹn giờ chung trong neigh/default/interval_probe_time_ms của cùng phiên bản IP. Giá trị riêng của giao diện không đổi lịch kiểm tra.',
+          'Managed probe scheduling uses neigh/default/interval_probe_time_ms for this IP version. This interface value has no scheduling effect.',
+        );
+      }
+      if (row.detail == 'anycast_delay') {
+        return l(
+          'Kernel này lưu giá trị nhưng không dùng nó để hẹn giờ. Với phản hồi anycast IPv6, xem proxy_delay trên cùng giao diện.',
+          'The kernel stores this value without using it as a timer. For IPv6 anycast replies, check proxy_delay on the same interface.',
+        );
+      }
+    }
     if (row.detail == 'events_poll_msecs') {
       return l(
         'Ổ phải hỗ trợ kiểm tra sự kiện. Giá trị −1 có thể là mặc định hoặc ổ không hỗ trợ.',
@@ -1036,6 +1052,11 @@ class _ExplorerState extends State<KernelExplorer> {
           return l(
             'Có thể đọc giới hạn lớn hơn mức ghi tối đa 4.294.967.295 byte. Driver còn yêu cầu căn chỉnh theo từng ổ.',
             'Readback may exceed the write limit of 4,294,967,295 bytes. Alignment also varies by disk.',
+          );
+        case 'add_random':
+          return l(
+            'Bản mayfly tham chiếu dùng LRNG. Cờ này có thể đổi nhưng hàm nhận dữ liệu ngẫu nhiên từ ổ đĩa không thực hiện thao tác nào.',
+            'The reference Mayfly kernel uses LRNG. This flag can change, but the disk randomness hook does nothing on that build.',
           );
         case 'wbt_lat_usec':
           return l(
@@ -1167,6 +1188,7 @@ class _ExplorerState extends State<KernelExplorer> {
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[
+          if (r.path == zramImmediate) zramHint(c.vi),
           if (gameHelp(r.path, c.vi) case final String text) text,
           if (r.path == inputBoostPath)
             l(
@@ -1348,6 +1370,9 @@ class _NodeState extends State<_NodeSheet> {
   NetworkSetting get network => NetworkSetting(widget.row.controlPath, c.vi);
   String display(String value) {
     if (rule.mask) return '0x$value';
+    if (rule.path == zramImmediate && rule.accepts(value)) {
+      return zramValue(value, c.vi);
+    }
     if (rule.group == 'game' && !rule.vector && rule.accepts(value)) {
       return gameValue(rule.path, value, c.vi);
     }
@@ -1586,6 +1611,7 @@ class _NodeState extends State<_NodeSheet> {
           )
         : '';
     final guidance = [
+      if (rule.path == zramImmediate) zramHint(c.vi),
       if (f2fsHelp(rule.path, c.vi, reading?.pin) case final String hint) hint,
       if (network.combined)
         'conf/all · ${network.label(reading!.confAll!)}. ${network.policy(reading!.confAll!)}',
@@ -1706,6 +1732,7 @@ class _NodeState extends State<_NodeSheet> {
                 if (f2fsHelp(rule.path, c.vi, reading?.pin)
                     case final String hint)
                   Note(hint),
+              if (rule.path == zramImmediate) Note(zramHint(c.vi)),
               if (gameHelp(rule.path, c.vi) case final String gameNote)
                 Note(gameNote),
               if (network.combined)

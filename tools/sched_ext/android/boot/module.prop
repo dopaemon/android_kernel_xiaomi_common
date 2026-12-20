@@ -1,6 +1,6 @@
 id=doracore_toolkit_boot
 name=DoraCore Toolkit Boot
-version=v2.2.0
-versionCode=2
+version=v2.3.0
+versionCode=3
 author=DoraCore Toolkit contributors
 description=Restores the Android app's saved settings and refresh rate at boot. Leaves SCX off. Based on dopaemon/DoraCore-Toolkit.

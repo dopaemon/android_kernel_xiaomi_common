@@ -28,6 +28,12 @@ module. Các bài thử ghi chỉ dùng nút phần cứng và dịch vụ Andro
 `dc.sh` khớp với `toolkit.sh`. Khi có `/dev/doracore`, bộ thử xác nhận app
 nhận diện module Boot và bật tắt cờ ép tần số quét mà SCX vẫn tắt.
 
+Mốc `QA_WRITEBACK_PASS` dùng bốn sysctl bộ nhớ thật trên máy khách tạm.
+Bài thử chuyển từ phần trăm sang byte, kiểm tra giá trị cũ và giới hạn,
+đối chiếu cấu hình đã lưu rồi khôi phục phần trăm. Bài thử yêu cầu máy
+khách khởi động ở chế độ phần trăm. Mốc `QA_ZRAM_FIXTURE_PASS` dùng tệp
+mô phỏng trong tmpfs để thử bốn mức nén và từ chối giá trị sai.
+
 Bộ thử chạy hai script khởi động với dịch vụ Android giả lập và gọi trực tiếp
 `relock` để kiểm tra khôi phục tần số. Chưa thử sự kiện inotify của Android.
 Cần thử riêng giao diện, quyền root Android, khởi động lại và thao tác ghi
