@@ -6,6 +6,17 @@ from generate import TARGET, config_values, declarations, modules
 
 
 class InventoryTests(unittest.TestCase):
+    def test_erofs_attributes(self):
+        blob = b"""EROFS_ATTR_FEATURE(metabox);
+EROFS_ATTR_RW_UI(dir_ra_bytes, erofs_sb_info);
+EROFS_ATTR_FUNC(drop_caches, 0200);
+"""
+        self.assertEqual(list(declarations("fs/erofs/sysfs.c", blob)), [
+            ("fs/erofs/sysfs.c:1", "sysfs", "metabox", "0444"),
+            ("fs/erofs/sysfs.c:2", "sysfs", "dir_ra_bytes", "0644"),
+            ("fs/erofs/sysfs.c:3", "sysfs", "drop_caches", "0200"),
+        ])
+
     def test_config_flags_and_privacy(self):
         source = """
 CONFIG_BUILTIN=y
@@ -34,7 +45,10 @@ CONFIG_MODULE_SIG_KEY="keys/private.pem"
 
     def test_shipped_asset(self):
         data = json.loads(TARGET.read_bytes())
-        self.assertEqual(set(data), {"revision", "config", "modules", "interfaces"})
+        self.assertEqual(set(data), {"revision", "source_revision", "config", "modules", "interfaces"})
+        self.assertRegex(data["source_revision"], "^[a-f0-9]{40}$")
+        self.assertTrue(any(row[0].startswith("mm/damon/sysfs.c:") and row[2] == "refresh_ms"
+                            for row in data["interfaces"]))
         self.assertRegex(data["revision"], "^[a-f0-9]{40}$")
         self.assertEqual(data["config"]["CONFIG_ARM64"], "y")
         self.assertEqual(data["config"]["CONFIG_SCHED_BORE"], "y")

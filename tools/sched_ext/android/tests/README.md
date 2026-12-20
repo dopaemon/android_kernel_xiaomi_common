@@ -58,3 +58,6 @@ bí danh và đường dẫn trong cả hai lần quét, thử ghi nhầm đích
 hai ổ khi đổi bộ lập lịch và kích thước đọc trước riêng của sdb, rồi đọc
 các mục nâng cao sau mỗi lần đổi bộ lập lịch. Xem `QA_UFS_ISOLATION_PASS`,
 `QA_UFS_READ` và `QA_UFS_PASS`.
+
+Có thể dùng `--accel hvf` trên máy Mac ARM64 có Hypervisor.framework.
+Khi đó QEMU chạy với CPU host. Mặc định vẫn là TCG với CPU max.

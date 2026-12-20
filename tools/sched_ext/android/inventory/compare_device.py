@@ -87,6 +87,8 @@ def compare(reports):
             token = '@'
             if '/bdi/' in path:
                 expr = r'[0-9]+:[0-9]+'
+            elif path.startswith('/sys/fs/erofs/'):
+                expr = r'[a-zA-Z0-9_.:-]+'
             elif path.startswith('/sys/block/'):
                 expr = r'sd[a-z]+'
             elif '/slab/' in path:
@@ -127,6 +129,8 @@ def compare(reports):
         lookup = aliases.get(path, path)
         key = lookup if lookup in rules else next((p for rx, p in patterns if rx.fullmatch(lookup)), None)
         if '/@/' in lookup or '/**/' in lookup or '#' in lookup:
+            key = None
+        if lookup.startswith('/sys/fs/erofs/features/'):
             key = None
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None

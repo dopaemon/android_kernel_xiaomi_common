@@ -1,16 +1,16 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **464 mẫu đường dẫn** thuộc 10 nhóm. Có 312 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 64 mẫu dùng `@` cho tên ổ SCSI, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **478 mẫu đường dẫn** thuộc 10 nhóm. Có 324 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 66 mẫu dùng `@` cho tên ổ SCSI, phân vùng EROFS, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
-Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
+Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
 | CPU | 89 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
-| Bộ nhớ | 83 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 104 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Bộ nhớ | 95 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Lưu trữ | 106 | EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 113 | IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
@@ -82,7 +82,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 464 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 478 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -119,3 +119,23 @@ DCVS dùng các mức 0x0 đến 0x3. Đọc lại chỉ xác nhận mức drive
 Firmware có thể từ chối. Các module đồ họa ngoài cây không có trong danh
 sách module tham chiếu nên cần đối chiếu lại trên ROM. Nút throttling
 trong driver này chỉ có tác dụng trên Adreno 540.
+
+
+## EROFS và Qualcomm Memlat
+
+Mỗi phân vùng EROFS có thể cho chỉnh `sync_decompress`. Mức 0 để kernel
+tự chọn, mức 1 áp dụng cả cho lượt đọc nhỏ, mức 2 tắt giải nén đồng bộ.
+Chế độ tự động có thể chuyển sang 1 khi kernel cần. Bản cập nhật EROFS
+còn cho chỉnh `dir_ra_bytes`, mặc định 16.384 byte. Đặt 0 để tắt đọc trước
+thư mục. Hai mục đã qua thử đọc, ghi và khôi phục trong máy khách ARM64
+có gắn ảnh EROFS. Trên mayfly chỉ thấy `sync_decompress` khi quét.
+
+Memlat hỗ trợ chu kỳ lấy mẫu 4–32 ms và ngưỡng số lệnh giữa hai lần trượt
+bộ nhớ đệm 50–800 cho 11 bộ theo dõi của DDR, DDRQOS, LLCC và L3.
+Chu kỳ ngắn có thể tăng tải CPU. Ngưỡng cao có thể tăng nhu cầu băng
+thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng có CPUCP,
+thay đổi chu kỳ chung còn có thể tác động tới firmware.
+
+Lần quét chỉ đọc qua ADB trên mayfly khớp 417 mẫu trong 478 mẫu của
+danh mục. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Index an ARM64 Kbuild output and candidate declarations at its exact Git HEAD.
+"""Index an ARM64 Kbuild output and declarations from a recorded Git revision.
 
 Run python3 tools/sched_ext/android/inventory/generate.py [--build DIR] [--check]
 from any directory. DIR must contain .config, modules.order and HEAD (full SHA).
@@ -116,6 +116,7 @@ FIXED = {
     "__ATTR_IGNORE_LOCKDEP", "__ATTR_PREALLOC", "__ATTR_RO_MODE", "__ATTR_RW_MODE",
     "cpufreq_freq_attr_ro_perm", "IIO_DEVICE_ATTR_NAMED", "IIO_CONST_ATTR",
     "IIO_CONST_ATTR_NAMED", "IIO_STATIC_CONST_DEVICE_ATTR",
+    "EROFS_ATTR_FUNC", "EROFS_ATTR_RW_UI", "EROFS_ATTR_RW_BOOL", "EROFS_ATTR_FEATURE",
     "QUEUE_RO_ENTRY", "QUEUE_RW_ENTRY", "early_param", "__setup", "__setup_param",
     "create_proc_entry", "proc_create", "proc_mkdir", "proc_mkdir_mode", "proc_mkdir_data",
 }
@@ -170,6 +171,10 @@ def candidate(name, args):
     if len(args) < 1:
         return
     mode = args[1] if len(args) > 1 else ""
+    if name == "EROFS_ATTR_FEATURE":
+        return "sysfs", args[0], "0444"
+    if name in ("EROFS_ATTR_RW_UI", "EROFS_ATTR_RW_BOOL"):
+        return "sysfs", args[0], "0644"
     if name in PARAMS:
         if name == "__module_param_call":
             if len(args) >= 5:
@@ -242,26 +247,31 @@ def declarations(path, blob):
         yield (f"{path}:{line}", kind, key, mode if PERM.fullmatch(mode) else "")
 
 
-def generate(build):
+def generate(build, source_revision=None):
     revision = (build / "HEAD").read_text().strip()
     config = config_values((build / ".config").read_text())
     ordered = modules((build / "modules.order").read_text())
     if config.get("CONFIG_ARM64") != "y" or not ordered:
         raise ValueError("expected a configured ARM64 module build")
+    source_revision = source_revision or revision
     rows = list(dict.fromkeys(
-        row for path, blob in sources(revision) for row in declarations(path, blob)
+        row for path, blob in sources(source_revision) for row in declarations(path, blob)
     ))
     if not rows:
         raise ValueError("no interface declarations found")
-    return dict(revision=revision, config=config, modules=ordered, interfaces=rows)
+    return dict(revision=revision, source_revision=source_revision, config=config, modules=ordered, interfaces=rows)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=BUILD)
     parser.add_argument("--check", action="store_true", help="check without writing")
+    parser.add_argument("--source-revision", help="full Git SHA for declarations only")
     args = parser.parse_args()
-    payload = generate(args.build)
+    revision = args.source_revision
+    if revision is None and args.build == BUILD:
+        revision = "d807bb2a3f9b6240ac4a5469bb8c502160ce7341"
+    payload = generate(args.build, revision)
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
     if args.check:
         if TARGET.read_bytes() != encoded:

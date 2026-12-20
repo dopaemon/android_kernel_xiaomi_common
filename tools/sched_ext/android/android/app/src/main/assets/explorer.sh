@@ -22,6 +22,12 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
+        /sys/fs/erofs/*/sync_decompress|/sys/fs/erofs/*/dir_ra_bytes)
+            instance=${1#/sys/fs/erofs/}
+            instance=${instance%/*}
+            case "$instance" in ''|.|..|features|*[!a-zA-Z0-9_.:-]*) return 1 ;; esac
+            [ ! -L "/sys/fs/erofs/$instance" ] || return 1
+            template="/sys/fs/erofs/@/${1##*/}" ;;
         /sys/block/sd*/queue/*)
             disk=${1#/sys/block/sd}
             disk=${disk%%/*}
@@ -64,19 +70,27 @@ numeric_matches() {
     case "$digits" in ''|*[!0-9]*) return 1 ;; esac
 }
 
+# Android mksh uses an external printf. Avoid spawning a process for
+# every result while preserving spaces and NUL separators for xargs.
+if [ -n "${KSH_VERSION:-}" ] && command -v print >/dev/null 2>&1; then
+    emit_path() { print -rn -- "$1"; print -n -- '\000'; }
+else
+    emit_path() { printf '%s\0' "$1"; }
+fi
+
 registry_paths() {
     registry | while IFS="$TAB" read -r key rest; do
         case "$key" in ''|'#'*) continue ;;
             /sys/block/@/queue/*)
                 for item in /sys/block/sd*/"${key#/sys/block/@/}"; do
                     [ -f "$item" ] && family "$item" || continue
-                    [ "$template" = "$key" ] && printf '%s\0' "$item"
+                    [ "$template" = "$key" ] && emit_path "$item"
                 done
                 continue ;;
-            /proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
+            /sys/fs/erofs/@/*|/proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
                 for item in "${key%%@*}"*"${key#*@}"; do
                     [ -f "$item" ] && in_scope "$item" && family "$item" || continue
-                    [ "$template" = "$key" ] && printf '%s\0' "$item"
+                    [ "$template" = "$key" ] && emit_path "$item"
                 done
                 continue ;;
             *'/@/'*|*'/**/'*) continue ;; esac
@@ -88,7 +102,7 @@ registry_paths() {
         for item do
             [ -f "$item" ] || continue
             case "$key" in *'#'*) numeric_matches "$key" "$item" || continue ;; esac
-            printf '%s\0' "$item"
+            emit_path "$item"
         done
     done || return 1
 }
@@ -108,7 +122,7 @@ control_paths() {
         case "$item" in
             */power/autosuspend_delay_ms) IFS= read -r delay < "$item" || continue ;;
         esac
-        printf '%s\0' "$item"
+        emit_path "$item"
     done
 }
 
@@ -126,7 +140,7 @@ alias_paths() {
         /sys/class/kgsl/kgsl-3d0/devfreq/governor \
         /sys/class/qcom-battery/night_charging /sys/class/qcom-battery/input_suspend \
         /sys/class/backlight/panel0-backlight/brightness; do
-        [ ! -f "$item" ] || printf '%s\0' "$item"
+        [ ! -f "$item" ] || emit_path "$item"
     done
 }
 
@@ -137,7 +151,7 @@ aliases() {
         case "$target" in /sys/devices/*) ;; *) continue ;; esac
         in_scope "$target" && in_scope "$item" || continue
         [ "${target##*/}" = "${item##*/}" ] || continue
-        printf 'DC_ALIAS\t%s\t%s\n' "$target" "$item"
+        echo "DC_ALIAS${TAB}$target${TAB}$item"
     done
 }
 
@@ -249,7 +263,7 @@ authorize() {
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
         /proc/sys/net/ipv[46]/conf/*|/proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
-        /sys/block/sd*/queue/*|/sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
+        /sys/fs/erofs/*|/sys/block/sd*/queue/*|/sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
     spec=$(registry | awk -F '\t' -v node="$template" '

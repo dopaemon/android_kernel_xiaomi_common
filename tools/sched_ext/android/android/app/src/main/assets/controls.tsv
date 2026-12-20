@@ -462,3 +462,17 @@
 /sys/class/kgsl/kgsl-3d0/dcvs_tuning_numbusy	gpu	Adreno DCVS response level under load	Adreno DCVS · Mức phản hồi khi tải tăng	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:570
 /sys/block/@/queue/scheduler	storage	SCSI · I/O scheduler for this disk	SCSI · Bộ lập lịch I/O của ổ này	none|mq-deadline|kyber|adios|bfq	-	block/blk-sysfs.c:496
 /sys/block/@/queue/read_ahead_kb	storage	SCSI · Read-ahead for this disk	SCSI · Đọc trước trên ổ này	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490
+/sys/fs/erofs/@/sync_decompress	storage	EROFS · Synchronous decompression policy	EROFS · Chế độ giải nén đồng bộ	0|1|2	-	fs/erofs/sysfs.c:62
+/sys/fs/erofs/@/dir_ra_bytes	storage	EROFS · Directory read-ahead	EROFS · Đọc trước khi duyệt thư mục	0|4096|8192|16384|32768|65536|131072	B	fs/erofs/sysfs.c:68
+/sys/devices/system/cpu/bus_dcvs/memlat_settings/sample_ms	memory	Memlat sampling interval	Memlat · Chu kỳ lấy mẫu	4:32	ms	drivers/soc/qcom/dcvs/memlat.c:466
+/sys/devices/system/cpu/bus_dcvs/DDR/soc:qcom,memlat:ddr:silver/ipm_ceil	memory	DDR Silver · Instructions per cache miss	DDR Silver · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/DDR/soc:qcom,memlat:ddr:gold/ipm_ceil	memory	DDR Gold · Instructions per cache miss	DDR Gold · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/DDR/soc:qcom,memlat:ddr:prime/ipm_ceil	memory	DDR Prime · Instructions per cache miss	DDR Prime · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/DDR/soc:qcom,memlat:ddr:prime-latfloor/ipm_ceil	memory	DDR Prime Latfloor · Instructions per cache miss	DDR Prime Latfloor · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/LLCC/soc:qcom,memlat:llcc:silver/ipm_ceil	memory	LLCC Silver · Instructions per cache miss	LLCC Silver · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/LLCC/soc:qcom,memlat:llcc:gold/ipm_ceil	memory	LLCC Gold · Instructions per cache miss	LLCC Gold · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/L3/soc:qcom,memlat:l3:silver/ipm_ceil	memory	L3 Silver · Instructions per cache miss	L3 Silver · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/L3/soc:qcom,memlat:l3:gold/ipm_ceil	memory	L3 Gold · Instructions per cache miss	L3 Gold · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/L3/soc:qcom,memlat:l3:prime/ipm_ceil	memory	L3 Prime · Instructions per cache miss	L3 Prime · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/DDRQOS/soc:qcom,memlat:ddrqos:gold/ipm_ceil	memory	DDRQOS Gold · Instructions per cache miss	DDRQOS Gold · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/devices/system/cpu/bus_dcvs/DDRQOS/soc:qcom,memlat:ddrqos:prime-latfloor/ipm_ceil	memory	DDRQOS Prime Latfloor · Instructions per cache miss	DDRQOS Prime Latfloor · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672

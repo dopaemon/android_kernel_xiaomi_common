@@ -133,6 +133,14 @@ class ComparisonTests(unittest.TestCase):
             compare([dict(report, aliases={device: alias}),
                      dict(report, aliases={device: alias.replace('sda', 'sdb')})])
 
+    def test_erofs_device_paths(self):
+        summary, _ = compare([sample('sys',
+            ('/sys/fs/erofs/dm-3/dir_ra_bytes', '644'),
+            ('/sys/fs/erofs/loop0/sync_decompress', '644'),
+            ('/sys/fs/erofs/features/sync_decompress', '644'),
+            ('/sys/fs/erofs/dm-3/drop_caches', '200'))])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 1, 'write-only': 1})
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

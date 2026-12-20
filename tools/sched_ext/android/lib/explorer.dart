@@ -223,7 +223,7 @@ class _ExplorerState extends State<KernelExplorer> {
     if (visible.isEmpty) return;
     final snapshot = (
       dataset: selected,
-      revision: index!.revision,
+      revision: index!.revisionFor(selected),
       device: device,
       partial: partial,
       total: rows.length,
@@ -254,7 +254,7 @@ class _ExplorerState extends State<KernelExplorer> {
       );
     }
     if (!selected.live) {
-      final rev = index?.revision.substring(0, 12) ?? '';
+      final rev = index?.revisionFor(selected).substring(0, 12) ?? '';
       return selected == Dataset.source
           ? l(
               'Mã nguồn · $rev. Khai báo có thể thuộc driver chưa được build.',
@@ -1174,6 +1174,13 @@ class _NodeState extends State<_NodeSheet> {
                   ),
                 )
               else ...[
+                if (rule.path.endsWith('/sync_decompress'))
+                  Note(
+                    l(
+                      '0 tự động · 1 đồng bộ cả lượt đọc nhỏ · 2 tắt giải nén đồng bộ. Kernel có thể tự chuyển 0 sang 1.',
+                      '0 automatic · 1 include small reads · 2 disable synchronous decompression. The kernel can switch 0 to 1.',
+                    ),
+                  ),
                 if (rule.vector)
                   _VectorFields(
                     rule: rule,

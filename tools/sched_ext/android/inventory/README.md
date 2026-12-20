@@ -9,6 +9,11 @@ python3 -B tools/sched_ext/android/inventory/test_generate.py
 python3 tools/sched_ext/android/inventory/generate.py --check
 ```
 
+The declaration index uses the committed kernel sources at
+`d807bb2a3f9b`. The build metadata and offline QEMU inventory still describe
+`dbd4cbb5081e`. Use `--source-revision FULL_SHA` to select another source tree.
+For a custom build directory, the default source revision is that build's HEAD.
+
 The default input directory is `.build/mayfly-scx-dbd4cbb5081e`. For another
 ARM64 build, pass `--build DIR`. Keep the generated `.config`, `modules.order`
 and a plain-text `HEAD` containing the 40-character commit ID of the source
@@ -20,6 +25,7 @@ asset byte for byte.
 ## Interpreting results
 
 - `revision` is the source commit recorded by the reference build.
+- `source_revision` records the Git commit used to generate `interfaces`.
 - `config` contains Kconfig option names and their values as strings. Boolean
   and tristate options preserve `y` or `m`, numeric options preserve the original
   decimal or hexadecimal text, and simple strings omit their enclosing quotes.
@@ -95,3 +101,13 @@ The row columns remain unchanged. The comparator checks the two paths, uses
 only the alias from the captured metadata for matching, and emits an alias
 column. It rejects conflicting aliases and mode changes across input files.
 No host symlinks or paths from an export are opened.
+
+### Replay a private device capture
+
+Run `DORACORE_CAPTURE=/local/path flutter test test/device_capture_test.dart`
+from the Android project to check both parsing and export against a known
+capture. Without that variable the capture test is skipped. The directory
+must contain `sys.txt`, `sysctl.txt`, `proc.txt` and `controls.txt` with
+unaltered tab-separated scan output, including the DC_STATUS trailer.
+Provide `summary.json` from the comparator for the same scans. Keep the
+original paths and captures outside the repository.

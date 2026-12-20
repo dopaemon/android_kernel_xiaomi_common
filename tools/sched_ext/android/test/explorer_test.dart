@@ -173,7 +173,7 @@ void main() {
         utf8.decode(
           encodeReport((
             dataset: ds,
-            revision: catalog.revision,
+            revision: catalog.revisionFor(ds),
             device: false,
             partial: false,
             total: rows.length,
@@ -185,6 +185,20 @@ void main() {
         payload['origin'],
         ds == Dataset.controls ? 'templates' : 'reference',
       );
+      if (ds == Dataset.source) {
+        expect(payload['revision'], catalog.sourceRevision);
+        expect(payload['revision'], isNot(catalog.revision));
+        expect(
+          rows.any(
+            (r) =>
+                r.detail.startsWith('mm/damon/sysfs.c:') &&
+                r.name == 'refresh_ms',
+          ),
+          true,
+        );
+      } else if (ds != Dataset.controls) {
+        expect(payload['revision'], catalog.revision);
+      }
       expect(payload['rows'].length, rows.length);
       expect(payload['rows'].first.length, payload['columns'].length);
     }
@@ -409,6 +423,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining(replacement), findsOneWidget);
       expect(calls.length, 2);
+    },
+  );
+
+  test(
+    'EROFS uses per-mount controls and never edits features or drop_caches',
+    () {
+      final matched = KernelIndex.parseLive((
+        Dataset.sys,
+        '644\t/sys/fs/erofs/dm-1/sync_decompress\n644\t/sys/fs/erofs/loop0/dir_ra_bytes\n644\t/sys/fs/erofs/features/dir_ra_bytes\n200\t/sys/fs/erofs/dm-1/drop_caches\n644\t/sys/fs/erofs/sub/dir/sync_decompress',
+        catalog.rules,
+      ));
+      expect(
+        matched.where((r) => r.hasEditor).map((r) => r.name),
+        unorderedEquals([
+          '/sys/fs/erofs/dm-1/sync_decompress',
+          '/sys/fs/erofs/loop0/dir_ra_bytes',
+        ]),
+      );
+      expect(
+        catalog.datasets[Dataset.source]!.any(
+          (r) =>
+              r.name == 'dir_ra_bytes' &&
+              r.detail.startsWith('fs/erofs/sysfs.c:'),
+        ),
+        true,
+      );
     },
   );
 

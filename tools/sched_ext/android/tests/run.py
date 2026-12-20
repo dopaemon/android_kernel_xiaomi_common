@@ -100,7 +100,7 @@ def make_initrd(args, work):
 def boot(args, initrd):
     command = [
         'qemu-system-aarch64', '-M', 'virt,gic-version=3,highmem=off',
-        '-accel', 'tcg', '-cpu', 'max', '-m', '2048', '-smp', str(args.cpus),
+        '-accel', args.accel, '-cpu', 'host' if args.accel == 'hvf' else 'max', '-m', '2048', '-smp', str(args.cpus),
         '-nic', 'none', '-display', 'none', '-serial', 'stdio', '-monitor', 'none',
         '-no-reboot', '-kernel', args.image, '-initrd', initrd, '-append',
         'console=ttyAMA0,115200 earlycon=pl011,0x09000000 rdinit=/qa-init loglevel=7 panic=2',
@@ -142,6 +142,8 @@ def main():
     parser.add_argument('--busybox', required=True, type=Path, help='static ARM64 BusyBox')
     parser.add_argument('--cc', default='aarch64-linux-gnu-gcc', help='ARM64 compiler')
     parser.add_argument('--apksigner', default=shutil.which('apksigner'))
+    parser.add_argument('--accel', choices=['tcg', 'hvf'], default='tcg',
+                        help='use hvf on an ARM64 Mac or tcg for portable emulation')
     parser.add_argument('--cpus', type=int, default=2)
     parser.add_argument('--timeout', type=int, default=1700)
     parser.add_argument('--log', type=Path, default=Path('doracore-qemu.log'))

@@ -61,7 +61,8 @@ hãy kiểm tra tên đường dẫn có chứa thông tin thiết bị hay khô
 
 - **Chưa kết nối** có thể xem [quy tắc chỉnh](inventory-controls.md),
   cấu hình mayfly và module đã build, cùng [chỉ mục mã nguồn](inventory/README.md).
-  Kconfig của bản tham chiếu không xác định trạng thái điện thoại hiện tại.
+  Mục **Khai báo** ghi phiên bản mã nguồn riêng. Cấu hình và module
+  mang phiên bản bản dựng mayfly. Hai phiên bản có thể khác nhau.
 - **Đã kết nối** có thể quét các file trên sysfs, sysctl, thư mục proc của
   hãng, module đang nạp và cấu hình kernel hiện tại nếu có. Nhấn nút làm mới
   để quét lại sau khi đổi governor hoặc nạp module. Cờ ghi là quyền của file.

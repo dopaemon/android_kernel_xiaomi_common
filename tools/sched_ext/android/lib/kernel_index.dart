@@ -62,6 +62,7 @@ class ControlRule {
     final component = switch (token) {
       '#' => r'[0-9]+',
       '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
+      '@' when path.startsWith('/sys/fs/erofs/') => r'[a-zA-Z0-9_.:-]+',
       '@' when path.startsWith('/sys/block/') => r'sd[a-z]+',
       '@' when path.contains('/bdi/') => r'[0-9]+:[0-9]+',
       '@' => r'[a-zA-Z0-9_.-]{1,15}',
@@ -76,6 +77,9 @@ class ControlRule {
       return false;
     }
     if (path.contains('/conf/@/') && node.contains('/conf/all/')) return false;
+    if (path.startsWith('/sys/fs/erofs/') && node.contains('/features/')) {
+      return false;
+    }
     return pattern.hasMatch(node);
   }
 
@@ -222,8 +226,11 @@ class EntryData {
 }
 
 class KernelIndex {
-  KernelIndex(this.revision, this.rules, this.datasets);
-  final String revision;
+  KernelIndex(this.revision, this.sourceRevision, this.rules, this.datasets);
+  final String revision, sourceRevision;
+
+  String revisionFor(Dataset dataset) =>
+      dataset == Dataset.source ? sourceRevision : revision;
   final List<ControlRule> rules;
   final Map<Dataset, List<EntryData>> datasets;
 
@@ -261,18 +268,24 @@ class KernelIndex {
     final config = catalog['config'] as Map<String, dynamic>;
     final modules = catalog['modules'] as List;
     final declarations = catalog['interfaces'] as List;
-    return KernelIndex(catalog['revision'], rules, {
-      Dataset.built: [
-        for (final e in config.entries) EntryData(e.key, '', e.value),
-      ],
-      Dataset.packaged: [
-        for (final path in modules) EntryData(path.split('/').last, path, 'ko'),
-      ],
-      Dataset.source: [
-        for (final r in declarations)
-          EntryData(r[2], r[0], r[1] + (r[3] == '' ? '' : ' · ${r[3]}')),
-      ],
-    });
+    return KernelIndex(
+      catalog['revision'],
+      catalog['source_revision'] ?? catalog['revision'],
+      rules,
+      {
+        Dataset.built: [
+          for (final e in config.entries) EntryData(e.key, '', e.value),
+        ],
+        Dataset.packaged: [
+          for (final path in modules)
+            EntryData(path.split('/').last, path, 'ko'),
+        ],
+        Dataset.source: [
+          for (final r in declarations)
+            EntryData(r[2], r[0], r[1] + (r[3] == '' ? '' : ' · ${r[3]}')),
+        ],
+      },
+    );
   }
 
   List<EntryData> get templates => [
