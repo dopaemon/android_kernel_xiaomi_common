@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Exercise the controllers of a signed DoraCore APK inside a disposable ARM64 guest."""
+import argparse
+import gzip
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+APP = 'data/app/test'
+EXEC = stat.S_IFREG | 0o755
+LINK = stat.S_IFLNK | 0o777
+SECTIONS = ('cpu', 'gpu', 'battery', 'system', 'info', 'display')
+
+
+def boot_files(payload, toolkit):
+    names = ('module.prop', 'service.sh', 'post-fs-data.sh', 'dc.sh', 'action.sh', 'skip_mount')
+    with zipfile.ZipFile(io.BytesIO(payload)) as boot_zip:
+        corrupt = boot_zip.testzip()
+        if corrupt:
+            raise SystemExit(f'Corrupt Boot ZIP entry: {corrupt}')
+        for name in names:
+            if boot_zip.namelist().count(name) != 1:
+                raise SystemExit(f'Expected a single Boot ZIP entry for {name}')
+            content = boot_zip.read(name)
+            if name == 'module.prop' and b'id=doracore_toolkit_boot' not in content.splitlines():
+                raise SystemExit('Unexpected Boot module ID')
+            if name == 'dc.sh' and content != toolkit:
+                raise SystemExit('Boot dc.sh and APK toolkit.sh differ')
+            if name.endswith('.sh') and not (boot_zip.getinfo(name).external_attr >> 16) & 0o111:
+                raise SystemExit(f'Boot script is not executable: {name}')
+            if name.endswith('.sh') and not content.strip():
+                raise SystemExit(f'Empty Boot script: {name}')
+            yield name, content
+
+
+def make_initrd(args, work):
+    """Create a newc archive without requiring cpio or root on the host."""
+    data = bytearray()
+
+    def add(name, mode, content=b'', major=0, minor=0):
+        filename = name.encode() + b'\0'
+        fields = (len(data) + 1, mode, 0, 0, 2 if stat.S_ISDIR(mode) else 1,
+                  0, len(content), 0, 0, major, minor, len(filename), 0)
+        data.extend(b'070701' + ''.join(f'{i:08x}' for i in fields).encode())
+        for block in (filename, content):
+            data.extend(block)
+            data.extend(b'\0' * (-len(data) % 4))
+
+    for name in ('dev', 'proc', 'sys', 'tmp', 'bin', 'system', 'system/bin',
+                 'data', 'data/app', APP):
+        add(name, stat.S_IFDIR | 0o755)
+    add('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1)
+    add('bin/busybox', EXEC, args.busybox.read_bytes())
+    add('bin/sh', LINK, b'/bin/busybox')
+    add('system/bin/sh', LINK, b'/bin/busybox')
+    add('qa-init', EXEC, (HERE / 'qa-init').read_bytes())
+    add('work', EXEC, work.read_bytes())
+    with zipfile.ZipFile(args.apk) as apk:
+        def asset(name):
+            if apk.namelist().count(name) != 1:
+                raise SystemExit(f'Expected a single APK entry for {name}')
+            return apk.read(name)
+
+        scheduler = asset('lib/arm64-v8a/libscx_simple.so')
+        add(f'{APP}/libscx_simple.so', EXEC, scheduler)
+        # An independent copy tests that the app cannot replace a foreign scheduler.
+        add('scx_simple', EXEC, scheduler)
+        add(f'{APP}/root.sh', EXEC, asset('assets/root.sh'))
+        if not args.scx_only:
+            toolkit = asset('assets/toolkit.sh')
+            add(f'{APP}/toolkit.sh', EXEC, toolkit)
+            add('qa-boot', stat.S_IFDIR | 0o755)
+            for name, content in boot_files(asset('assets/DoraCore-Toolkit-Boot.zip'), toolkit):
+                mode = EXEC if name.endswith('.sh') else stat.S_IFREG | 0o644
+                add(f'qa-boot/{name}', mode, content)
+            add('android-stub', EXEC, (HERE / 'android-stub').read_bytes())
+            for name in ('getprop', 'getenforce', 'dumpsys', 'settings', 'resetprop', 'setprop'):
+                add(f'system/bin/{name}', LINK, b'/android-stub')
+    add('TRAILER!!!', 0)
+    data.extend(b'\0' * (-len(data) % 512))
+    return gzip.compress(bytes(data), compresslevel=1, mtime=0)
+
+
+def boot(args, initrd):
+    command = [
+        'qemu-system-aarch64', '-M', 'virt,gic-version=3,highmem=off',
+        '-accel', 'tcg', '-cpu', 'max', '-m', '2048', '-smp', str(args.cpus),
+        '-nic', 'none', '-display', 'none', '-serial', 'stdio', '-monitor', 'none',
+        '-no-reboot', '-kernel', args.image, '-initrd', initrd, '-append',
+        'console=ttyAMA0,115200 earlycon=pl011,0x09000000 rdinit=/qa-init loglevel=7 panic=2',
+    ]
+    print('Guest log:', args.log, flush=True)
+    try:
+        with args.log.open('wb') as log:
+            process = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
+                                     stderr=subprocess.STDOUT, timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'QEMU timed out after {args.timeout}s. See {args.log}')
+    result = args.log.read_text(errors='replace')
+    print(result[result.find('QA_BEGIN'):] if 'QA_BEGIN' in result else result[-2500:])
+    failures = ('QA_FAIL', 'WARNING: CPU', 'Kernel panic', 'BUG: ', 'Oops:',
+                'CFI failure', 'errored, disabling')
+    expected = ['QA_BORE_DEFAULT_PASS', 'QA_MODE_PASS vtime', 'QA_MODE_PASS partial',
+                'QA_MODE_PASS fifo', 'QA_SWITCH_PASS', 'QA_FOREIGN_PASS', 'QA_ALL_PASS']
+    if not args.scx_only:
+        expected.extend(('QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
+                         'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
+        expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
+    if (process.returncode or any(item not in result for item in expected)
+            or any(item in result for item in failures)):
+        raise SystemExit(f'QA failed. See {args.log}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk', type=Path)
+    parser.add_argument('--image', required=True, type=Path, help='DoraCore ARM64 Image')
+    parser.add_argument('--busybox', required=True, type=Path, help='static ARM64 BusyBox')
+    parser.add_argument('--cc', default='aarch64-linux-gnu-gcc', help='ARM64 compiler')
+    parser.add_argument('--apksigner', default=shutil.which('apksigner'))
+    parser.add_argument('--cpus', type=int, default=2)
+    parser.add_argument('--timeout', type=int, default=150)
+    parser.add_argument('--log', type=Path, default=Path('doracore-qemu.log'))
+    parser.add_argument('--scx-only', action='store_true', help='skip Toolkit tests')
+    args = parser.parse_args()
+    if not args.apksigner:
+        sdk = os.getenv('ANDROID_HOME') or os.getenv('ANDROID_SDK_ROOT')
+        if sdk:
+            args.apksigner = next(reversed(sorted(Path(sdk).glob('build-tools/*/apksigner'))), None)
+        if not args.apksigner:
+            parser.error('Pass --apksigner or set ANDROID_HOME to the Android SDK')
+    for tool in (args.cc, args.apksigner, 'qemu-system-aarch64'):
+        if not shutil.which(tool):
+            parser.error(f'Missing executable: {tool}')
+    subprocess.run([args.apksigner, 'verify', '--print-certs', args.apk], check=True)
+    print('APK SHA256:', hashlib.sha256(args.apk.read_bytes()).hexdigest(), flush=True)
+    with tempfile.TemporaryDirectory(prefix='doracore-qa-') as tmp:
+        work = Path(tmp) / 'work'
+        initrd = Path(tmp) / 'qa.cpio.gz'
+        subprocess.run([args.cc, '-O2', '-static', HERE / 'work.c', '-o', work], check=True)
+        initrd.write_bytes(make_initrd(args, work))
+        boot(args, initrd)
+
+
+if __name__ == '__main__':
+    main()

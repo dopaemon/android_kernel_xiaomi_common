@@ -1,0 +1,348 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+[ "$$" = 1 ] || exit 1
+export PATH=/bin:/system/bin
+b=/bin/busybox
+exec </dev/console >/dev/console 2>&1
+$b mount -t devtmpfs devtmpfs /dev
+$b mount -t proc proc /proc
+$b mount -t sysfs sysfs /sys
+$b mount -t tmpfs tmpfs /tmp
+for name in $($b --list); do
+    [ -e "/bin/$name" ] || $b ln -s /bin/busybox "/bin/$name"
+done
+[ -x /bin/flock ] || $b ln -s /work /bin/flock
+$b mkdir -p /data/adb /data/local/tmp
+export ASH_STANDALONE=1
+app=/data/app/test
+lib="$app/libscx_simple.so"
+root=/sys/kernel/sched_ext
+set -eu
+echo QA_BEGIN
+stage=setup
+diag() {
+    echo "QA_FAIL stage=$stage"
+    for f in /tmp/qa-dump /tmp/qa-stderr /tmp/qa-writes; do
+        if [ -s "$f" ]; then $b cat "$f"; fi
+    done
+    $b cat "$root/state" "$root/root/ops" "$root/enable_seq" || :
+    $b ls -la "$app" /data/adb || :
+    $b ps || :
+    for f in "$app"/*.log /data/adb/*/*.log /data/local/tmp/*.log; do
+        [ -f "$f" ] && $b tail -60 "$f" || :
+    done
+    $b poweroff -f
+}
+trap diag EXIT
+stage_set() {
+    stage=$1
+    echo ">>> QA $stage"
+}
+state() { $b cat "$root/state"; }
+seqno() { $b cat "$root/enable_seq"; }
+await_state() {
+    i=0
+    while [ "$(state)" != "$1" ]; do
+        i=$((i+1)); test "$i" -lt 100; $b sleep 0.1
+    done
+}
+off() {
+    await_state disabled
+    test -z "$($b cat "$root/root/ops")"
+    test "$($b cat /proc/sys/kernel/sched_bore)" = 1
+}
+on() {
+    await_state enabled
+    test "$($b cat "$root/root/ops")" = simple
+}
+ctl() {
+    echo ">>> root.sh $*"
+    /bin/sh -s -- "$lib" "$@" < "$app/root.sh"
+}
+app_cmdline() {
+    for exe in /proc/[0-9]*/exe; do
+        if [ "$($b readlink "$exe" || :)" = "$lib" ]; then
+            $b tr '\000' ' ' < "${exe%/exe}/cmdline"
+            return 0
+        fi
+    done
+    return 1
+}
+stage_set boot
+$b uname -a
+test -s /sys/kernel/btf/vmlinux
+test -x "$lib"
+off
+test "$(seqno)" = 0
+/work 0 0
+ctl status
+off
+test "$(seqno)" = 0
+echo QA_BORE_DEFAULT_PASS
+n=0
+for mode in vtime fifo partial; do
+    stage_set "$mode-start"
+    ctl start "$mode"
+    on
+    n=$((n+1))
+    test "$(seqno)" = "$n"
+    ctl status
+    cmd=$(app_cmdline)
+    echo "SCX command: $cmd"
+    case "$mode" in
+        vtime)   test "$cmd" = "$lib " ;;
+        fifo)    test "$cmd" = "$lib -f " ;;
+        partial) test "$cmd" = "$lib -p " ;;
+    esac
+    if [ "$mode" = partial ]; then
+        /work 0 0
+    else
+        /work 1 0
+    fi
+    /work 1 7
+    stage_set "$mode-stop"
+    ctl stop
+    off
+    ctl status
+    /work 0 0
+    test "$(seqno)" = "$n"
+    echo "QA_MODE_PASS $mode"
+done
+stage_set switch
+ctl start vtime
+on
+n=$(seqno)
+ctl start vtime
+test "$n" = "$(seqno)"
+ctl start partial
+on
+/work 0 0
+/work 1 7
+ctl start fifo
+on
+/work 1 0
+ctl stop
+off
+echo QA_SWITCH_PASS
+stage_set foreign
+/scx_simple &
+foreign=$!
+on
+before=$(seqno)
+ctl status
+if ctl start vtime; then
+    echo "Unexpected success starting over an external scheduler"
+    exit 1
+fi
+on
+kill -0 "$foreign"
+if ctl stop; then
+    echo "Unexpected success stopping an external scheduler"
+    exit 1
+fi
+on
+kill -0 "$foreign"
+test "$(seqno)" = "$before"
+/work 1 0
+kill -TERM "$foreign"
+wait "$foreign"
+off
+/work 0 0
+echo QA_FOREIGN_PASS
+expect_line() {
+    $b grep -Fxq "$1" /tmp/qa-dump || {
+        echo "Missing dump value $1"
+        exit 1
+    }
+}
+toolkit() { /bin/sh -s -- "$@" < "$app/toolkit.sh"; }
+reject() {
+    if toolkit "$@"; then
+        echo "Unexpected success: $*"
+        exit 1
+    fi
+}
+dump_section() {
+    section=$1
+    stage_set "dump-$section"
+    toolkit dump "$section" > /tmp/qa-dump 2> /tmp/qa-stderr
+    $b cat /tmp/qa-dump
+    test ! -s /tmp/qa-writes
+    test ! -s /tmp/qa-stderr
+    test -s /tmp/qa-dump
+    $b awk '!/^[a-zA-Z0-9._-]+=/ { exit 1 }' /tmp/qa-dump
+    expect_line "meta.module=${2:-0}"
+    expect_line "meta.boot=${3:-0}"
+    if [ -e /dev/doracore ]; then
+        expect_line meta.identity=node
+    else
+        expect_line meta.identity=release
+    fi
+    off
+    test "$(seqno)" = "$before"
+}
+if [ -f "$app/toolkit.sh" ]; then
+    before=$(seqno)
+    echo 'QA Toolkit using guest sysfs and simulated Android services'
+    for section in cpu gpu battery system info display; do
+        dump_section "$section"
+        case "$section" in
+            cpu) expect_line bore=1 ;;
+            system)
+                expect_line "vm.swappiness=$($b cat /proc/sys/vm/swappiness)"
+                expect_line "irq.ncpu=$($b grep -c '^processor' /proc/cpuinfo)" ;;
+            info)
+                expect_line "info.kernel=$($b uname -r)"
+                expect_line "info.model=QA ARM64"
+                expect_line info.device=qa-device
+                expect_line info.sdk=36
+                expect_line info.selinux=Enforcing ;;
+            display)
+                expect_line 'display.rates=60 120'
+                expect_line 'display.current=120'
+                expect_line display.mode=auto
+                expect_line bl.auto=1 ;;
+        esac
+        echo "QA_DUMP_PASS $section"
+    done
+    # Overlay synthetic Android hardware only in this disposable guest.
+    stage_set simulated-hardware
+    gpu=/tmp/class/kgsl/kgsl-3d0
+    bat=/tmp/class/power_supply/battery
+    qcom=/tmp/class/qcom-battery
+    bl=/tmp/class/backlight/panel0-backlight
+    policy=/tmp/cpu/cpufreq/policy0
+    $b mkdir -p "$gpu/devfreq" "$bat" "$qcom" "$bl" "$policy"
+    echo '0 1' > "$policy/related_cpus"
+    echo '300000 1200000' > "$policy/scaling_available_frequencies"
+    echo 'schedutil' > "$policy/scaling_governor"
+    echo 300000 > "$policy/scaling_min_freq"
+    echo 300000 > "$policy/scaling_max_freq"
+    echo 'Adreno QA' > "$gpu/gpu_model"
+    echo '305 480 700' > "$gpu/freq_table_mhz"
+    echo 'msm-adreno-tz' > "$gpu/devfreq/governor"
+    echo '700' > "$gpu/max_clock_mhz"
+    echo 480 > "$gpu/min_clock_mhz"
+    echo 0 > "$qcom/input_suspend"
+    echo '52' > "$bat/capacity"
+    echo 'Discharging' > "$bat/status"
+    echo '-201456' > "$bat/current_now"
+    echo '1' > "$qcom/night_charging"
+    echo '170' > "$bl/brightness"
+    echo '2047' > "$bl/max_brightness"
+    $b mount -o bind /tmp/class /sys/class
+    $b mount -o bind /tmp/cpu /sys/devices/system/cpu
+    dump_section cpu
+    expect_line 'cpu.0.cpus=0 1'
+    expect_line 'cpu.0.freqs=300000 1200000'
+    expect_line cpu.0.gov=schedutil
+    dump_section gpu
+    expect_line 'gpu.model=Adreno QA'
+    expect_line 'gpu.freqs=305 480 700'
+    expect_line gpu.gov=msm-adreno-tz
+    expect_line gpu.max=700
+    dump_section battery
+    expect_line bat.cap=52
+    expect_line bat.status=Discharging
+    expect_line bat.curr=-201456
+    expect_line bat.night=1
+    dump_section display
+    expect_line bl.cur=170
+    expect_line bl.max=2047
+    echo QA_SYNTHETIC_NODES_PASS
+
+    stage_set simulated-writes
+    cpu_min=/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+    gpu_max=/sys/class/kgsl/kgsl-3d0/max_clock_mhz
+    suspend=/sys/class/qcom-battery/input_suspend
+    conf=/data/adb/doracore/sysfs.conf
+    reject set "$cpu_min" 999999
+    reject set "$gpu_max" 0305
+    reject set /sys/class/kgsl/kgsl-3d0/gpu_model 1
+    reject display fixed 90
+    test ! -e "$conf"
+    toolkit set "$cpu_min" 1200000
+    toolkit set "$gpu_max" 305
+    toolkit set "$suspend" 1
+    dump_section cpu
+    expect_line cpu.0.min=1200000
+    expect_line cpu.0.max=1200000
+    dump_section gpu
+    expect_line gpu.min=305
+    expect_line gpu.max=305
+    dump_section battery
+    expect_line bat.suspend=1
+    if $b grep -q input_suspend "$conf"; then exit 1; fi
+    stage_set check-apply-reset
+    echo 0 > "$qcom/input_suspend"
+    echo 300000 > "$policy/scaling_min_freq"
+    toolkit check > /tmp/qa-dump
+    expect_line 'Result: 3 OK, 1 failed'
+    test "$($b cat "$policy/scaling_min_freq")" = 300000
+    toolkit apply
+    test "$($b cat "$policy/scaling_min_freq")" = 1200000
+    test "$($b cat "$qcom/input_suspend")" = 0
+    toolkit check > /tmp/qa-dump
+    expect_line 'Result: 4 OK, 0 failed'
+    test ! -e /tmp/qa-reset
+    toolkit reset
+    test ! -e "$conf"
+    $b grep -Fxq 'delete system peak_refresh_rate' /tmp/qa-reset
+    echo QA_TOOLKIT_WRITES_PASS
+
+    stage_set module-detection
+    mod=/data/adb/modules/doracore_toolkit
+    $b mkdir -p "$mod"
+    echo 'id=doracore_toolkit' > "$mod/module.prop"
+    dump_section meta 1 0
+    $b touch "$mod/service.sh" "$mod/post-fs-data.sh" "$mod/dc.sh"
+    if [ -e /dev/doracore ]; then
+        dump_section meta 1 1
+    else
+        dump_section meta 1 0
+    fi
+    $b touch "$mod/disable"
+    dump_section meta 1 0
+    echo QA_MODULE_STATE_PASS
+
+    stage_set boot-companion
+    $b mv /qa-boot /data/adb/modules/doracore_toolkit_boot
+    if [ -e /dev/doracore ]; then
+        dump_section meta 1 1
+        companion=/data/adb/modules/doracore_toolkit_boot
+        toolkit companion
+        $b rm "$mod/disable"
+        reject companion
+        $b touch "$mod/disable"
+        toolkit force on
+        /bin/sh "$companion/post-fs-data.sh"
+        test "$($b wc -l < /tmp/qa-props)" -eq 5
+        $b grep -qx -- '-n ro.surface_flinger.use_content_detection_for_refresh_rate false' /tmp/qa-props
+        test -f /data/adb/doracore/force_rr
+        dump_section display 1 1
+        expect_line display.force=1
+        toolkit force off
+        test ! -e /data/adb/doracore/force_rr
+        dump_section display 1 1
+        expect_line display.force=0
+        $b rm /tmp/qa-props
+        /bin/sh "$companion/post-fs-data.sh"
+        test ! -e /tmp/qa-props
+        toolkit display dynamic 60 120
+        test "$($b cat /tmp/qa-min_refresh_rate)" = 60
+        echo 60 > /tmp/qa-peak_refresh_rate
+        toolkit relock
+        test "$($b cat /tmp/qa-peak_refresh_rate)" = 120
+        toolkit set "$cpu_min" 1200000
+        echo 300000 > "$policy/scaling_min_freq"
+        /bin/sh "$companion/service.sh"
+        test "$($b cat "$policy/scaling_min_freq")" = 1200000
+        toolkit reset
+    fi
+    off
+    test "$(seqno)" = "$before"
+    echo QA_BOOT_COMPANION_PASS
+fi
+echo QA_ALL_PASS
+trap - EXIT
+$b poweroff -f

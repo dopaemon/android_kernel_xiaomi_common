@@ -1,0 +1,700 @@
+{
+  "T": {
+    "en": {
+      "cpu": "CPU",
+      "gpu": "GPU",
+      "display": "Display",
+      "battery": "Battery",
+      "system": "System",
+      "info": "Device info",
+      "cluster": "Cluster",
+      "gov": "Governor",
+      "min": "Min freq",
+      "max": "Max freq",
+      "cur": "Current",
+      "boost": "Sched boost",
+      "boostD": "WALT scheduler boost",
+      "b0": "Off",
+      "b1": "Full throttle",
+      "b2": "Conservative",
+      "b3": "Restrained",
+      "busy": "Load",
+      "temp": "Temp",
+      "model": "Model",
+      "mode": "Refresh mode",
+      "auto": "Auto",
+      "autoD": "System",
+      "dynamic": "Dynamic",
+      "dynamicD": "Min → Max",
+      "fixed": "Fixed",
+      "fixedD": "One rate",
+      "forceB": "Force refresh rate",
+      "forceT": "Force max refresh for all apps",
+      "forceD": "Apps, games and video can no longer lower the refresh rate",
+      "reboot": "Reboot needed",
+      "active": "Active",
+      "forceTip": "Works best with Fixed mode at the highest rate.",
+      "rmin": "Minimum",
+      "rmax": "Maximum",
+      "pick": "Lock a rate",
+      "apply": "Apply",
+      "supported": "Supported",
+      "status": "Status",
+      "volt": "Voltage",
+      "curr": "Current",
+      "power": "Power",
+      "health": "Health",
+      "cycle": "Cycles",
+      "soh": "Battery health",
+      "qc": "Charger",
+      "charging": "Charging control",
+      "night": "Night charging",
+      "nightD": "Use the device’s overnight charging policy",
+      "suspend": "Pause charging",
+      "suspendD": "Not kept after reboot",
+      "storage": "Storage",
+      "network": "Network",
+      "io": "I/O scheduler",
+      "tcp": "TCP congestion",
+      "swap": "Swappiness",
+      "zram": "ZRAM",
+      "algo": "Algorithm",
+      "size": "Size",
+      "ratio": "Ratio",
+      "oom": "OOM protect",
+      "oomApps": "Protect apps from LMK",
+      "oomUnkill": "Refuse SIGKILL",
+      "oomHint": "Comma-separated package names",
+      "kernel": "Kernel",
+      "device": "Device",
+      "android": "Android",
+      "rom": "ROM",
+      "soc": "SoC",
+      "ksu": "KernelSU",
+      "susfs": "SUSFS",
+      "selinux": "SELinux",
+      "uptime": "Uptime",
+      "mem": "RAM",
+      "build": "Build",
+      "reset": "Clear saved settings",
+      "resetD": "Clear Toolkit settings and release refresh rate locks. Reboot to restore kernel defaults.",
+      "donate": "Support DoraCore",
+      "donateD": "If the kernel and this toolkit help you, a coffee keeps development going.",
+      "donateBtn": "Donate",
+      "close": "Got it",
+      "light": "Light",
+      "dark": "Dark",
+      "hispeed": "Hispeed freq",
+      "hispeedD": "Jump here first when load rises",
+      "bore": "BORE",
+      "boreD": "Burst-oriented response enhancer",
+      "dt2w": "Double tap to wake",
+      "touch": "Touch",
+      "ra": "Read-ahead",
+      "lockT": "DoraCore kernel required",
+      "lockD": "This toolkit only runs on the DoraCore kernel. Flash DoraCore, then reopen the app.",
+      "sched": "Scheduler",
+      "ibms": "Input boost duration",
+      "ibon": "Boost on touch",
+      "cassD": "Let CASS take over from WALT",
+      "throttle": "Thermal throttling",
+      "throttleD": "Off = no clock drop when hot",
+      "bright": "Brightness",
+      "peak": "Peak",
+      "level": "Level",
+      "autoB": "Auto brightness",
+      "on": "On",
+      "off": "Off",
+      "manual": "Manual level (HBM range included)",
+      "vfs": "VFS cache pressure",
+      "dirty": "Dirty ratio",
+      "dirtybg": "Dirty background ratio",
+      "mglru": "MGLRU",
+      "irqAuto": "Auto",
+      "sbD": "Kernel IRQ balancer",
+      "sbFixed": "Always on (no runtime switch in this kernel)",
+      "confirm": "Tap again to confirm",
+      "none": "Not available on this device",
+      "applied": "Applied",
+      "failed": "Failed",
+      "saved": "Saved",
+      "cass": "CASS",
+      "sbalance": "SBalance",
+      "irq": "IRQ"
+    },
+    "vi": {
+      "cpu": "CPU",
+      "gpu": "GPU",
+      "display": "Màn hình",
+      "battery": "Pin",
+      "system": "Hệ thống",
+      "info": "Thông tin thiết bị",
+      "cluster": "Cụm",
+      "gov": "Governor",
+      "min": "Xung tối thiểu",
+      "max": "Xung tối đa",
+      "cur": "Hiện tại",
+      "boost": "Sched boost",
+      "boostD": "Tăng tốc bộ lập lịch WALT",
+      "b0": "Tắt",
+      "b1": "Tối đa",
+      "b2": "Vừa phải",
+      "b3": "Hạn chế",
+      "busy": "Tải",
+      "temp": "Nhiệt độ",
+      "model": "Tên máy",
+      "mode": "Chế độ tần số quét",
+      "auto": "Tự động",
+      "autoD": "Hệ thống",
+      "dynamic": "Linh hoạt",
+      "dynamicD": "Từ mức tối thiểu đến tối đa",
+      "fixed": "Cố định",
+      "fixedD": "Một mức",
+      "forceB": "Ép tần số quét",
+      "forceT": "Ép mọi app lên tần số tối đa",
+      "forceD": "App, game và video không thể hạ tần số quét nữa",
+      "reboot": "Cần khởi động lại",
+      "active": "Đang chạy",
+      "forceTip": "Hiệu quả nhất khi dùng chế độ Cố định ở mức cao nhất.",
+      "rmin": "Tối thiểu",
+      "rmax": "Tối đa",
+      "pick": "Khoá một tần số",
+      "apply": "Áp dụng",
+      "supported": "Hỗ trợ",
+      "status": "Trạng thái",
+      "volt": "Điện áp",
+      "curr": "Dòng điện",
+      "power": "Công suất",
+      "health": "Tình trạng",
+      "cycle": "Chu kỳ",
+      "soh": "Sức khỏe pin",
+      "qc": "Bộ sạc",
+      "charging": "Điều khiển sạc",
+      "night": "Sạc ban đêm",
+      "nightD": "Giới hạn sạc theo chính sách của máy",
+      "suspend": "Tạm ngưng sạc",
+      "suspendD": "Không giữ sau khi khởi động lại",
+      "storage": "Lưu trữ",
+      "network": "Mạng",
+      "io": "I/O scheduler",
+      "tcp": "TCP congestion",
+      "swap": "Swappiness",
+      "zram": "ZRAM",
+      "algo": "Thuật toán",
+      "size": "Dung lượng",
+      "ratio": "Tỉ lệ nén",
+      "oom": "Bảo vệ ứng dụng",
+      "oomApps": "Bảo vệ ứng dụng khỏi LMK",
+      "oomUnkill": "Chặn SIGKILL",
+      "oomHint": "Tên gói, cách nhau bằng dấu phẩy",
+      "kernel": "Kernel",
+      "device": "Thiết bị",
+      "android": "Android",
+      "rom": "ROM",
+      "soc": "SoC",
+      "ksu": "KernelSU",
+      "susfs": "SUSFS",
+      "selinux": "SELinux",
+      "uptime": "Thời gian chạy",
+      "mem": "RAM",
+      "build": "Bản dựng",
+      "reset": "Xóa cấu hình đã lưu",
+      "resetD": "Xóa cài đặt Toolkit và bỏ khóa tần số quét. Khởi động lại để khôi phục các giá trị kernel.",
+      "donate": "Ủng hộ DoraCore",
+      "donateD": "Nếu kernel và toolkit này giúp ích cho bạn, một ly cà phê sẽ giúp dự án tiếp tục phát triển.",
+      "donateBtn": "Donate",
+      "close": "Đã hiểu",
+      "light": "Sáng",
+      "dark": "Tối",
+      "hispeed": "Xung hispeed",
+      "hispeedD": "Nhảy lên mức này trước khi tải tăng",
+      "bore": "BORE",
+      "boreD": "Ưu tiên tác vụ tương tác",
+      "dt2w": "Chạm 2 lần để mở màn hình",
+      "touch": "Cảm ứng",
+      "ra": "Đọc trước (read-ahead)",
+      "lockT": "Cần kernel DoraCore",
+      "lockD": "Toolkit này chỉ chạy trên kernel DoraCore. Hãy flash DoraCore rồi mở lại ứng dụng.",
+      "sched": "Bộ lập lịch",
+      "ibms": "Thời gian input boost",
+      "ibon": "Tăng tốc khi chạm",
+      "cassD": "Để CASS thay WALT xếp tác vụ",
+      "throttle": "Hạ xung khi nóng",
+      "throttleD": "Tắt = không hạ xung khi nóng",
+      "bright": "Độ sáng",
+      "peak": "Tối đa",
+      "level": "Mức",
+      "autoB": "Độ sáng tự động",
+      "on": "Bật",
+      "off": "Tắt",
+      "manual": "Chỉnh tay (gồm cả vùng HBM)",
+      "vfs": "VFS cache pressure",
+      "dirty": "Dirty ratio",
+      "dirtybg": "Dirty background ratio",
+      "mglru": "MGLRU",
+      "irqAuto": "Tự động",
+      "sbD": "Bộ cân bằng IRQ của kernel",
+      "sbFixed": "Luôn bật (kernel này chưa có công tắc)",
+      "confirm": "Chạm lần nữa để xác nhận",
+      "none": "Thiết bị không hỗ trợ",
+      "applied": "Đã áp dụng",
+      "failed": "Thất bại",
+      "saved": "Đã lưu",
+      "cass": "CASS",
+      "sbalance": "SBalance",
+      "irq": "IRQ"
+    }
+  },
+  "HELP": {
+    "en": {
+      "gov": [
+        "gov",
+        [
+          "The governor decides how fast the CPU runs at each moment.",
+          "<b>walt</b>: Qualcomm's scheduler-aware governor, the best balance on Snapdragon. <b>schedutil</b>: the upstream Linux equivalent. <b>performance</b>: always max clock (hot, drains battery). <b>powersave</b>: always min clock (very slow).",
+          "Recommended: keep walt."
+        ]
+      ],
+      "cpufreq": [
+        "min",
+        [
+          "Min / Max freq bound how slow and how fast this cluster may run.",
+          "Raising <b>min</b> makes the UI feel snappier but uses more power when idle. Lowering <b>max</b> cuts heat and saves battery at the cost of peak performance.",
+          "Cluster 0 is the efficiency cores, the middle one the performance cores, the last one the prime core. Lowering the prime core max is the most effective way to keep a phone cool."
+        ]
+      ],
+      "boost": [
+        "boost",
+        [
+          "WALT sched_boost pushes tasks onto the big cores.",
+          "<b>Off</b>: normal behaviour. <b>Full throttle</b>: everything on big cores at high clocks, benchmark mode, very hot. <b>Conservative</b>: only foreground tasks get boosted. <b>Restrained</b>: lighter boost.",
+          "Keep Off for daily use; the kernel already boosts on touch."
+        ]
+      ],
+      "gpugov": [
+        "gov",
+        [
+          "How the Adreno GPU picks its clock.",
+          "<b>msm-adreno-tz</b>: Qualcomm default, scales by load. <b>performance</b>: locks the highest clock. <b>powersave</b>: locks the lowest."
+        ]
+      ],
+      "gpufreq": [
+        "min",
+        [
+          "Bounds the GPU clock.",
+          "A lower <b>max</b> keeps the phone cooler so long gaming sessions throttle less, often giving steadier FPS. A higher <b>min</b> is smoother in light games but drains more.",
+          "Frequencies above stock only show up when DoraCore's GPU OC/UV table is enabled."
+        ]
+      ],
+      "refresh": [
+        "mode",
+        [
+          "<b>Auto</b>: the ROM decides as usual.",
+          "<b>Dynamic</b>: the screen moves between Min and Max, e.g. 60–120 Hz. Idle screens drop to save battery, scrolling stays smooth.",
+          "<b>Fixed</b>: always one rate, ignoring app requests. Smoothest at a high rate, but costs battery.",
+          "144/156 Hz only appear with the panel OC overlay. The Toolkit module can reapply the rate when the ROM resets it."
+        ]
+      ],
+      "batstats": [
+        "battery",
+        [
+          "<b>Health %</b> (SOH): current full capacity compared to the design capacity. Below 80% the battery is noticeably worn.",
+          "<b>Cycles</b>: full charge cycles counted by the fuel gauge.",
+          "<b>Current</b> is shown as an absolute value; <b>Power</b> = voltage × current."
+        ]
+      ],
+      "night": [
+        "night",
+        [
+          "Stops charging at about 80% (Xiaomi night_charging).",
+          "Lithium batteries wear faster when held at 100%. Turn this on if the phone stays plugged in for long periods, such as overnight or on a desk."
+        ]
+      ],
+      "suspend": [
+        "suspend",
+        [
+          "Cuts power from the charger completely: the phone runs on battery even while plugged in.",
+          "Resume charging here or reboot. The Toolkit does not save the pause setting."
+        ]
+      ],
+      "io": [
+        "io",
+        [
+          "The I/O scheduler orders read/write requests to storage.",
+          "<b>adios</b>: low-latency scheduler built into DoraCore, good for app launch speed. <b>mq-deadline</b>: classic and stable. <b>kyber</b>: latency targets. <b>none</b>: no reordering, lowest CPU overhead on fast UFS.",
+          "Applied to all UFS LUNs (sda, sdb, ...)."
+        ]
+      ],
+      "tcp": [
+        "tcp",
+        [
+          "Congestion control decides how fast data is sent over the network.",
+          "<b>bbr / bbr3</b>: Google's model-based algorithm, faster and lower latency on mobile and lossy networks (DoraCore default). <b>cubic</b>: the Linux default. <b>westwood</b>: good on Wi-Fi with random loss."
+        ]
+      ],
+      "swap": [
+        "swap",
+        [
+          "How eagerly the kernel moves idle memory into ZRAM (0–200).",
+          "Higher keeps more apps alive in the background through compression; lower keeps more in RAM but background apps get killed sooner.",
+          "Around 100 is a good default with ZRAM."
+        ]
+      ],
+      "zram": [
+        "zram",
+        [
+          "ZRAM is compressed swap that lives in RAM.",
+          "<b>Ratio</b> is how much data fits per byte of RAM used: 3× means 3 GB of apps in 1 GB. <b>zstd</b> compresses best, <b>lz4</b> is fastest."
+        ]
+      ],
+      "oomApps": [
+        "oomApps",
+        [
+          "DoraCore oom_protect: listed packages are pinned so Simple LMK and lmkd never kill them for memory.",
+          "Good for launcher, Termux, music player, keyboard. Separate package names with commas, e.g. <b>com.termux,com.spotify.music</b>."
+        ]
+      ],
+      "oomUnkill": [
+        "oomUnkill",
+        [
+          "Listed apps refuse SIGKILL from other apps: task killers, ROM cleaners, \"boost\" buttons.",
+          "Only root or the app itself can still kill it. Use sparingly; a misbehaving app on this list is hard to stop."
+        ]
+      ],
+      "force": [
+        "forceT",
+        [
+          "Even with the rate locked, SurfaceFlinger can still lower the frame rate per app: frame rate override (e.g. game mode capping a game at 60), content detection (video, slow animation) and idle timers that drop the rate when nothing moves.",
+          "This switch turns all of them off at boot, so every app runs at the display rate. It needs a reboot because SurfaceFlinger only reads these at start.",
+          "It cannot make an app draw more frames than it renders itself: a game capped at 60 fps in its own settings stays at 60. Expect noticeably higher battery use, since the screen never slows down."
+        ]
+      ],
+      "hispeed": [
+        "hispeed",
+        [
+          "When load rises, the WALT governor jumps straight to this frequency before scaling further.",
+          "Higher feels snappier on touches and app launches; lower saves power on light load."
+        ]
+      ],
+      "bore": [
+        "bore",
+        [
+          "BORE (Burst-Oriented Response Enhancer) gives short, bursty tasks such as UI and input a priority edge over long CPU hogs.",
+          "On (default) keeps the UI responsive under heavy background load. Off uses plain EEVDF fairness."
+        ]
+      ],
+      "dt2w": [
+        "dt2w",
+        [
+          "Wakes the screen when you double tap it while off.",
+          "The touch panel stays in a low-power listening mode, costing a little standby battery. The ROM may switch it back when you change the matching setting."
+        ]
+      ],
+      "ra": [
+        "ra",
+        [
+          "How much data the kernel reads ahead of each sequential read from storage.",
+          "Larger helps big files and app loading; smaller wastes less RAM and I/O on random reads. 128-512 KB suits UFS well."
+        ]
+      ],
+      "inputboost": [
+        "ibms",
+        [
+          "WALT input boost raises CPU clocks for a short time after each touch so scrolling and taps respond instantly.",
+          "<b>Duration</b>: how long the boost lasts after a touch, in ms. Longer feels smoother but uses more power. <b>Boost on touch</b>: also apply sched_boost while touching."
+        ]
+      ],
+      "cass": [
+        "cass",
+        [
+          "CASS (Capacity Aware Superset Scheduler) is the task placement logic built into DoraCore.",
+          "Off: Qualcomm WALT places tasks (stock behaviour). On: CASS overrides WALT, often cooler and more efficient, but less tuned for Qualcomm boost hints."
+        ]
+      ],
+      "throttle": [
+        "throttle",
+        [
+          "Lets the Adreno driver drop GPU clocks when the chip gets hot.",
+          "Disabling throttling can increase temperature and power draw. Leave it enabled for normal use."
+        ]
+      ],
+      "bright": [
+        "bright",
+        [
+          "Android caps the brightness slider below the panel limit. The rest, the HBM range, is normally only used in direct sunlight.",
+          "The manual slider writes straight to the panel, so you can reach the full range. It turns off auto brightness, and Android overrides it the next time it changes brightness, so it is never saved.",
+          "Staying at full HBM for long heats the OLED and can cause burn-in. Use it outdoors, not as a daily setting.",
+          "<b>DBV</b>: the raw value the panel receives. <b>Peak nits</b>: read from the ROM brightness curve when available."
+        ]
+      ],
+      "vfs": [
+        "vfs",
+        [
+          "How readily the kernel drops cached file and directory metadata (default 100).",
+          "Lower keeps the cache longer so apps and the file manager open faster; higher frees memory sooner."
+        ]
+      ],
+      "dirty": [
+        "dirty",
+        [
+          "How much modified data may wait in RAM before it is written to storage, as % of RAM.",
+          "<b>Dirty ratio</b>: hard limit where apps start waiting for writes. <b>Background</b>: point where writing starts in the background. Lower values mean smaller, more frequent writes; higher values batch writes for speed."
+        ]
+      ],
+      "mglru": [
+        "mglru",
+        [
+          "Multi-Gen LRU, a modern way of choosing which memory to reclaim.",
+          "On (DoraCore default) keeps apps alive better under memory pressure with less CPU work. Off falls back to the classic LRU."
+        ]
+      ],
+      "sbalance": [
+        "sbalance",
+        [
+          "SBalance spreads hardware interrupts across CPU cores every second, weighting by core capacity and heat. CPU 7 (prime) is never a target.",
+          "While it runs it will move IRQs you pinned by hand. Turn it off before pinning, or leave pins on Auto.",
+          "The on/off switch needs the DoraCore kernel patch that adds sbalance.enabled."
+        ]
+      ],
+      "irq": [
+        "irq",
+        [
+          "The busiest hardware interrupts: touch, storage (ufshcd), GPU (kgsl), Wi-Fi, modem...",
+          "Pinning an IRQ to one core keeps that work off the others, for example touch on a fast core for lower latency. <b>Auto</b>: let the kernel or SBalance decide. Pins are saved by device name. The Toolkit module can restore them on boot."
+        ]
+      ],
+      "reset": [
+        "reset",
+        [
+          "Deletes every saved tweak so nothing is applied at the next boot.",
+          "Current values stay until you reboot. Use this if something feels wrong after tuning."
+        ]
+      ]
+    },
+    "vi": {
+      "gov": [
+        "gov",
+        [
+          "Governor quyết định CPU chạy nhanh hay chậm ở từng thời điểm.",
+          "<b>walt</b>: governor của Qualcomm, gắn với bộ lập lịch, cân bằng nhất trên Snapdragon. <b>schedutil</b>: bản tương đương của Linux gốc. <b>performance</b>: luôn chạy xung cao nhất (nóng, hao pin). <b>powersave</b>: luôn chạy xung thấp nhất (rất chậm).",
+          "Khuyên dùng: giữ walt."
+        ]
+      ],
+      "cpufreq": [
+        "min",
+        [
+          "Xung tối thiểu / tối đa giới hạn cụm nhân này được chạy chậm nhất và nhanh nhất bao nhiêu.",
+          "Tăng <b>tối thiểu</b> giúp máy phản hồi nhanh hơn nhưng tốn pin cả lúc rảnh. Giảm <b>tối đa</b> giúp mát máy và tiết kiệm pin, đổi lại hiệu năng đỉnh thấp hơn.",
+          "Cụm 0 là nhân tiết kiệm, cụm giữa là nhân hiệu năng, cụm cuối là nhân siêu lớn (prime). Giảm xung tối đa của nhân prime là cách hiệu quả nhất để máy mát."
+        ]
+      ],
+      "boost": [
+        "boost",
+        [
+          "WALT sched_boost đẩy các tác vụ lên nhân lớn.",
+          "<b>Tắt</b>: hoạt động bình thường. <b>Tối đa</b>: mọi thứ chạy trên nhân lớn ở xung cao, kiểu chế độ benchmark, rất nóng. <b>Vừa phải</b>: chỉ tăng tốc tác vụ đang hiển thị. <b>Hạn chế</b>: tăng tốc nhẹ.",
+          "Dùng hằng ngày nên để Tắt, kernel đã tự tăng tốc khi chạm màn hình."
+        ]
+      ],
+      "gpugov": [
+        "gov",
+        [
+          "Cách GPU Adreno chọn xung.",
+          "<b>msm-adreno-tz</b>: mặc định của Qualcomm, tăng giảm theo tải. <b>performance</b>: khoá xung cao nhất. <b>powersave</b>: khoá xung thấp nhất."
+        ]
+      ],
+      "gpufreq": [
+        "min",
+        [
+          "Giới hạn xung GPU.",
+          "Giảm <b>tối đa</b> giúp máy mát hơn nên chơi game lâu ít bị bóp xung, FPS thường ổn định hơn. Tăng <b>tối thiểu</b> giúp game nhẹ mượt hơn nhưng hao pin.",
+          "Các mức xung cao hơn mặc định chỉ hiện khi bật bảng OC/UV GPU của DoraCore."
+        ]
+      ],
+      "refresh": [
+        "mode",
+        [
+          "<b>Tự động</b>: để ROM tự quyết như bình thường.",
+          "<b>Linh hoạt</b>: màn hình chạy trong khoảng Tối thiểu đến Tối đa, ví dụ 60–120 Hz. Khi đứng yên thì hạ xuống để tiết kiệm pin, khi cuộn vẫn mượt.",
+          "<b>Cố định</b>: luôn chạy một mức, bỏ qua yêu cầu của ứng dụng. Mượt nhất nếu khoá mức cao, nhưng tốn pin.",
+          "144/156 Hz chỉ hiện khi dùng overlay OC panel. Module Toolkit có thể tự áp dụng lại nếu ROM thay đổi tần số quét."
+        ]
+      ],
+      "batstats": [
+        "battery",
+        [
+          "<b>Độ chai</b> (SOH): dung lượng đầy hiện tại so với dung lượng thiết kế. Dưới 80% là pin đã chai rõ.",
+          "<b>Chu kỳ</b>: số chu kỳ sạc đầy do chip đo pin đếm.",
+          "<b>Dòng điện</b> hiển thị giá trị tuyệt đối; <b>Công suất</b> = điện áp × dòng điện."
+        ]
+      ],
+      "night": [
+        "night",
+        [
+          "Dừng sạc ở khoảng 80% (night_charging của Xiaomi).",
+          "Pin lithium chai nhanh hơn khi bị giữ ở 100% lâu. Nên bật nếu bạn hay cắm sạc lâu, ví dụ sạc qua đêm hoặc để trên bàn làm việc."
+        ]
+      ],
+      "suspend": [
+        "suspend",
+        [
+          "Ngắt hoàn toàn nguồn từ củ sạc: máy chạy bằng pin dù đang cắm sạc.",
+          "Bật lại dòng sạc tại đây hoặc khởi động lại máy. Toolkit không lưu lựa chọn tạm dừng sạc."
+        ]
+      ],
+      "io": [
+        "io",
+        [
+          "I/O scheduler sắp xếp thứ tự các yêu cầu đọc/ghi bộ nhớ.",
+          "<b>adios</b>: scheduler độ trễ thấp có sẵn trong DoraCore, giúp mở ứng dụng nhanh. <b>mq-deadline</b>: cổ điển, ổn định. <b>kyber</b>: đặt mục tiêu độ trễ. <b>none</b>: không sắp xếp, ít tốn CPU nhất trên UFS nhanh.",
+          "Áp dụng cho tất cả các phân vùng UFS (sda, sdb, ...)."
+        ]
+      ],
+      "tcp": [
+        "tcp",
+        [
+          "Thuật toán điều khiển tắc nghẽn quyết định tốc độ gửi dữ liệu qua mạng.",
+          "<b>bbr / bbr3</b>: thuật toán của Google, nhanh hơn và độ trễ thấp hơn trên 4G/5G và mạng chập chờn (mặc định của DoraCore). <b>cubic</b>: mặc định của Linux. <b>westwood</b>: tốt cho Wi-Fi hay mất gói."
+        ]
+      ],
+      "swap": [
+        "swap",
+        [
+          "Mức độ kernel đẩy bộ nhớ không dùng vào ZRAM (0–200).",
+          "Cao hơn thì giữ được nhiều ứng dụng chạy nền hơn nhờ nén; thấp hơn thì giữ nhiều hơn trong RAM nhưng ứng dụng nền bị kill sớm hơn.",
+          "Khoảng 100 là mức hợp lý khi có ZRAM."
+        ]
+      ],
+      "zram": [
+        "zram",
+        [
+          "ZRAM là bộ nhớ swap được nén, nằm ngay trong RAM.",
+          "<b>Tỉ lệ nén</b> là lượng dữ liệu chứa được trên mỗi byte RAM: 3× nghĩa là 3 GB ứng dụng chỉ chiếm 1 GB RAM. <b>zstd</b> nén tốt nhất, <b>lz4</b> nhanh nhất."
+        ]
+      ],
+      "oomApps": [
+        "oomApps",
+        [
+          "oom_protect của DoraCore: các gói trong danh sách được ghim để Simple LMK và lmkd không bao giờ kill khi thiếu RAM.",
+          "Hợp với launcher, Termux, trình nghe nhạc, bàn phím. Các tên gói cách nhau bằng dấu phẩy, ví dụ <b>com.termux,com.spotify.music</b>."
+        ]
+      ],
+      "oomUnkill": [
+        "oomUnkill",
+        [
+          "Ứng dụng trong danh sách sẽ chặn SIGKILL từ ứng dụng khác: trình dọn RAM, nút \"tăng tốc\" của ROM.",
+          "Chỉ root hoặc chính ứng dụng đó mới kill được. Nên dùng tiết kiệm; ứng dụng bị lỗi mà nằm trong danh sách này sẽ khó tắt."
+        ]
+      ],
+      "force": [
+        "forceT",
+        [
+          "Dù đã khoá tần số, SurfaceFlinger vẫn có thể hạ tốc độ khung hình theo từng app: frame rate override (ví dụ game mode khoá game ở 60), nhận diện nội dung (video, hoạt ảnh chậm) và bộ hẹn giờ hạ tần số khi màn hình đứng yên.",
+          "Công tắc này tắt hết các cơ chế đó lúc khởi động để mọi app chạy đúng tần số màn hình. Cần khởi động lại vì SurfaceFlinger chỉ đọc chúng khi bắt đầu chạy.",
+          "Nó không thể bắt app vẽ nhiều khung hơn mức app tự vẽ: game tự khoá 60 fps trong cài đặt của game thì vẫn là 60. Pin sẽ tụt nhanh hơn rõ rệt vì màn hình không bao giờ hạ tần số."
+        ]
+      ],
+      "hispeed": [
+        "hispeed",
+        [
+          "Khi tải tăng, governor WALT nhảy thẳng lên xung này trước rồi mới tăng tiếp.",
+          "Cao hơn thì phản hồi chạm và mở ứng dụng nhanh hơn; thấp hơn thì tiết kiệm pin khi tải nhẹ."
+        ]
+      ],
+      "bore": [
+        "bore",
+        [
+          "BORE (Burst-Oriented Response Enhancer) ưu tiên các tác vụ ngắn, theo từng đợt như giao diện và cảm ứng hơn các tác vụ ngốn CPU lâu.",
+          "Bật (mặc định) giữ giao diện mượt khi chạy nền nặng. Tắt thì dùng EEVDF chia đều thông thường."
+        ]
+      ],
+      "dt2w": [
+        "dt2w",
+        [
+          "Mở màn hình khi chạm 2 lần lúc đang tắt.",
+          "Cảm ứng sẽ ở chế độ chờ tiết kiệm điện, tốn thêm chút pin lúc chờ. ROM có thể đổi lại khi bạn chỉnh cài đặt tương ứng."
+        ]
+      ],
+      "ra": [
+        "ra",
+        [
+          "Lượng dữ liệu kernel đọc trước sau mỗi lần đọc tuần tự từ bộ nhớ.",
+          "Lớn hơn giúp file lớn và mở ứng dụng; nhỏ hơn đỡ tốn RAM và I/O khi đọc ngẫu nhiên. 128-512 KB hợp với UFS."
+        ]
+      ],
+      "inputboost": [
+        "ibms",
+        [
+          "Input boost của WALT tăng xung CPU một lúc sau mỗi lần chạm để cuộn và bấm phản hồi ngay.",
+          "<b>Thời gian</b>: boost kéo dài bao lâu sau mỗi lần chạm, tính bằng ms. Dài hơn thì mượt hơn nhưng tốn pin hơn. <b>Tăng tốc khi chạm</b>: bật thêm sched_boost trong lúc chạm."
+        ]
+      ],
+      "cass": [
+        "cass",
+        [
+          "CASS (Capacity Aware Superset Scheduler) là bộ xếp tác vụ có sẵn trong DoraCore.",
+          "Tắt: WALT của Qualcomm xếp tác vụ (như máy gốc). Bật: CASS thay WALT, thường mát và tiết kiệm hơn, nhưng không ăn theo các gợi ý tăng tốc của Qualcomm."
+        ]
+      ],
+      "throttle": [
+        "throttle",
+        [
+          "Cho phép driver Adreno hạ xung GPU khi chip nóng.",
+          "Khi tắt, GPU có thể nóng hơn và tiêu thụ nhiều điện hơn. Nên giữ tùy chọn này bật."
+        ]
+      ],
+      "bright": [
+        "bright",
+        [
+          "Android giới hạn thanh độ sáng thấp hơn mức tối đa của panel. Phần còn lại là vùng HBM, bình thường chỉ dùng khi ra nắng.",
+          "Thanh chỉnh tay ghi thẳng xuống panel nên đạt được toàn bộ dải sáng. Nó sẽ tắt độ sáng tự động, và Android ghi đè lại ở lần đổi độ sáng kế tiếp, nên không bao giờ được lưu.",
+          "Để HBM tối đa lâu sẽ làm OLED nóng và có thể bị burn-in. Hãy dùng khi ở ngoài trời, đừng để thường xuyên.",
+          "<b>DBV</b>: giá trị thô panel nhận được. <b>Nits tối đa</b>: đọc từ bảng độ sáng của ROM nếu có."
+        ]
+      ],
+      "vfs": [
+        "vfs",
+        [
+          "Mức độ kernel bỏ bộ nhớ đệm thông tin file và thư mục (mặc định 100).",
+          "Thấp hơn thì giữ cache lâu hơn, mở ứng dụng và trình quản lý file nhanh hơn; cao hơn thì giải phóng RAM sớm hơn."
+        ]
+      ],
+      "dirty": [
+        "dirty",
+        [
+          "Lượng dữ liệu đã sửa được phép nằm chờ trong RAM trước khi ghi xuống bộ nhớ, tính theo % RAM.",
+          "<b>Dirty ratio</b>: giới hạn cứng, vượt qua thì ứng dụng phải chờ ghi. <b>Background</b>: mức bắt đầu ghi ngầm. Thấp thì ghi nhỏ và thường xuyên hơn; cao thì gom lại ghi một lần cho nhanh."
+        ]
+      ],
+      "mglru": [
+        "mglru",
+        [
+          "Multi-Gen LRU, cách hiện đại để chọn vùng nhớ cần thu hồi.",
+          "Bật (mặc định của DoraCore) giữ ứng dụng nền tốt hơn khi thiếu RAM mà tốn ít CPU hơn. Tắt thì quay về LRU cổ điển."
+        ]
+      ],
+      "sbalance": [
+        "sbalance",
+        [
+          "SBalance chia các ngắt phần cứng ra các nhân CPU mỗi giây, có tính đến sức mạnh và nhiệt độ từng nhân. CPU 7 (prime) không bao giờ nhận ngắt.",
+          "Khi đang chạy, nó sẽ dời các IRQ bạn đã gán tay. Hãy tắt nó trước khi gán, hoặc để các IRQ ở Tự động.",
+          "Công tắc bật/tắt cần bản vá kernel DoraCore thêm sbalance.enabled."
+        ]
+      ],
+      "irq": [
+        "irq",
+        [
+          "Các ngắt phần cứng bận nhất: cảm ứng, bộ nhớ (ufshcd), GPU (kgsl), Wi-Fi, modem...",
+          "Gán một IRQ vào một nhân giúp nhân khác không bị làm phiền, ví dụ đưa cảm ứng lên nhân mạnh để giảm độ trễ. <b>Tự động</b>: để kernel hoặc SBalance tự chia. Lựa chọn được lưu theo tên thiết bị và được module Toolkit áp dụng khi khởi động."
+        ]
+      ],
+      "reset": [
+        "reset",
+        [
+          "Xoá mọi tinh chỉnh đã lưu để lần khởi động sau không áp dụng gì cả.",
+          "Giá trị hiện tại vẫn giữ đến khi khởi động lại. Dùng khi thấy máy có vấn đề sau khi chỉnh."
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,34 @@
+# Kiểm tra DoraCore Toolkit trên QEMU ARM64
+
+Chạy từ thư mục `tools/sched_ext/android` với Python 3.9+, `qemu-system-aarch64`,
+JDK, `apksigner` trong PATH hoặc Android SDK tại `ANDROID_HOME`. Cần trình biên
+dịch ARM64 hỗ trợ liên kết tĩnh. Mặc định dùng `aarch64-linux-gnu-gcc`, có thể
+truyền `--cc /đường/dẫn/aarch64-linux-android28-clang` từ Android NDK.
+
+Chuẩn bị APK đã ký, BusyBox ARM64 liên kết tĩnh (đã thử gói Debian
+`busybox-static:arm64`) và `Image` DoraCore ARM64 khởi động được với QEMU
+`virt`, PL011, initramfs gzip, devtmpfs, BTF, BORE và sched_ext.
+Kernel cần xuất `ext.enabled` trong `/proc/self/sched`.
+
+```sh
+python3 tests/run.py /path/DoraCore.apk --image /path/Image \
+  --busybox /path/busybox --cpus 4 --log /tmp/doracore-qemu.log
+```
+
+Bộ thử xác minh chữ ký APK, biên dịch `work.c`, tạo initramfs tạm rồi chạy
+các script và chương trình SCX trích từ APK trong máy ảo không có mạng.
+Khi thành công, lệnh trả mã 0 và in `QA_ALL_PASS`. Dùng `--scx-only` để
+bỏ qua Toolkit hoặc `--timeout 300` nếu máy chậm.
+
+Các bài thử kiểm tra BORE mặc định, ba chế độ SCX, chuyển chế độ và bảo vệ
+scheduler do tiến trình khác bật. Toolkit đọc sáu nhóm dữ liệu và nhận diện
+module. Các bài thử ghi chỉ dùng nút phần cứng và dịch vụ Android giả lập
+để kiểm tra giới hạn CPU/GPU, từ chối giá trị sai, tạm dừng sạc, đối chiếu,
+áp dụng lại và xóa cấu hình. Bộ thử kiểm tra ZIP Boot trong APK và xác nhận
+`dc.sh` khớp với `toolkit.sh`. Khi có `/dev/doracore`, bộ thử xác nhận app
+nhận diện module Boot và bật tắt cờ ép tần số quét mà SCX vẫn tắt.
+
+Bộ thử chạy hai script khởi động với dịch vụ Android giả lập và gọi trực tiếp
+`relock` để kiểm tra khôi phục tần số. Chưa thử sự kiện inotify của Android.
+Cần thử riêng giao diện, quyền root Android, khởi động lại và thao tác ghi
+trên điện thoại thật.

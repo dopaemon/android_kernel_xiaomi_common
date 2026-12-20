@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Android services simulated in the QEMU guest.
+case "${0##*/}" in
+    getprop)
+        case "$1" in
+            sys.boot_completed) echo 1 ;;
+            ro.product.model) echo "QA ARM64" ;;
+            ro.product.device) echo "qa-device" ;;
+            ro.build.version.release) echo "16" ;;
+            ro.build.version.sdk) echo "36" ;;
+            ro.build.display.id) echo "QA.001" ;;
+            ro.soc.model) echo "QEMU" ;;
+            ro.surface_flinger.use_content_detection_for_refresh_rate) echo true ;;
+            *) echo "${2:-}" ;;
+        esac ;;
+    getenforce) echo Enforcing ;;
+    dumpsys)
+        case "$1" in
+            display)
+                echo 'supportedModes=[{id=1, fps=119.99}, {id=2, fps=60.0}, {id=3, fps=59.94}]'
+                echo 'renderFrameRate 60.0'
+                echo 'mNits=[1.0, 105.2, 700.0]' ;;
+            SurfaceFlinger) echo 'refresh-rate: 119.99' ;;
+        esac ;;
+    resetprop) echo "$*" >> /tmp/qa-props ;;
+    settings)
+        case "$*" in
+            'get system screen_brightness_mode') echo 1 ;;
+            'get system min_refresh_rate'|'get system peak_refresh_rate')
+                if [ -f "/tmp/qa-$3" ]; then cat "/tmp/qa-$3"; else echo null; fi ;;
+            'put system min_refresh_rate '*|'put system peak_refresh_rate '*|\
+            'put secure user_refresh_rate '*|'put system miui_refresh_rate '*)
+                echo "$4" > "/tmp/qa-$3" ;;
+            'get '*) echo null ;;
+            'delete system min_refresh_rate'|'delete system peak_refresh_rate'|\
+            'delete secure user_refresh_rate'|'delete system miui_refresh_rate')
+                echo "$*" >> /tmp/qa-reset ;;
+            *) echo "$0 $*" >> /tmp/qa-writes; exit 1 ;;
+        esac ;;
+    *) echo "$0 $*" >> /tmp/qa-writes; exit 1 ;;
+esac

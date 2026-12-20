@@ -1,0 +1,8 @@
+.gradle/
+.idea/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+!/prebuilts/arm64-v8a/scx_simple

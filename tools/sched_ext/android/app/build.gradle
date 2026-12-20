@@ -1,0 +1,78 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+plugins { id 'com.android.application' }
+
+// Static ARM64 loader and BPF from tools/sched_ext at dbd4cbb5081e84ec1c55e7051e010f9071f709f7.
+// Built on Alpine with bpftool 7.5, libbpf 1.5 and the matching DoraCore vmlinux.
+// make -C tools/sched_ext ARCH=arm64 O=/native VMLINUX_BTF=/out/vmlinux \
+//     USE_SYSTEM_LIBBPF=1 LDFLAGS="-static -lelf -lzstd -lz -lpthread" -j2 scx_simple
+def bundledSha256 = '47a37cd494f81f9b8615e45132dee80b7aaa12da27b8c01fa7293993c0eb140d'
+def overridePath = providers.gradleProperty('scxLoader')
+def loaderFile = rootProject.file(overridePath.getOrElse('prebuilts/arm64-v8a/scx_simple'))
+def loaderDir = layout.buildDirectory.dir('generated/scxLibs')
+def prepareLoader = tasks.register('prepareLoader') {
+    def destination = loaderDir.map { it.file('arm64-v8a/libscx_simple.so') }
+    def checkBundled = !overridePath.isPresent()
+    inputs.file(loaderFile).withPropertyName('scxLoader')
+    inputs.property('expectedSha256', checkBundled ? bundledSha256 : '')
+    outputs.file(destination)
+
+    doLast {
+        if (checkBundled) {
+            def actual = MessageDigest.getInstance('SHA-256').digest(loaderFile.bytes).encodeHex().toString()
+            if (actual != bundledSha256) {
+                throw new GradleException("Bundled scx_simple SHA-256 mismatch: ${actual}")
+            }
+        }
+        def output = destination.get().asFile.toPath()
+        Files.createDirectories(output.parent)
+        Files.copy(loaderFile.toPath(), output, StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+android {
+    namespace = 'dev.doracore.scx'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'dev.doracore.scx'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 2
+        versionName = '2.2.0'
+        ndk { abiFilters += ['arm64-v8a'] }
+    }
+    sourceSets.main.jniLibs.srcDir(loaderDir.get().asFile)
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libscx_simple.so']
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn prepareLoader
+}
+
+// Exportable Magisk/KernelSU companion. Keep configuration validation identical to the app.
+def bootAssets = layout.buildDirectory.dir('generated/bootAssets')
+def bootModule = tasks.register('bootModule', Zip) {
+    archiveFileName = 'DoraCore-Toolkit-Boot.zip'
+    destinationDirectory = bootAssets
+    from(rootProject.file('boot')) {
+        include 'module.prop', 'skip_mount', '*.sh'
+        filesMatching('*.sh') { permissions { unix('0755') } }
+    }
+    from('src/main/assets/toolkit.sh') {
+        rename { 'dc.sh' }
+        filePermissions { unix('0755') }
+    }
+}
+android.sourceSets.main.assets.srcDir(bootAssets.get().asFile)
+tasks.named('preBuild') { dependsOn bootModule }
