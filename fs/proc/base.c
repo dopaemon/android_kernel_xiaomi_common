@@ -120,12 +120,24 @@ struct task_kill_info {
 	struct work_struct work;
 };
 
+static bool proc_background_camera(struct task_struct *task)
+{
+	char comm[TASK_COMM_LEN];
+
+	return READ_ONCE(task->signal->oom_score_adj) >= 700 &&
+	       !strcmp(get_task_comm(comm, task), "id.GoogleCamera");
+}
+
 static void proc_kill_task(struct work_struct *work)
 {
 	struct task_kill_info *kinfo = container_of(work, typeof(*kinfo), work);
 	struct task_struct *task = kinfo->task;
 
-	send_sig(SIGKILL, task, 0);
+	/* The app may have returned to the foreground while work was queued. */
+	mutex_lock(&oom_adj_mutex);
+	if (proc_background_camera(task))
+		send_sig(SIGKILL, task, 0);
+	mutex_unlock(&oom_adj_mutex);
 	put_task_struct(task);
 	kfree(kinfo);
 }
@@ -255,7 +267,7 @@ static void oom_protect_resolve(struct work_struct *work)
 			s = eol + 1;
 		}
 		vfree(buf);
-		oom_protect_resolved = true;
+		WRITE_ONCE(oom_protect_resolved, true);
 	}
 
 	/* Keep the last good table if packages.list is briefly unreadable */
@@ -275,11 +287,13 @@ static DECLARE_WORK(oom_protect_work, oom_protect_resolve);
  */
 static void oom_protect_kick(void)
 {
-	if (time_after(jiffies, READ_ONCE(oom_protect_next_scan))) {
-		WRITE_ONCE(oom_protect_next_scan,
-			   jiffies + (oom_protect_resolved ? 60 : 5) * HZ);
+	unsigned long next = READ_ONCE(oom_protect_next_scan);
+	unsigned long now = jiffies;
+
+	if (time_after_eq(now, next) &&
+	    try_cmpxchg(&oom_protect_next_scan, &next,
+			now + (READ_ONCE(oom_protect_resolved) ? 60 : 5) * HZ))
 		schedule_work(&oom_protect_work);
-	}
 }
 
 static int oom_protect_set(const char *val, const struct kernel_param *kp)
@@ -314,10 +328,12 @@ __module_param_call(MODULE_PARAM_PREFIX, apps, &oom_protect_ops,
 __module_param_call(MODULE_PARAM_PREFIX, unkillable, &oom_protect_ops,
 		    .str = &oom_unkillable_kps, 0644, -1, 0);
 
-static bool uid_listed(const uid_t *uids, struct task_struct *t)
+static bool uid_listed(const uid_t *uids, uid_t uid)
 {
-	uid_t uid = from_kuid(&init_user_ns, task_uid(t)) % AID_USER_OFFSET;
 	int i;
+
+	if (uid < AID_APP_START)
+		return false;
 
 	for (i = 0; i < OOM_PROTECT_MAX_UIDS; i++) {
 		uid_t u = READ_ONCE(uids[i]);
@@ -333,20 +349,25 @@ static bool uid_listed(const uid_t *uids, struct task_struct *t)
 
 static bool is_oom_protected(struct task_struct *t)
 {
-	return uid_listed(oom_protected_uids, t) ||
-	       uid_listed(oom_unkillable_uids, t);
+	uid_t uid = from_kuid(&init_user_ns, task_uid(t)) % AID_USER_OFFSET;
+
+	return uid_listed(oom_protected_uids, uid) ||
+	       uid_listed(oom_unkillable_uids, uid);
 }
 
 bool oom_protect_deny_kill(struct task_struct *t)
 {
+	kuid_t uid;
+
 	if (uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
 	    same_thread_group(current, t))
 		return false;
-	if (!uid_listed(oom_unkillable_uids, t))
+	uid = task_uid(t);
+	if (!uid_listed(oom_unkillable_uids, from_kuid(&init_user_ns, uid) % AID_USER_OFFSET))
 		return false;
 
 	/* Let the app kill its own processes */
-	return !uid_eq(current_euid(), task_uid(t));
+	return !uid_eq(current_euid(), uid);
 }
 
 /* NOTE:
@@ -1358,7 +1379,7 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 {
 	struct mm_struct *mm = NULL;
 	int requested;
- 	char task_comm[TASK_COMM_LEN];
+	bool queue_kill = false;
 	struct task_struct *task;
 	int err = 0;
 
@@ -1415,8 +1436,7 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 
 	task->signal->oom_score_adj = oom_adj;
 	trace_oom_score_adj_update(task);
-	if (oom_adj >= 700)
-		strncpy(task_comm, task->comm, TASK_COMM_LEN);
+	queue_kill = proc_background_camera(task);
 
 	if (mm) {
 		struct task_struct *p;
@@ -1443,21 +1463,18 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 	}
 err_unlock:
 	mutex_unlock(&oom_adj_mutex);
-	put_task_struct(task);
-	/* These apps burn through CPU in the background. Don't let them. */
-	if (!err && oom_adj >= 700) {
-		if (!strcmp(task_comm, "id.GoogleCamera")) {
-			struct task_kill_info *kinfo;
+	if (queue_kill) {
+		struct task_kill_info *kinfo = kmalloc(sizeof(*kinfo), GFP_KERNEL);
 
-			kinfo = kmalloc(sizeof(*kinfo), GFP_KERNEL);
-			if (kinfo) {
-				get_task_struct(task);
-				kinfo->task = task;
-				INIT_WORK(&kinfo->work, proc_kill_task);
-				schedule_work(&kinfo->work);
-			}
+		if (kinfo) {
+			/* Transfer the reference from get_proc_task() to the worker. */
+			kinfo->task = task;
+			INIT_WORK(&kinfo->work, proc_kill_task);
+			schedule_work(&kinfo->work);
+			return 0;
 		}
 	}
+	put_task_struct(task);
 	return err;
 }
 
