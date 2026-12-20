@@ -149,8 +149,8 @@
 /sys/block/mmcblk#/queue/iosched/write_lat_nsec	storage	mmcblk Kyber write latency target	mmcblk · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
 /sys/block/dm-#/queue/nomerges	storage	dm- request merge policy	dm- · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
 /sys/block/dm-#/queue/rq_affinity	storage	dm- completion CPU affinity	dm- · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
-/sys/fs/f2fs/dm-#/readdir_ra	storage	F2FS directory read-ahead	F2FS · Đọc trước thư mục	0|1	-	fs/f2fs/sysfs.c:1220
-/sys/fs/f2fs/dm-#/seq_file_ra_mul	storage	F2FS sequential read-ahead factor	F2FS · Hệ số đọc trước tuần tự	2:32	-	fs/f2fs/sysfs.c:1225
+/sys/fs/f2fs/@/readdir_ra	storage	F2FS directory read-ahead	F2FS · Đọc trước thư mục	0|1	-	fs/f2fs/sysfs.c:1220
+/sys/fs/f2fs/@/seq_file_ra_mul	storage	F2FS sequential read-ahead factor	F2FS · Hệ số đọc trước tuần tự	2:32	-	fs/f2fs/sysfs.c:1225
 /proc/sys/net/core/wmem_max	network	Maximum send buffer	Bộ đệm gửi tối đa	65536:16777216	B	net/core/sysctl_net_core.c:381
 /proc/sys/net/core/rmem_max	network	Maximum receive buffer	Bộ đệm nhận tối đa	65536:16777216	B	net/core/sysctl_net_core.c:389
 /proc/sys/net/core/dev_weight	network	NAPI packet weight	Trọng số xử lý gói NAPI	16:256	-	net/core/sysctl_net_core.c:421
@@ -386,24 +386,24 @@
 /sys/block/mmcblk#/queue/iosched/read_priority	storage	mmcblk · ADIOS read priority	mmcblk · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
 /sys/block/dm-#/queue/iostats	storage	dm · I/O accounting	dm · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
 /sys/block/zram#/queue/iostats	memory	zram · I/O accounting	zram · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
-/sys/fs/f2fs/dm-#/gc_min_sleep_time	storage	F2FS · Minimum GC sleep	F2FS · Thời gian nghỉ ngắn nhất khi dọn rác	15000:30000	ms	fs/f2fs/sysfs.c:1165
-/sys/fs/f2fs/dm-#/gc_max_sleep_time	storage	F2FS · Maximum GC sleep	F2FS · Thời gian nghỉ dài nhất khi dọn rác	45000:90000	ms	fs/f2fs/sysfs.c:1166
-/sys/fs/f2fs/dm-#/gc_no_gc_sleep_time	storage	F2FS · Sleep when no GC is needed	F2FS · Thời gian nghỉ khi chưa cần dọn rác	120000:600000	ms	fs/f2fs/sysfs.c:1167
-/sys/fs/f2fs/dm-#/max_discard_request	storage	F2FS · Discard requests per round	F2FS · Số yêu cầu thu hồi khối mỗi lượt	2:16	-	fs/f2fs/sysfs.c:1184
-/sys/fs/f2fs/dm-#/min_discard_issue_time	storage	F2FS · Discard delay with pending work	F2FS · Độ trễ thu hồi khi có khối chờ xử lý	25:100	ms	fs/f2fs/sysfs.c:1185
-/sys/fs/f2fs/dm-#/mid_discard_issue_time	storage	F2FS · Discard delay while busy	F2FS · Độ trễ thu hồi khi thiết bị bận	250:1000	ms	fs/f2fs/sysfs.c:1186
-/sys/fs/f2fs/dm-#/max_discard_issue_time	storage	F2FS · Discard delay without pending work	F2FS · Độ trễ khi không còn khối chờ thu hồi	30000:120000	ms	fs/f2fs/sysfs.c:1187
-/sys/fs/f2fs/dm-#/discard_urgent_util	storage	F2FS · Space usage for urgent discard	F2FS · Ngưỡng dung lượng đã dùng để tăng tốc thu hồi khối	70:95	%	fs/f2fs/sysfs.c:1189
-/sys/fs/f2fs/dm-#/discard_io_aware	storage	F2FS · Defer discard during I/O	F2FS · Hoãn thu hồi khối khi có I/O	0|1	-	fs/f2fs/sysfs.c:1192
-/sys/fs/f2fs/dm-#/ram_thresh	storage	F2FS · Metadata cache memory limit	F2FS · Giới hạn RAM cho bộ nhớ đệm siêu dữ liệu	1:3	%	fs/f2fs/sysfs.c:1196
-/sys/fs/f2fs/dm-#/ra_nid_pages	storage	F2FS · Node ID read-ahead pages	F2FS · Số trang đọc trước khi tìm mã nút trống	0:32	-	fs/f2fs/sysfs.c:1197
-/sys/fs/f2fs/dm-#/dirty_nats_ratio	storage	F2FS · Dirty NAT entry threshold	F2FS · Ngưỡng mục chưa ghi trong bảng địa chỉ nút	5:20	%	fs/f2fs/sysfs.c:1198
-/sys/fs/f2fs/dm-#/idle_interval	storage	F2FS · Idle detection delay	F2FS · Thời gian chờ xác định trạng thái rảnh	2:15	s	fs/f2fs/sysfs.c:1205
-/sys/fs/f2fs/dm-#/discard_idle_interval	storage	F2FS · Idle delay before discard	F2FS · Thời gian rảnh trước khi thu hồi khối	2:15	s	fs/f2fs/sysfs.c:1206
-/sys/fs/f2fs/dm-#/gc_idle_interval	storage	F2FS · Idle delay before GC	F2FS · Thời gian rảnh trước khi dọn rác	2:15	s	fs/f2fs/sysfs.c:1207
-/sys/fs/f2fs/dm-#/max_victim_search	storage	F2FS · GC segment search limit	F2FS · Giới hạn số phân đoạn xét khi dọn rác	1024:8192	-	fs/f2fs/sysfs.c:1212
-/sys/fs/f2fs/dm-#/iostat_period_ms	storage	F2FS · I/O statistics interval	F2FS · Chu kỳ thống kê I/O	1000:30000	ms	fs/f2fs/sysfs.c:1218
-/sys/fs/f2fs/dm-#/max_read_extent_count	storage	F2FS · Cached read extents per inode	F2FS · Số vùng đọc lưu trong bộ nhớ đệm mỗi inode	2048:16384	-	fs/f2fs/sysfs.c:1246
+/sys/fs/f2fs/@/gc_min_sleep_time	storage	F2FS · Minimum GC sleep	F2FS · Thời gian nghỉ ngắn nhất khi dọn rác	15000:30000	ms	fs/f2fs/sysfs.c:1165
+/sys/fs/f2fs/@/gc_max_sleep_time	storage	F2FS · Maximum GC sleep	F2FS · Thời gian nghỉ dài nhất khi dọn rác	45000:90000	ms	fs/f2fs/sysfs.c:1166
+/sys/fs/f2fs/@/gc_no_gc_sleep_time	storage	F2FS · Sleep when no GC is needed	F2FS · Thời gian nghỉ khi chưa cần dọn rác	120000:600000	ms	fs/f2fs/sysfs.c:1167
+/sys/fs/f2fs/@/max_discard_request	storage	F2FS · Discard requests per round	F2FS · Số yêu cầu thu hồi khối mỗi lượt	2:16	-	fs/f2fs/sysfs.c:1184
+/sys/fs/f2fs/@/min_discard_issue_time	storage	F2FS · Discard delay with pending work	F2FS · Độ trễ thu hồi khi có khối chờ xử lý	25:100	ms	fs/f2fs/sysfs.c:1185
+/sys/fs/f2fs/@/mid_discard_issue_time	storage	F2FS · Discard delay while busy	F2FS · Độ trễ thu hồi khi thiết bị bận	250:1000	ms	fs/f2fs/sysfs.c:1186
+/sys/fs/f2fs/@/max_discard_issue_time	storage	F2FS · Discard delay without pending work	F2FS · Độ trễ khi không còn khối chờ thu hồi	30000:120000	ms	fs/f2fs/sysfs.c:1187
+/sys/fs/f2fs/@/discard_urgent_util	storage	F2FS · Space usage for urgent discard	F2FS · Ngưỡng dung lượng đã dùng để tăng tốc thu hồi khối	70:95	%	fs/f2fs/sysfs.c:1189
+/sys/fs/f2fs/@/discard_io_aware	storage	F2FS · Defer discard during I/O	F2FS · Hoãn thu hồi khối khi có I/O	0|1	-	fs/f2fs/sysfs.c:1192
+/sys/fs/f2fs/@/ram_thresh	storage	F2FS · Metadata cache memory limit	F2FS · Giới hạn RAM cho bộ nhớ đệm siêu dữ liệu	1:3	%	fs/f2fs/sysfs.c:1196
+/sys/fs/f2fs/@/ra_nid_pages	storage	F2FS · Node ID read-ahead pages	F2FS · Số trang đọc trước khi tìm mã nút trống	0:32	-	fs/f2fs/sysfs.c:1197
+/sys/fs/f2fs/@/dirty_nats_ratio	storage	F2FS · Dirty NAT entry threshold	F2FS · Ngưỡng mục chưa ghi trong bảng địa chỉ nút	5:20	%	fs/f2fs/sysfs.c:1198
+/sys/fs/f2fs/@/idle_interval	storage	F2FS · Idle detection delay	F2FS · Thời gian chờ xác định trạng thái rảnh	2:15	s	fs/f2fs/sysfs.c:1205
+/sys/fs/f2fs/@/discard_idle_interval	storage	F2FS · Idle delay before discard	F2FS · Thời gian rảnh trước khi thu hồi khối	2:15	s	fs/f2fs/sysfs.c:1206
+/sys/fs/f2fs/@/gc_idle_interval	storage	F2FS · Idle delay before GC	F2FS · Thời gian rảnh trước khi dọn rác	2:15	s	fs/f2fs/sysfs.c:1207
+/sys/fs/f2fs/@/max_victim_search	storage	F2FS · GC segment search limit	F2FS · Giới hạn số phân đoạn xét khi dọn rác	1024:8192	-	fs/f2fs/sysfs.c:1212
+/sys/fs/f2fs/@/iostat_period_ms	storage	F2FS · I/O statistics interval	F2FS · Chu kỳ thống kê I/O	1000:30000	ms	fs/f2fs/sysfs.c:1218
+/sys/fs/f2fs/@/max_read_extent_count	storage	F2FS · Cached read extents per inode	F2FS · Số vùng đọc lưu trong bộ nhớ đệm mỗi inode	2048:16384	-	fs/f2fs/sysfs.c:1246
 /proc/sys/net/ipv4/conf/@/igmpv2_unsolicited_report_interval	network	IPv4 IGMPv1/v2 membership report retry window	IPv4 IGMPv1/v2 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	5000|6000|8000|10000|12000|15000	ms	net/ipv4/devinet.c:2595
 /proc/sys/net/ipv4/conf/@/igmpv3_unsolicited_report_interval	network	IPv4 IGMPv3 membership report retry window	IPv4 IGMPv3 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	500|800|1000|1200|1500|2000	ms	net/ipv4/devinet.c:2597
 /proc/sys/net/ipv6/conf/@/mldv1_unsolicited_report_interval	network	IPv6 MLDv1 membership report retry window	IPv6 MLDv1 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	5000|6000|8000|10000|12000|15000	ms	net/ipv6/addrconf.c:6873
@@ -605,3 +605,20 @@
 /proc/game_opt/skip_gameself_setaffinity	game	Ignore game requests to pin threads	Bỏ qua yêu cầu ghim luồng của trò chơi	0|1	-	drivers/soc/oplus/game_opt/debug.c:178
 /proc/game_opt/frame_load_track/flt_enable	game	Frame load tracking	Theo dõi tải khung hình	0|1	-	drivers/soc/oplus/game_opt/frame_load.c:634
 /proc/sys/walt/input_boost/input_boost_freq	game	WALT · Touch boost frequencies	WALT · Xung tăng tốc khi chạm	0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000	kHz	kernel/sched/walt/sysctl.c:1331
+/sys/fs/f2fs/@/gc_urgent_sleep_time	storage	F2FS · Urgent GC sleep interval	F2FS · Khoảng nghỉ khi dọn rác khẩn cấp	25:1000	ms	fs/f2fs/sysfs.c:1164
+/sys/fs/f2fs/@/atgc_candidate_ratio	storage	F2FS · ATGC candidate ratio	F2FS · Tỷ lệ vùng ứng viên ATGC	1:100	%	fs/f2fs/sysfs.c:1280
+/sys/fs/f2fs/@/atgc_candidate_count	storage	F2FS · ATGC search budget floor	F2FS · Số vùng tối thiểu trong hạn mức tìm kiếm ATGC	1:100	-	fs/f2fs/sysfs.c:1281
+/sys/fs/f2fs/@/atgc_age_weight	storage	F2FS · ATGC age weight	F2FS · Trọng số tuổi dữ liệu khi dọn rác ATGC	0:100	%	fs/f2fs/sysfs.c:1282
+/sys/fs/f2fs/@/atgc_age_threshold	storage	F2FS · ATGC age threshold	F2FS · Ngưỡng tuổi dữ liệu cho ATGC	86400:2592000	s	fs/f2fs/sysfs.c:1283
+/sys/fs/f2fs/@/discard_granularity	storage	F2FS · Minimum discard size	F2FS · Số khối tối thiểu mỗi đợt thu hồi	1:64	blocks	fs/f2fs/sysfs.c:1190
+/sys/fs/f2fs/@/discard_io_aware_gran	storage	F2FS · Discard threshold during I/O	F2FS · Ngưỡng thu hồi khối khi có I/O	64:512	blocks	fs/f2fs/sysfs.c:1188
+/sys/fs/f2fs/@/max_ordered_discard	storage	F2FS · Ordered discard threshold	F2FS · Ngưỡng thu hồi khối theo thứ tự	8:64	blocks	fs/f2fs/sysfs.c:1191
+/sys/fs/f2fs/@/compress_percent	storage	F2FS · Compressed cache share of free memory	F2FS · Tỷ lệ RAM trống cho bộ đệm nén	10:30	%	fs/f2fs/sysfs.c:1233
+/sys/fs/f2fs/@/compress_watermark	storage	F2FS · Free memory threshold for compressed cache	F2FS · Ngưỡng RAM trống cho bộ đệm nén	10:30	%	fs/f2fs/sysfs.c:1234
+/sys/fs/f2fs/@/iostat_enable	storage	F2FS · Collect I/O statistics	F2FS · Thu thập thống kê I/O	0|1	-	fs/f2fs/sysfs.c:1217
+/sys/fs/f2fs/@/hot_data_age_threshold	storage	F2FS · Hot data age threshold	F2FS · Ngưỡng tuổi dữ liệu nóng	131072:524288	blocks	fs/f2fs/sysfs.c:1242
+/sys/fs/f2fs/@/warm_data_age_threshold	storage	F2FS · Warm data age threshold	F2FS · Ngưỡng tuổi dữ liệu ấm	1310720:5242880	blocks	fs/f2fs/sysfs.c:1243
+/sys/fs/f2fs/@/last_age_weight	storage	F2FS · Previous age weight	F2FS · Trọng số tuổi dữ liệu trước đó	10:60	%	fs/f2fs/sysfs.c:1244
+/sys/fs/f2fs/@/min_hot_blocks	storage	F2FS · Hot writeback threshold	F2FS · Ngưỡng ghi dữ liệu nóng	8:32	pages	fs/f2fs/sysfs.c:1178
+/sys/fs/f2fs/@/min_seq_blocks	storage	F2FS · Sequential writeback threshold	F2FS · Ngưỡng ghi tuần tự	128:2048	pages	fs/f2fs/sysfs.c:1177
+/sys/fs/f2fs/@/cp_interval	storage	F2FS · Periodic checkpoint interval	F2FS · Khoảng thời gian giữa các checkpoint	30:120	s	fs/f2fs/sysfs.c:1204

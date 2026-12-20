@@ -127,6 +127,8 @@ def compare(reports):
                 expr = r'[a-zA-Z0-9_.,:-]+'
             elif path.startswith('/sys/fs/erofs/'):
                 expr = r'[a-zA-Z0-9_.:-]+'
+            elif path.startswith('/sys/fs/f2fs/'):
+                expr = r'(?!(?:features|tuning)/)[a-zA-Z0-9_.-]+'
             elif path.startswith('/sys/block/'):
                 expr = r'sd[a-z]+'
             elif '/slab/' in path:
@@ -142,10 +144,17 @@ def compare(reports):
     covered, nodes, datasets, partial = set(), {}, set(), set()
     aliases, targets = {}, {}
     neighbor_peers = {}
+    f2fs_nodes = set()
     modern_names = {'unres_qlen': 'unres_qlen_bytes', 'retrans_time': 'retrans_time_ms',
                     'base_reachable_time': 'base_reachable_time_ms'}
     for report in reports:
         kind, rows, incomplete = validate(report)
+        if kind == 'sys':
+            # A filtered scan must establish the volume in that same report.
+            volumes = {path.rsplit('/', 1)[0] for path, _ in rows
+                       if path.startswith('/sys/fs/f2fs/') and path.endswith('/features')}
+            f2fs_nodes.update(path for path, _ in rows if path.startswith('/sys/fs/f2fs/')
+                              and path.rsplit('/', 1)[0] in volumes)
         if kind == 'sysctl':
             writable = {path for path, mode in rows
                         if int(mode, 8) & 0o444 and int(mode, 8) & 0o222}
@@ -189,6 +198,9 @@ def compare(reports):
             key = None
         if lookup.startswith(('/sys/fs/erofs/features/', '/sys/fs/ext4/features/',
                               '/sys/devices/virtual/workqueue/features/')):
+            key = None
+        if (key and key.startswith('/sys/fs/f2fs/@/')
+                and 'controls' not in sources and path not in f2fs_nodes):
             key = None
         if (key and key.startswith('/sys/devices/virtual/workqueue/@/')
                 and 'controls' not in sources and lookup.rsplit('/', 1)[0] + '/per_cpu' not in nodes):

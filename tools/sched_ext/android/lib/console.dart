@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'kernel_index.dart';
+import 'f2fs_settings.dart';
 import 'package:flutter/foundation.dart';
 
 typedef _Result = ({Map<String, String> data, String error, String output});
@@ -431,6 +432,7 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     final r = await _explore(['read', path, ?target]);
     final value =
         r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
+    if (path.startsWith(f2fsRoot)) return decodeF2fs(value, r.data);
     if (path == inputBoostPath) {
       return NodeReading(value, policies: BoostPolicy.decode(r.data));
     }

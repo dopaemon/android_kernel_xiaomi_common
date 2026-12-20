@@ -4,11 +4,13 @@
 export LC_ALL=C
 umask 077
 TAB=$(printf '\t')
-conf_written=
+conf_written= fs_written=
 fail() {
     # An error after a successful write cannot establish that nothing changed.
     if [ "$conf_written" = 1 ]; then
         echo DC_ERROR=conf_unverified
+    elif [ "$fs_written" = 1 ]; then
+        echo DC_ERROR=fs_unverified
     else
         printf 'DC_ERROR=%s\n' "$1"
     fi
@@ -70,6 +72,12 @@ family() {
             esac
             [ ! -L "$parent" ] || return 1
             template="${parent%/*}/@/${1##*/}" ;;
+        /sys/fs/f2fs/*/*)
+            parent=${1%/*}
+            instance=${parent##*/}
+            case "$instance" in ''|.|..|features|tuning|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+            [ "${parent%/*}" = /sys/fs/f2fs ] && [ ! -L "$parent" ] && [ -f "$parent/features" ] || return 1
+            template="/sys/fs/f2fs/@/${1##*/}" ;;
         /sys/fs/erofs/*/sync_decompress|/sys/fs/erofs/*/dir_ra_bytes)
             instance=${1#/sys/fs/erofs/}
             instance=${instance%/*}
@@ -145,7 +153,7 @@ registry_paths() {
                     [ "$template" = "$key" ] && emit_path "$item"
                 done
                 continue ;;
-            /sys/fs/ext4/@/*|/sys/devices/virtual/workqueue/@/*|\
+            /sys/fs/f2fs/@/*|/sys/fs/ext4/@/*|/sys/devices/virtual/workqueue/@/*|\
             /sys/fs/erofs/@/*|/proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
                 for item in "${key%%@*}"*"${key#*@}"; do
                     [ -f "$item" ] && in_scope "$item" && family "$item" || continue
@@ -364,7 +372,7 @@ authorize() {
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
         /proc/sys/net/ipv[46]/conf/*|/proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
-        /sys/fs/ext4/*|/sys/devices/virtual/workqueue/*/*|\
+        /sys/fs/f2fs/*|/sys/fs/ext4/*|/sys/devices/virtual/workqueue/*/*|\
         /sys/fs/erofs/*|/sys/block/sd*/queue/*|/sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
@@ -691,8 +699,100 @@ check_input_boost() {
     if [ -z "$2" ]; then echo "$policies"; fi
 }
 
+# Match the kernel's device number, not a pathname supplied by the caller.
+# Only the mount flags relevant to the controls cross the app boundary.
+volume_info() {
+    fs_dir=${path%/*}
+    volume=${fs_dir##*/}
+    block=/sys/class/block/$volume
+    devno=$(cat "$block/dev") || return 1
+    case "$devno" in *[!0-9:]*|:*|*:|*:*:*) return 1 ;; *:*) ;; *) return 1 ;; esac
+    if [ -f "$block/partition" ]; then
+        block=$(readlink -f "$block/..") || return 1
+    fi
+    seq=$(cat "$block/diskseq") || return 1
+    case "$seq" in ''|0*|*[!0-9]*) return 1 ;; esac
+    attr=$(stat -c '%d:%i' "$path") || return 1
+    # Bind mounts can share a superblock. Prefer the lowest writable mount ID.
+    fs_options=$(awk -v dev="$devno" '
+        $3==dev && $(NF-2)=="f2fs" && $(NF-3)=="-" {
+            rw=(("," $6 ",") ~ /,rw,/ && ("," $NF ",") ~ /,rw,/)
+            if (!id || rw>writable || (rw==writable && $1+0<id)) {
+                id=$1+0; writable=rw; opts="," $NF ","
+            }
+        }
+        END {
+            if (!id) exit 1
+            flags=writable ? "rw" : "ro"
+            if (opts ~ /,discard,/) flags=flags ",discard"
+            if (opts ~ /,discard_unit=block,/) flags=flags ",block"
+            if (opts ~ /,compress_cache,/) flags=flags ",compress"
+            if (opts ~ /,age_extent_cache,/) flags=flags ",age"
+            if (opts ~ /,active_logs=6,/) flags=flags ",logs6"
+            if (opts ~ /,atgc,/) flags=flags ",atgc"
+            if (opts ~ /,background_gc=(on|sync),/) flags=flags ",gc"
+            else if (opts ~ /,gc_merge,/) flags=flags ",merge"
+            if (opts ~ /,checkpoint=disable/) flags=flags ",nocp"
+            print id ":" flags
+        }' /proc/self/mountinfo) || return 1
+    flags=${fs_options#*:}
+    if [ -f "$fs_dir/atgc_enabled" ]; then
+        case "$(cat "$fs_dir/atgc_enabled")" in
+            1) flags=$flags,active ;;
+            0) ;;
+            *) return 1 ;;
+        esac
+    fi
+    fs_token="f2fs=$devno:$seq:$attr:${fs_options%%:*}:$flags"
+    fs_state=ready
+    case "$path" in
+        */atgc_age_threshold)
+            case ",$flags," in *,active,*) ;; *) fs_state=inactive ;; esac ;;
+        */atgc_*)
+            case ",$flags," in *,atgc,*) ;; *) fs_state=atgc ;; esac ;;
+        */compress_*)
+            case ",$flags," in *,compress,*) ;; *) fs_state=compress ;; esac ;;
+        */hot_data_age_threshold|*/warm_data_age_threshold|*/last_age_weight)
+            case ",$flags," in *,age,logs6,*) ;; *) fs_state=age ;; esac ;;
+        */min_hot_blocks)
+            case ",$flags," in *,logs6,*) ;; *) fs_state=logs6 ;; esac ;;
+        */discard_granularity|*/discard_io_aware_gran|*/max_ordered_discard)
+            case ",$flags," in *,discard,block,*) ;; *) fs_state=block ;; esac ;;
+        */*discard*)
+            case ",$flags," in *,discard,*) ;; *) fs_state=discard ;; esac ;;
+        */gc_*sleep_time)
+            case ",$flags," in *,gc,*|*,merge,*) ;; *) fs_state=gc ;; esac ;;
+        */cp_interval)
+            case ",$flags," in *,nocp,*) fs_state=nocp ;; esac ;;
+    esac
+    case "$flags" in ro*) fs_state=ro ;; esac
+    return 0
+}
+
+# A remount can reuse the pathname between the check and the write.
+# Hold the original sysfs file open so a replacement cannot receive it.
+write_volume() {
+    [ "$(stat -Lc '%d:%i' /proc/self/fd/8)" = "$attr" ] || fail changed_target
+    volume_info && [ "$fs_token" = "$fs_pin" ] || fail changed_target
+    [ "$fs_state" = ready ] || fail fs_locked
+    current
+    [ "$value" = "$2" ] || fail stale
+    printf '%s\n' "$1" >&8 || fail write
+    fs_written=1
+}
+
 control() {
     authorize "$2"
+    fs_pin=
+    case "$path" in
+        /sys/fs/f2fs/*/*)
+            volume_info || fail unavailable
+            fs_pin=$fs_token
+            if [ "$1" = write ]; then
+                [ "$#" = 5 ] && [ "$5" = "$fs_pin" ] || fail changed_target
+                [ "$fs_state" = ready ] || fail fs_locked
+            fi ;;
+    esac
     disk_dir= bdi_dir=
     case "$path" in
         /sys/devices/*/block/*/queue/*) disk_dir=${path%/queue/*} ;;
@@ -772,7 +872,7 @@ control() {
             write:5)
                 case "$path" in
                     /sys/devices/virtual/workqueue/*/cpumask) ;; # verified by check_mask
-                    *) [ -n "$disk_dir$power_pin$conf_pin" ] || [ "$path" = "$5" ] || fail changed_target ;;
+                    *) [ -n "$disk_dir$power_pin$conf_pin$fs_pin" ] || [ "$path" = "$5" ] || fail changed_target ;;
                 esac ;;
             write:4) [ "$path" = "$2" ] || fail changed_target ;;
         esac
@@ -811,7 +911,7 @@ control() {
                 [ "$3" != "$4" ] || fail invalid ;;
         esac
         case "$path" in
-            /proc/game_opt/*|/proc/sys/walt/input_boost/input_boost_freq)
+            /sys/fs/f2fs/*/*|/proc/game_opt/*|/proc/sys/walt/input_boost/input_boost_freq)
                 [ "$3" != "$4" ] || fail invalid ;;
         esac
         if [ "$spec" = mask32 ]; then check_mask "$4" "$3" "$5"; fi
@@ -884,11 +984,13 @@ control() {
         [ -z "$net_dir" ] || net_identity "$pinned"
         if [ "$path" = /proc/sys/walt/input_boost/input_boost_freq ]; then
             check_input_boost "$4" "$3"
-            # The table scan can span a ROM update to an untouched CPU.
+            # The policy scan can span a concurrent update.
             current
             [ "$value" = "$4" ] || fail stale
         fi
-        if ! printf '%s\n' "$3" > "$path"; then
+        if [ -n "$fs_pin" ]; then
+            write_volume "$3" "$4" 8<>"$path" || fail write
+        elif ! printf '%s\n' "$3" > "$path"; then
             if [ "$spec" = mask32 ]; then
                 current
                 echo "DC_VALUE=$value"
@@ -940,6 +1042,11 @@ control() {
         [ "$(cat "$all_file")" = "$all_value" ] || fail changed_target
         echo "DC_CONF_ALL=$all_value"
         echo "DC_PIN=$conf_pin"
+    fi
+    if [ -n "$fs_pin" ]; then
+        volume_info && [ "$fs_token" = "$fs_pin" ] || fail changed_target
+        echo "DC_PIN=$fs_pin"
+        echo "DC_F2FS=$fs_state"
     fi
     echo "DC_VALUE=$value"
     if [ "$1" = write ] && [ "$value" != "$3" ]; then fail verify; fi

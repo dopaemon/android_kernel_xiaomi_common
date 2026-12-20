@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'console.dart';
+import 'explorer.dart';
+import 'f2fs_settings.dart';
 import 'parts.dart';
 
 Widget tuningPage(BuildContext context, Console c, void Function(String) go) {
@@ -674,6 +676,15 @@ class _Tuning {
   }
 
   List<Widget> system() {
+    final volume = Entry(
+      'F2FS',
+      icon: LucideIcons.layers,
+      hint: l(
+        'Dọn rác, bộ đệm và I/O theo phân vùng',
+        'Per-volume garbage collection, cache and I/O',
+      ),
+      onTap: () => openExplorer(context, c, go, query: f2fsRoot),
+    );
     final mem = c.words(d('info.mem'));
     String ram(int index) => mem.length > index
         ? '${((int.tryParse(mem[index]) ?? 0) / 1024).toStringAsFixed(1)} GB'
@@ -704,6 +715,7 @@ class _Tuning {
               hint: "I/O, ${t('tcp')}",
               onTap: () => explain(context, c, 'io'),
             ),
+            volume,
             Entry(
               'IRQ · SBalance',
               icon: LucideIcons.cpu,
@@ -721,6 +733,7 @@ class _Tuning {
       ];
     }
     final storage = [
+      volume,
       if (c.has('io.sched'))
         select(
           'io',

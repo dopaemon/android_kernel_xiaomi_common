@@ -1,0 +1,161 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Only the guest RAM copy is mapped by /qa-f2fs-dm, a direct child of PID 1.
+[ "$$" = 1 ] && [ -x /qa-f2fs-dm ] && [ -f /scratch.img ] || exit 1
+dir=/sys/fs/f2fs/${dm##*/}
+opts=rw,background_gc=on,atgc,age_extent_cache,discard,discard_unit=block,compress_cache
+mount_fs() {
+    echo "QA_F2FS_MOUNT $1"
+    $b mount -t f2fs -o "$1" "$dm" /mnt
+    $b grep ' /mnt f2fs ' /proc/mounts
+}
+read_fs() {
+    node=$dir/$1
+    old=$($b cat "$node")
+    explore read "$node" >/tmp/qa-dump
+    expect_line DC_STATUS=ok
+    expect_line "DC_VALUE=$old"
+    expect_line "DC_F2FS=$2"
+    pin=$($b sed -n 's/^DC_PIN=//p' /tmp/qa-dump)
+    case "$pin" in f2fs=?*) ;; *) exit 1 ;; esac
+}
+write_fs() {
+    explore write "$node" "$1" "$2" "$pin" >/tmp/qa-dump
+    expect_line DC_STATUS=ok
+    expect_line DC_F2FS=ready
+    expect_line "DC_PIN=$pin"
+    expect_line "DC_VALUE=$1"
+    test "$($b cat "$node")" = "$1"
+}
+reject_fs() {
+    error=$1
+    shift
+    if explore write "$node" "$@" >/tmp/qa-dump; then exit 1; fi
+    expect_line "DC_ERROR=$error"
+    test "$($b cat "$node")" = "$old"
+}
+locked_fs() {
+    echo "QA_F2FS_LOCK $1 $2"
+    read_fs "$1" "$2"
+    test "$old" != "$3"
+    reject_fs fs_locked "$3" "$old" "$pin"
+}
+
+mount_fs "$opts"
+explore scan controls >/tmp/qa-dump
+expect_line DC_STATUS=ok
+$b awk -v prefix="$dir/" 'index($2,prefix)==1 {print $2}' /tmp/qa-dump >/tmp/qa-volume
+test "$($b wc -l </tmp/qa-volume)" -eq 37
+test "$($b cat "$dir/atgc_enabled")" = 0
+$b grep -Fxq "$dir/atgc_age_threshold" /tmp/qa-volume
+locked_fs atgc_age_threshold inactive 86400
+other_pin=$pin
+restored=0
+while read -r name alternate; do
+    echo "QA_F2FS_CHECK $name"
+    $b grep -Fxq "$dir/$name" /tmp/qa-volume
+    read_fs "$name" ready
+    test "$old" != "$alternate"
+    reject_fs stale "$alternate" "$alternate" "$pin"
+    write_fs "$alternate" "$old"
+    write_fs "$old" "$alternate"
+    restored=$((restored+1))
+done <<'FIELDS'
+readdir_ra 0
+seq_file_ra_mul 4
+gc_min_sleep_time 25000
+gc_max_sleep_time 55000
+gc_no_gc_sleep_time 240000
+max_discard_request 4
+min_discard_issue_time 75
+mid_discard_issue_time 600
+max_discard_issue_time 45000
+discard_urgent_util 85
+discard_io_aware 0
+ram_thresh 2
+ra_nid_pages 4
+dirty_nats_ratio 15
+idle_interval 6
+discard_idle_interval 6
+gc_idle_interval 6
+max_victim_search 2048
+iostat_period_ms 5000
+max_read_extent_count 8192
+gc_urgent_sleep_time 100
+atgc_candidate_ratio 25
+atgc_candidate_count 15
+atgc_age_weight 50
+discard_granularity 2
+discard_io_aware_gran 256
+max_ordered_discard 32
+compress_percent 25
+compress_watermark 25
+iostat_enable 1
+hot_data_age_threshold 262145
+warm_data_age_threshold 2621441
+last_age_weight 35
+min_hot_blocks 24
+min_seq_blocks 768
+cp_interval 90
+FIELDS
+test "$restored" = 36
+echo "QA_F2FS_RESTORED $restored"
+
+read_fs readdir_ra ready
+reject_fs changed_target 0 "$old"
+reject_fs changed_target 0 "$old" "$other_pin"
+reject_fs invalid 2 "$old" "$pin"
+reject_fs invalid "$old" "$old" "$pin"
+# Recreate the same mount with the same options, disk sequence and old value.
+previous_pin=$pin
+previous_value=$old
+$b umount /mnt
+mount_fs "$opts"
+read_fs readdir_ra ready
+test "$old" = "$previous_value"
+test "$pin" != "$previous_pin"
+reject_fs changed_target 0 "$old" "$previous_pin"
+# Insert a remount in a guest-only copy immediately before the write.
+# The held descriptor must fail even though the new node has the same value.
+$b sed '/^    printf .* >\&8 || fail write$/i\
+    umount /mnt || exit 1\
+    mount -t f2fs -o '"$opts"' '"$dm"' /mnt || exit 1\
+    echo QA_F2FS_REPLACED
+' "$app/explorer.sh" >/tmp/qa-f2fs-race
+if "${shell:-/bin/sh}" -s -- write "$node" 0 "$old" "$pin" </tmp/qa-f2fs-race >/tmp/qa-dump; then
+    exit 1
+fi
+expect_line QA_F2FS_REPLACED
+# Some printf implementations report success even when the old kernfs
+# file has disappeared. In that case the subsequent identity check fails.
+$b grep -Exq 'DC_ERROR=(write|fs_unverified)' /tmp/qa-dump
+test "$($b cat "$node")" = "$old"
+echo QA_F2FS_REPLACEMENT_PASS
+$b umount /mnt
+echo QA_F2FS_REMOUNT_PASS
+
+mount_fs rw,background_gc=off,gc_merge,discard,discard_unit=segment,active_logs=4
+locked_fs compress_percent compress 25
+locked_fs compress_watermark compress 25
+locked_fs hot_data_age_threshold age 262145
+locked_fs min_hot_blocks logs6 24
+locked_fs discard_granularity block 2
+locked_fs discard_io_aware_gran block 256
+locked_fs max_ordered_discard block 32
+read_fs gc_min_sleep_time ready
+write_fs 25000 "$old"
+write_fs "$old" 25000
+$b umount /mnt
+mount_fs rw,background_gc=off,nogc_merge
+locked_fs gc_min_sleep_time gc 25000
+$b umount /mnt
+mount_fs rw,nodiscard
+locked_fs max_discard_request discard 4
+$b umount /mnt
+mount_fs ro
+locked_fs readdir_ra ro 0
+$b umount /mnt
+mount_fs rw,checkpoint=disable
+locked_fs cp_interval nocp 90
+$b umount /mnt
+echo QA_F2FS_LOCKS_PASS

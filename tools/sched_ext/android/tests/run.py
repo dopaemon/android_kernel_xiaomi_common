@@ -54,6 +54,12 @@ def make_initrd(args, work):
             data.extend(block)
             data.extend(b'\0' * (-len(data) % 4))
 
+    def add_helper(name):
+        output = work.with_name(name)
+        subprocess.run([args.cc, '-O2', '-static', '-Wall', '-Wextra', '-Werror',
+                        HERE / (name + '.c'), '-o', output], check=True)
+        add(name, EXEC, output.read_bytes())
+
     for name in ('dev', 'proc', 'sys', 'tmp', 'bin', 'system', 'system/bin',
                  'data', 'data/app', APP):
         add(name, stat.S_IFDIR | 0o755)
@@ -77,14 +83,17 @@ def make_initrd(args, work):
         add('scx_simple', EXEC, scheduler)
         add(f'{APP}/root.sh', EXEC, asset('assets/root.sh'))
         if not args.scx_only:
-            netdev = work.with_name('qa-netdev')
-            subprocess.run([args.cc, '-O2', '-static', '-Wall', '-Wextra', '-Werror',
-                            HERE / 'qa-netdev.c', '-o', netdev], check=True)
-            add('qa-netdev', EXEC, netdev.read_bytes())
+            add_helper('qa-netdev')
             add('qa-network', EXEC, (HERE / 'qa-network').read_bytes())
             add('qa-power', EXEC, (HERE / 'qa-power').read_bytes())
             add('qa-block', EXEC, (HERE / 'qa-block').read_bytes())
             add('qa-walt', EXEC, (HERE / 'qa-walt').read_bytes())
+            if args.f2fs_image:
+                add_helper('qa-f2fs-dm')
+                add('qa-f2fs', EXEC, (HERE / 'qa-f2fs').read_bytes())
+                add('mnt', stat.S_IFDIR | 0o755)
+                # The guest gets a private copy. QEMU never attaches a host drive.
+                add('scratch.img', stat.S_IFREG | 0o600, args.f2fs_image.read_bytes())
             registry = asset('assets/controls.tsv')
             if b'DC_REGISTRY' in registry:
                 raise ValueError('reserved registry delimiter')
@@ -102,7 +111,7 @@ def make_initrd(args, work):
                 add(f'system/bin/{name}', LINK, b'/android-stub')
     add('TRAILER!!!', 0)
     data.extend(b'\0' * (-len(data) % 512))
-    return gzip.compress(bytes(data), compresslevel=1, mtime=0)
+    return gzip.compress(data, compresslevel=1, mtime=0)
 
 
 def boot(args, initrd):
@@ -139,6 +148,8 @@ def boot(args, initrd):
             expected.append('QA_RPS_ISOLATION_PASS')
         if args.ufs:
             expected.append('QA_UFS_PASS')
+        if args.f2fs_image:
+            expected.append('QA_F2FS_PASS')
         expected.extend(('QA_BOOST_STALE_PASS', 'QA_GAME_AFFINITY_PASS', 'QA_GAME_FIXTURE_PASS', 'QA_CONF_VERIFY_PASS', 'QA_NET_CONF_PASS', 'QA_DELAY_DRIVERS_PASS', 'QA_DELAY_FIXTURES_PASS', 'QA_POWER_PASS', 'QA_POWER_FIXTURE_PASS', 'QA_BLOCK_PASS', 'QA_NETWORK_PASS', 'QA_WALT_FIXTURE_PASS', 'QA_BQL_PASS', 'QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
                          'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
         expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
@@ -161,6 +172,8 @@ def main():
     parser.add_argument('--log', type=Path, default=Path('doracore-qemu.log'))
     parser.add_argument('--scx-only', action='store_true', help='skip Toolkit tests')
     parser.add_argument('--ufs', action='store_true', help='exercise two simulated UFS disks')
+    parser.add_argument('--f2fs-image', type=Path, metavar='FILE',
+                        help='copy a fresh F2FS scratch image with compression into the guest')
     parser.add_argument('--isolate-cpu1', action='store_true',
                         help='boot with isolcpus=1 and verify RPS excludes that CPU')
     args = parser.parse_args()
@@ -168,6 +181,19 @@ def main():
         parser.error('--isolate-cpu1 requires the Toolkit tests and at least two CPUs')
     if args.ufs and args.scx_only:
         parser.error('--ufs requires the Toolkit tests')
+    if args.f2fs_image:
+        if args.scx_only:
+            parser.error('--f2fs-image requires the Toolkit tests')
+        if args.f2fs_image.is_symlink() or not args.f2fs_image.is_file():
+            parser.error('--f2fs-image requires a regular scratch file')
+        if args.f2fs_image.stat().st_size > 256 * 1024 * 1024:
+            parser.error('--f2fs-image must fit in 256 MiB of guest RAM')
+        with args.f2fs_image.open('rb') as scratch:
+            scratch.seek(1024)
+            if scratch.read(4) != bytes.fromhex('10 20 f5 f2'):
+                parser.error('--f2fs-image lacks an F2FS superblock')
+        if args.log.exists() and args.log.samefile(args.f2fs_image):
+            parser.error('--log must be separate from --f2fs-image')
     if not args.apksigner:
         sdk = os.getenv('ANDROID_HOME') or os.getenv('ANDROID_SDK_ROOT')
         if sdk:

@@ -9,21 +9,26 @@ import 'kernel_index.dart';
 import 'parts.dart';
 import 'network_settings.dart';
 import 'game_settings.dart';
+import 'f2fs_settings.dart';
 
 Future<void> openExplorer(
   BuildContext context,
   Console c,
   void Function(String) go, {
   String? group,
+  String query = '',
 }) async {
   final target = await Navigator.of(context).push(
-    MaterialPageRoute<String>(builder: (_) => KernelExplorer(c, group: group)),
+    MaterialPageRoute<String>(
+      builder: (_) => KernelExplorer(c, group: group, query: query),
+    ),
   );
   if (context.mounted && target != null) go(target);
 }
 
 class KernelExplorer extends StatefulWidget {
-  const KernelExplorer(this.console, {super.key, this.group});
+  const KernelExplorer(this.console, {super.key, this.group, this.query = ''});
+  final String query;
   final Console console;
   final String? group;
   @override
@@ -57,6 +62,7 @@ class _ExplorerState extends State<KernelExplorer> {
   void initState() {
     super.initState();
     group = widget.group;
+    search.text = widget.query;
     load();
   }
 
@@ -792,6 +798,10 @@ class _ExplorerState extends State<KernelExplorer> {
                           ? '${row.name.split("/power/").first.split("/").last} · ${delayLabel(row.delayStatus!)}'
                           : row.powerDevice != null
                           ? '${row.powerDevice} · ${rule!.name(c.vi)}'
+                          : device &&
+                                rule != null &&
+                                row.name.startsWith(f2fsRoot)
+                          ? '${row.name.split("/")[4]} · ${rule.name(c.vi)}'
                           : row.diskName != null
                           ? '${row.diskName} · ${rule!.name(c.vi)}'
                           : row.interfaceName != null
@@ -1235,6 +1245,14 @@ String problem(Console c, String code) {
       'Giữ nguồn đánh thức cho phím và báo thức.',
       'Keep wakeup available for keys and alarms.',
     ),
+    'fs_locked' => l(
+      'Tùy chọn gắn phân vùng chưa cho phép thay đổi mục này. Hãy đọc lại.',
+      'This mount does not support the requested change. Reload to check its options.',
+    ),
+    'fs_unverified' => l(
+      'Đã gửi giá trị nhưng chưa xác minh được phân vùng hoặc kết quả. Hãy quét lại.',
+      'The value was sent but the volume or result could not be verified. Rescan before making further changes.',
+    ),
     'ordered_queue' => l(
       'Hàng đợi này có thể yêu cầu xử lý tuần tự hoặc theo từng CPU. Chỉ có thể xem.',
       'This queue may require ordered or per-CPU processing. Read only.',
@@ -1348,8 +1366,17 @@ class _NodeState extends State<_NodeSheet> {
             reading?.allows('0') == true &&
             reading?.globalMask != null
       : accepts(value);
+  bool get f2fs => rule.f2fs;
+  String get unit => !c.vi
+      ? rule.unit
+      : switch (rule.unit) {
+          'blocks' => 'khối',
+          'pages' => 'trang',
+          _ => rule.unit,
+        };
   bool accepts(String value) =>
       rule.accepts(value) &&
+      (!f2fs || (reading?.fsState == 'ready' && reading?.pin != null)) &&
       (!rule.mask || reading?.allows(value) == true) &&
       (rule.path != inputBoostPath || reading?.supportsBoost(value) == true) &&
       (!rule.workMask || reading?.intersectsGlobal(value) == true) &&
@@ -1559,6 +1586,7 @@ class _NodeState extends State<_NodeSheet> {
           )
         : '';
     final guidance = [
+      if (f2fsHelp(rule.path, c.vi, reading?.pin) case final String hint) hint,
       if (network.combined)
         'conf/all · ${network.label(reading!.confAll!)}. ${network.policy(reading!.confAll!)}',
       if (network.help case final String text) text,
@@ -1569,7 +1597,7 @@ class _NodeState extends State<_NodeSheet> {
       context,
       c,
       rule.name(c.vi),
-      '${widget.row.displayPath}\n\n${display(old)} → ${display(next)} ${rule.unit}\n\n$guidance ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
+      '${widget.row.displayPath}\n\n${display(old)} → ${display(next)} $unit\n\n$guidance ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
     );
     if (!mounted || !accepted || ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -1577,7 +1605,7 @@ class _NodeState extends State<_NodeSheet> {
     final owner = c;
     final route = ModalRoute.of(context)!;
     final name = rule.name(c.vi);
-    final unit = rule.unit;
+    final appliedUnit = unit;
     final refresh = scheduler || rule.path == frameTrackingPath
         ? widget.reload
         : null;
@@ -1597,7 +1625,10 @@ class _NodeState extends State<_NodeSheet> {
                 ? widget.row.target
                 : 'ifindex=${reading!.ifindex}'),
       );
-      owner.feedback?.call('', '$name · ${formatHex ? '0x' : ''}$value $unit');
+      owner.feedback?.call(
+        '',
+        '$name · ${formatHex ? '0x' : ''}$value $appliedUnit',
+      );
       if (mounted && route.isCurrent) Navigator.pop(context);
     } catch (e) {
       final message = problem(owner, e.toString());
@@ -1611,6 +1642,7 @@ class _NodeState extends State<_NodeSheet> {
         changedTarget = const {
           'changed_target',
           'conf_unverified',
+          'fs_unverified',
         }.contains(e.toString());
         error = message;
       });
@@ -1659,10 +1691,21 @@ class _NodeState extends State<_NodeSheet> {
               ),
             ] else ...[
               Text(
-                '${l("Hiện tại", "Current")}  ·  ${display(before!)} ${rule.unit}',
+                '${l("Hiện tại", "Current")}  ·  ${display(before!)} $unit',
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
+              if (f2fs)
+                F2fsCard(
+                  path: widget.row.controlPath,
+                  editable: editable,
+                  reading: reading!,
+                  vi: c.vi,
+                ),
+              if (editable)
+                if (f2fsHelp(rule.path, c.vi, reading?.pin)
+                    case final String hint)
+                  Note(hint),
               if (gameHelp(rule.path, c.vi) case final String gameNote)
                 Note(gameNote),
               if (network.combined)
@@ -1738,14 +1781,14 @@ class _NodeState extends State<_NodeSheet> {
                 Note(problem(c, 'wake_guard'))
               else if (depthLocked)
                 Note('${reading?.active ?? ""} · ${problem(c, "scheduler")}')
-              else if (!editable)
+              else if (!editable && !f2fs)
                 Note(
                   l(
                     'Giá trị hoặc quyền ghi chưa phù hợp để chỉnh.',
                     'Read-only mode or unsupported current value.',
                   ),
                 )
-              else ...[
+              else if (editable) ...[
                 if (rule.path.contains('/core_ctl/busy_'))
                   Note(
                     l(
@@ -1846,8 +1889,7 @@ class _NodeState extends State<_NodeSheet> {
                     decoration: InputDecoration(
                       border: const OutlineInputBorder(),
                       labelText: l('Giá trị mới', 'New value'),
-                      helperText:
-                          '${rule.spec.replaceAll(":", " … ")} ${rule.unit}',
+                      helperText: '${rule.spec.replaceAll(":", " … ")} $unit',
                     ),
                   )
                 else

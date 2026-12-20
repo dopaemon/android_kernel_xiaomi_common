@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **607 mẫu đường dẫn** thuộc 10 nhóm. Có 355 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 111 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **624 mẫu đường dẫn** thuộc 10 nhóm. Có 355 đường dẫn cố định, 109 mẫu chỉ dùng `#` cho chỉ số và 148 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -10,7 +10,7 @@
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 13 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 170 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Lưu trữ | 187 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 145 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 3 | Nguồn đánh thức, độ trễ tắt âm thanh và công tắc quản lý ngưỡng sạc của Qualcomm |
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 607 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 624 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,9 +142,33 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 607 mẫu cho thấy 503 mẫu có đường dẫn tương ứng.
-119 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 624 mẫu cho thấy 520 mẫu có đường dẫn tương ứng.
+136 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
+
+## F2FS theo phân vùng
+
+Chọn **Hệ thống → F2FS** để lọc danh sách theo phân vùng. Khi chưa kết
+nối root, app hiển thị 37 mẫu. Khi đã kết nối, app nhận diện cả ổ
+device mapper và tên khối thông thường có tệp `features`. Các thư mục
+chung `features` và `tuning` không phải phân vùng.
+
+Trước khi ghi, app đối chiếu số thiết bị, thế hệ ổ, tệp sysfs, mã lần
+gắn và các tùy chọn liên quan trong `/proc/self/mountinfo`. Nếu không
+thể xác nhận đúng ổ thì không ghi. Khi đọc lại mà thông tin đã thay
+đổi, app yêu cầu quét lại. Các bước này không tạo giao dịch nguyên tử.
+
+- Chỉ chỉnh các ngưỡng thu hồi theo khối khi dùng `discard_unit=block`
+  và bật `discard`. Bộ đệm nén cần `compress_cache`. Ngưỡng nóng, ấm
+  và trọng số tuổi cũ cần `age_extent_cache` và sáu nhật ký.
+- Khi đã gắn với `atgc`, có thể đặt tỷ lệ, số ứng viên và trọng số.
+  Các giá trị này chờ ATGC hoạt động. Chỉ chỉnh ngưỡng tuổi khi
+  `atgc_enabled` bằng 1 để tránh kích hoạt ATGC từ màn hình này.
+- Tắt thống kê I/O làm mất bộ đếm. Đặt lại giá trị không phục hồi dữ
+  liệu thống kê. Chu kỳ checkpoint không bảo đảm thời điểm ghi xuống ổ.
+
+Xem [quy tắc ghi của F2FS](../../../fs/f2fs/sysfs.c#L585) và
+[bài thử trên bản sao phân vùng tạm](tests/README.md).
 
 ## EXT4 và hàng đợi công việc
 

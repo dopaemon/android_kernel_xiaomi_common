@@ -483,6 +483,61 @@ void main() {
   );
 
   test(
+    'F2FS templates match a single volume name and exclude global directories',
+    () {
+      const root = '/sys/fs/f2fs';
+      final rules = catalog.rules.where((r) => r.f2fs);
+      expect(rules, hasLength(37));
+      for (final rule in rules) {
+        final leaf = rule.path.split('/').last;
+        for (final volume in ['dm-0', 'sda17', 'F2FS_userdata-backup.0']) {
+          expect(rule.matches('$root/$volume/$leaf'), isTrue);
+        }
+        for (final name in [
+          '',
+          '.',
+          '..',
+          'features',
+          'tuning',
+          '@',
+          'disk:1',
+          'disk,1',
+          'a/b',
+          'bad name',
+        ]) {
+          expect(rule.matches('$root/$name/$leaf'), isFalse);
+        }
+      }
+    },
+  );
+
+  test('F2FS needs sibling features unless the shell verified the volume', () {
+    const root = '/sys/fs/f2fs';
+    const dm = '$root/dm-0/readdir_ra';
+    const disk = '$root/sda17/cp_interval';
+    const missing = '$root/loop0/readdir_ra';
+    const nodes = '644\t$dm\n644\t$disk\n644\t$missing';
+    const raw =
+        '$nodes\n444\t$root/dm-0/features\n444\t$root/sda17/features'
+        '\nbad\t$root/loop0/features\n444\t$root/loop1/features';
+    Iterable<String> editors(Dataset ds, String scan, {Set<String>? scanned}) =>
+        KernelIndex.parseLive(
+          (ds, scan, catalog.rules),
+          scanned: scanned,
+        ).where((row) => row.hasEditor).map((row) => row.name);
+
+    expect(editors(Dataset.sys, raw), unorderedEquals([dm, disk]));
+    expect(editors(Dataset.sys, nodes), isEmpty);
+    expect(
+      editors(Dataset.controls, nodes),
+      unorderedEquals([dm, disk, missing]),
+    );
+    expect(editors(Dataset.qemu, raw, scanned: {'644\t$dm', '644\t$missing'}), [
+      dm,
+    ]);
+  });
+
+  test(
     'workqueue requires per_cpu evidence and EXT4 rejects feature files',
     () {
       const queue = '/sys/devices/virtual/workqueue/qcom,cam_virtual_cdm';

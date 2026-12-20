@@ -382,6 +382,17 @@ if [ -f "$app/toolkit.sh" ]; then
         echo QA_UFS_PASS
     fi
     echo QA_EXPLORER_PASS
+    if [ -f /qa-f2fs ]; then
+        stage_set f2fs
+        test ! -e /sys/block/loop2/loop/backing_file
+        $b losetup /dev/loop2 /scratch.img
+        # The mapper helper only runs as a direct child of guest PID 1.
+        /qa-f2fs-dm > /tmp/qa-dm-path
+        read -r dm < /tmp/qa-dm-path
+        test -b "$dm"
+        ( . /qa-f2fs )
+        echo QA_F2FS_PASS
+    fi
 
     # Overlay synthetic Android hardware only in this disposable guest.
     stage_set simulated-hardware

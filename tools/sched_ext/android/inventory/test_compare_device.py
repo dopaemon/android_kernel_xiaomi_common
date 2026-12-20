@@ -181,6 +181,27 @@ class ComparisonTests(unittest.TestCase):
             ('/sys/fs/erofs/dm-3/drop_caches', '200'))])
         self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 1, 'write-only': 1})
 
+    def test_f2fs_requires_volume_in_same_scan_or_checked_controls(self):
+        root = '/sys/fs/f2fs/'
+        valid = ['dm-0', 'sda17', 'F2FS_userdata-backup.0']
+        invalid = ['features', 'tuning', '@', 'disk:1', 'disk,1', 'a/b', 'bad name']
+        paths = [(root + volume + '/readdir_ra', '644') for volume in valid + invalid]
+        features = [(root + volume + '/features', '444') for volume in valid + invalid]
+        missing = (root + 'loop0/readdir_ra', '644')
+        template = root + '@/readdir_ra'
+        for reports in [
+            [sample('sys', *paths, *features, missing), sample('sys', (root + 'loop0/features', '444'))],
+            [sample('controls', *paths), sample('sys', missing)],
+        ]:
+            summary, rows = compare(reports)
+            self.assertEqual(summary['matched_templates'], 1)
+            self.assertEqual({r[0] for r in rows if r[2:5] == ('advanced-rule', 'storage', template)},
+                             {root + volume + '/readdir_ra' for volume in valid})
+            self.assertEqual(summary['metadata_groups'], {'filesystem': len(invalid) + 1})
+        for volume in ['', '.', '..']:
+            with self.assertRaises(ValueError):
+                compare([sample('sys', (root + volume + '/readdir_ra', '644'))])
+
     def test_ext4_workqueue_bounds(self):
         queue = '/sys/devices/virtual/workqueue/qcom,cam_virtual_cdm'
         rows = [(queue + '/per_cpu', '444'), (queue + '/nice', '644'),

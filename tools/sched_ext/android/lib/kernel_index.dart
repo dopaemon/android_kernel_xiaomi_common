@@ -93,10 +93,11 @@ class NodeReading {
     this.orderedQueue = false,
     this.wakeCount,
     this.confAll,
+    this.fsState,
     this.policies = const [],
     this.pin,
   });
-  final String? wakeCount, pin, confAll;
+  final String? wakeCount, pin, confAll, fsState;
   final List<BoostPolicy> policies;
   bool supportsBoost(String raw) {
     final parts = raw.split(' ');
@@ -167,6 +168,7 @@ class ControlRule {
           return r'[a-zA-Z0-9_.,:-]+';
         }
         if (path.startsWith('/sys/fs/erofs/')) return r'[a-zA-Z0-9_.:-]+';
+        if (f2fs) return r'(?!(?:features|tuning)/)[a-zA-Z0-9_.-]+';
         if (path.startsWith('/sys/block/')) return r'sd[a-z]+';
         if (path.contains('/bdi/')) return r'(?:[0-9]+:[0-9]+|mtd-[0-9]+)';
         return r'[a-zA-Z0-9_.-]{1,15}';
@@ -191,6 +193,7 @@ class ControlRule {
     return pattern.hasMatch(node);
   }
 
+  bool get f2fs => path.startsWith('/sys/fs/f2fs/@/');
   bool get mask => spec == 'mask32';
   bool get workMask =>
       mask && path.startsWith('/sys/devices/virtual/workqueue/');
@@ -578,6 +581,7 @@ class KernelIndex {
     }
     final deviceParents = <String>{};
     final workqueues = <String>{};
+    final f2fsVolumes = <String>{};
     final powerEvidence = <String>{};
     final byteQueues = <String>{};
     final netEvidence = <String>{};
@@ -603,7 +607,12 @@ class KernelIndex {
       }
     }
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
+      final features = RegExp(r'^[0-7]{1,4}\t(/sys/fs/f2fs/[^/]+)/features$');
       for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('/features')) {
+          final match = features.firstMatch(line);
+          if (match != null) f2fsVolumes.add(match[1]!);
+        }
         if (line.endsWith('_ratio_fine') &&
             line.contains('/sys/devices/virtual/bdi/')) {
           final f = line.split('\t');
@@ -706,6 +715,13 @@ class KernelIndex {
         ]) {
           if (possible == null) continue;
           for (final candidate in possible) {
+            if (candidate.f2fs &&
+                dataset != Dataset.controls &&
+                !f2fsVolumes.contains(
+                  node.substring(0, node.lastIndexOf('/')),
+                )) {
+              continue;
+            }
             if (candidate.matches(lookup)) {
               rule = candidate;
               break;

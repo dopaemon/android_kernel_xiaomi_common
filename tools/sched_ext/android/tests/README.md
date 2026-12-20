@@ -71,6 +71,33 @@ trợ, thử giới hạn BFQ, thời hạn ADIOS và từ chối chỉ số ổ
 từ chối lệnh dùng chỉ số ổ trước đó dù giá trị cũ vẫn khớp. Với
 `--ufs`, cả hai ổ đều phải từ chối đổi độ sâu hàng đợi SCSI.
 
+Thêm `--f2fs-image FILE` để thử F2FS sau mốc `QA_EXPLORER_PASS`. Cần
+kernel hỗ trợ loop, device mapper tuyến tính, F2FS, bộ nhớ đệm nén và
+thống kê I/O. Trên Linux có `f2fs-tools`, tạo một ảnh mới trong thư mục
+tạm riêng rồi dùng ảnh đó cho máy khách.
+
+```sh
+scratch=$(mktemp -d)
+truncate -s 160M "$scratch/test.img"
+mkfs.f2fs -O extra_attr,compression "$scratch/test.img"
+python3 tests/run.py /path/DoraCore.apk --image /path/Image \
+  --busybox /path/busybox --f2fs-image "$scratch/test.img"
+```
+
+Chỉ dùng tệp thường tối đa 256 MiB dành riêng cho phép thử. Bộ thử sao chép tệp vào
+initramfs. Chỉ máy khách gắn bản sao qua loop2 và `dm-linear` tại `/mnt`.
+`QA_F2FS_RESTORED 36` xác nhận 36 mục đã được ghi, đọc lại rồi khôi phục.
+Mục thứ 37, `atgc_age_threshold`, bị khóa khi ATGC chưa hoạt động trên
+ảnh mới. `QA_F2FS_REMOUNT_PASS` xác nhận lệnh dùng mã nhận diện cũ bị
+từ chối sau khi tháo và gắn lại cùng ổ, dù giá trị vẫn khớp.
+`QA_F2FS_LOCKS_PASS` kiểm tra các giới hạn khi gắn chỉ đọc, tắt bộ đệm nén,
+đổi đơn vị discard, giảm số nhật ký hoạt động hoặc tắt checkpoint.
+Bài thử cũng kiểm tra luồng GC khi bật hoặc tắt `gc_merge` cùng
+`background_gc=off`. Trong bản sao tạm của script thử, máy khách thay
+phân vùng ngay trước lúc ghi. Mốc `QA_F2FS_REPLACEMENT_PASS` xác nhận
+lệnh thất bại và giá trị trên phân vùng mới vẫn nguyên vẹn.
+Mốc cuối của nhóm là `QA_F2FS_PASS`.
+
 Mốc `QA_NETWORK_PASS` cần CONFIG_DUMMY, CONFIG_RPS và CONFIG_XPS.
 Trong máy khách, `qa-netdev` tạo giao diện dummy chưa bật với hai hàng
 đợi mỗi chiều. Bộ thử đọc, ghi và khôi phục 13 giá trị RPS, XPS, RFS,
