@@ -74,7 +74,10 @@ refer to one physical attribute. Counts are paths, not distinct actions.
 - `advanced-rule` identifies a match in controls.tsv.
 - `linked-editor` means that a BDI byte or whole-percent entry has a
   readable and writable fine-ratio sibling in the sysfs scan. The app
-  edits that sibling in ppm. Count these paths separately from controls.
+  edits that sibling in ppm. Legacy ARP and NDP rows link to a millisecond
+  or byte editor only when the same report contains the readable and
+  writable sibling on the same interface and in the same IP family.
+  Count these paths separately from controls.
 - `dedicated-editor` identifies paths covered by another Toolkit page.
 - `action-candidate` marks the two per-cache SLUB operations. A mode match
   cannot prove the driver will accept a command. Live execution requires a
@@ -95,8 +98,10 @@ The separate `assets/qemu-controls.tsv` records the 1,998 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
-Use the controls scan to confirm its availability. Generic sysfs inventories
-only record metadata. The comparison tool follows this same distinction.
+The optional Autosuspend filter checks only the delay files under
+registered devices. It reports status without returning values. The sysfs
+inventory and its exports remain metadata-only. To replay evidence of
+readability, include a separate controls export in the comparison.
 
 Sysfs and controls exports can include a top-level `aliases` object mapping
 canonical paths in the exported rows to registered class or block paths.

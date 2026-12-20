@@ -141,8 +141,21 @@ def compare(reports):
     editors = [(re.compile(p), group) for group in EDITORS for p in EDITORS[group]]
     covered, nodes, datasets, partial = set(), {}, set(), set()
     aliases, targets = {}, {}
+    neighbor_peers = {}
+    modern_names = {'unres_qlen': 'unres_qlen_bytes', 'retrans_time': 'retrans_time_ms',
+                    'base_reachable_time': 'base_reachable_time_ms'}
     for report in reports:
         kind, rows, incomplete = validate(report)
+        if kind == 'sysctl':
+            writable = {path for path, mode in rows
+                        if int(mode, 8) & 0o444 and int(mode, 8) & 0o222}
+            for path in writable:
+                parent, _, name = path.rpartition('/')
+                if name in modern_names and re.fullmatch(
+                        r'/proc/sys/net/ipv[46]/neigh/[a-zA-Z0-9_.-]{1,15}', parent):
+                    peer = parent + '/' + modern_names[name]
+                    if peer in writable:
+                        neighbor_peers[path] = peer
         for target, alias in report.get('aliases', {}).items():
             if aliases.setdefault(target, alias) != alias or targets.setdefault(alias, target) != target:
                 raise ValueError('Conflicting sysfs alias')
@@ -164,7 +177,7 @@ def compare(reports):
             nodes[target][1].update(sources)
     results = []
     for path, (mode, sources) in sorted(nodes.items()):
-        lookup = aliases.get(path, path)
+        lookup = neighbor_peers.get(path, aliases.get(path, path))
         precision = re.fullmatch(r'(/sys/devices/virtual/bdi/(?:[0-9]+:[0-9]+|mtd-[0-9]+)/(min|max))_(?:bytes|ratio)', path)
         if precision and lookup == path:
             fine = precision[1] + '_ratio_fine'
@@ -213,7 +226,7 @@ def compare(reports):
             group = 'memory'
             origin = 'mm/slub.c:5931' if path.endswith('/shrink') else 'mm/slub.c:5888'
         elif key:
-            state = 'linked-editor' if precision and lookup != path else 'advanced-rule'
+            state = 'linked-editor' if path in neighbor_peers or (precision and lookup != path) else 'advanced-rule'
         elif editor:
             state = 'dedicated-editor'
         else:

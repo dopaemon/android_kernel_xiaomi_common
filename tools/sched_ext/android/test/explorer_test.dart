@@ -31,6 +31,14 @@ class ChannelConsole extends Console {
 class Demo extends Console {
   final changes = <List<String>>[];
   final actions = <(String, bool)>[];
+  int delayScans = 0;
+  Future<DelayScan>? delays;
+  @override
+  Future<DelayScan> checkAutosuspend() {
+    delayScans++;
+    return delays!;
+  }
+
   bool debug = false;
   Completer<void>? pendingProbe;
   @override
@@ -1315,7 +1323,7 @@ void main() {
     final scan = File('assets/qemu-controls.tsv').readAsLinesSync();
     expect(
       rows
-          .where((e) => e.rule != null && e.preciseRatio == null)
+          .where((e) => e.rule != null && e.linkedPath == null)
           .map((e) => '${e.tag}\t${e.name}')
           .toSet(),
       scan.toSet(),
@@ -1429,13 +1437,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 2137);
+    expect(editable, 2221);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3424,
+      'metadata': 3340,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -1514,12 +1522,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('metadata-group')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sysctl mạng  ·  1668'));
+    await tester.tap(find.text('Sysctl mạng  ·  1584'));
     await tester.pumpAndSettle();
-    expect(find.text('1668 / 17779'), findsOneWidget);
+    expect(find.text('1584 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('2137 / 17779'), findsOneWidget);
+    expect(find.text('2221 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);
@@ -1863,9 +1871,293 @@ void main() {
     });
   }
 
-  testWidgets('sysfs sends unprobed delays to the readable controls list', (
+  const goodDelay = '/sys/devices/platform/serial/power/autosuspend_delay_ms';
+  const badDelay = '/sys/devices/platform/other/power/autosuspend_delay_ms';
+  const outside = '/sys/devices/platform/codec/power/autosuspend_delay_ms';
+  const missing = '/sys/devices/platform/ghost/power/autosuspend_delay_ms';
+  const legacy = '/proc/sys/net/ipv6/neigh/wlan0/retrans_time';
+
+  test(
+    'delay scan input has statuses but never values or duplicate entries',
+    () {
+      expect(DelayScan.parse('ready\t$goodDelay', true).partial, isTrue);
+      for (final malformed in [
+        '1000\t$goodDelay',
+        'ready\t$goodDelay\t3',
+        'ready\t$goodDelay\nready\t$goodDelay',
+      ]) {
+        expect(
+          () => DelayScan.parse(malformed, false),
+          throwsA(isA<ExploreFailure>()),
+        );
+      }
+      expect(DelayScan.parse('', false).status, isEmpty);
+    },
+  );
+
+  test(
+    'neighbour links require the same family and interface and a writable sibling',
+    () {
+      for (final alt in [
+        '444\t${legacy}_ms',
+        '200\t${legacy}_ms',
+        '644\t${legacy.replaceFirst('ipv6', 'ipv4')}_ms',
+        '644\t${legacy.replaceFirst('wlan0', 'wlan1')}_ms',
+      ]) {
+        final rows = KernelIndex.parseLive((
+          Dataset.sysctl,
+          '644\t$legacy\n$alt',
+          catalog.rules,
+        ));
+        expect(rows.singleWhere((r) => r.name == legacy).hasEditor, isFalse);
+      }
+      final qemu = catalog.datasets[Dataset.qemu]!;
+      final peers = qemu.where((r) => r.neighborPeer != null);
+      expect(peers.length, 84);
+      for (final row in peers) {
+        expect(row.alias, isNull);
+        expect(row.target, isNull);
+        expect(row.controlPath, startsWith(row.name));
+        expect(row.rule!.matches(row.controlPath), isTrue);
+      }
+    },
+  );
+
+  testWidgets(
+    'legacy timer opens the millisecond sibling and keeps its interface pin',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$legacy\n644\t${legacy}_ms';
+      addTearDown(c.dispose);
+      final calls = <List<String>>[];
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_IFINDEX': '17',
+            'DC_VALUE': args.first == 'read' ? '1000' : '1200',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sysctl')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('retrans_time → retrans_time_ms'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('mili giây'), findsOneWidget);
+      await tester.tap(find.text('1200'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('apply'));
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        ['read', '${legacy}_ms'],
+      ]);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(calls.last, [
+        'write',
+        '${legacy}_ms',
+        '1200',
+        '1000',
+        'ifindex=17',
+      ]);
+    },
+  );
+
+  Future<Demo> openDelays(WidgetTester tester, bool vi) async {
+    final c = Demo()
+      ..root = true
+      ..vi = vi;
+    addTearDown(c.dispose);
+    final raw = [
+      for (final p in [goodDelay, badDelay, outside, missing]) ...[
+        '644\t$p',
+        if (p != missing) '644\t${p.split('/power/').first}/uevent',
+      ],
+    ].join('\n');
+    c.results[Dataset.sys] = Future.value(
+      ScanResult(
+        KernelIndex.parseLive((Dataset.sys, raw, catalog.rules)),
+        false,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(theme: toolkitTheme(vi), home: KernelExplorer(c)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tab-sys')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('delay-filter')));
+    await tester.pumpAndSettle();
+    expect(c.delayScans, 0);
+    expect(find.text('3 / 7'), findsOneWidget);
+    return c;
+  }
+
+  for (final vi in [true, false]) {
+    testWidgets(
+      'opt-in check, filtered results, reload and partial coverage vi=$vi',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 690);
+        addTearDown(tester.view.reset);
+        final c = await openDelays(tester, vi);
+        c.delays = Future.value(
+          const DelayScan({
+            goodDelay: DelayStatus.ready,
+            badDelay: DelayStatus.unavailable,
+            outside: DelayStatus.outside,
+            missing: DelayStatus.ready,
+          }, false),
+        );
+        await tester.ensureVisible(find.byKey(const Key('check-delays')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('check-delays')));
+        await tester.pumpAndSettle();
+        expect(c.delayScans, 1);
+        expect(find.text('1 / 7'), findsOneWidget);
+        expect(find.textContaining('3/3'), findsOneWidget);
+        expect(find.text(missing), findsNothing);
+        await tester.ensureVisible(find.byKey(const Key('delay-all')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('delay-all')));
+        await tester.pumpAndSettle();
+        expect(find.text('3 / 7'), findsOneWidget);
+        c.delays = Future.value(
+          const DelayScan({outside: DelayStatus.outside}, true),
+        );
+        await tester.ensureVisible(find.byKey(const Key('check-delays')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('check-delays')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('1/3'), findsOneWidget);
+        expect(find.byKey(const Key('delay-ready')), findsNothing);
+        expect(c.changes, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final failed in [true, false]) {
+    testWidgets(
+      'a recheck ending outside the filter clears stale ready-only state failed=$failed',
+      (tester) async {
+        final c = await openDelays(tester, true);
+        Future<void> click(String key) async {
+          final target = find.byKey(Key(key));
+          await tester.ensureVisible(target);
+          await tester.pump();
+          await tester.tap(target);
+          await tester.pump();
+        }
+
+        c.delays = Future.value(
+          const DelayScan({goodDelay: DelayStatus.ready}, true),
+        );
+        await click('check-delays');
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 7'), findsOneWidget);
+        final pending = Completer<DelayScan>();
+        c.delays = pending.future;
+        await click('check-delays');
+        await click('write-bit');
+        if (failed) {
+          pending.completeError(const ExploreFailure('incomplete'));
+        } else {
+          pending.complete(
+            const DelayScan({goodDelay: DelayStatus.unavailable}, true),
+          );
+        }
+        await tester.pumpAndSettle();
+        await click('delay-filter');
+        await tester.pumpAndSettle();
+        expect(find.text('3 / 7'), findsOneWidget);
+        expect(find.byKey(const Key('delay-ready')), findsNothing);
+        expect(c.changes, isEmpty);
+      },
+    );
+  }
+  for (final vi in [true, false]) {
+    testWidgets('default neighbour limits explain inheritance vi=$vi', (
+      tester,
+    ) async {
+      const path = '/proc/sys/net/ipv6/neigh/default/unres_qlen';
+      final c = ChannelConsole()
+        ..root = true
+        ..vi = vi
+        ..fixture = '644\t$path\n644\t${path}_bytes';
+      addTearDown(c.dispose);
+      const channel = MethodChannel('dev.doracore.scx/control');
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        expect(call.arguments['args'], ['read', '${path}_bytes']);
+        return {
+          'error': '',
+          'data': {'DC_STATUS': 'ok', 'DC_VALUE': '212992'},
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sysctl')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('unres_qlen → unres_qlen_bytes'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(vi ? 'đang kế thừa' : 'interfaces that inherit'),
+        findsOneWidget,
+      );
+    });
+    testWidgets('no opt-in hint when missing device evidence vi=$vi', (
+      tester,
+    ) async {
+      final c = ChannelConsole()
+        ..root = true
+        ..vi = vi
+        ..fixture = '644\t$missing';
+      addTearDown(c.dispose);
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sys')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(missing));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('delay-filter')), findsNothing);
+      expect(find.textContaining('uevent'), findsOneWidget);
+    });
+  }
+  testWidgets('switching datasets invalidates pending autosuspend checks', (
     tester,
   ) async {
+    final c = await openDelays(tester, true);
+    final pending = Completer<DelayScan>();
+    c.delays = pending.future;
+    await tester.ensureVisible(find.byKey(const Key('check-delays')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('check-delays')));
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('tab-qemu')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('tab-qemu')));
+    await tester.pumpAndSettle();
+    pending.complete(const DelayScan({goodDelay: DelayStatus.ready}, false));
+    await tester.pumpAndSettle();
+    expect(find.text('17779 / 17779'), findsOneWidget);
+    expect(find.byKey(const Key('check-delays')), findsNothing);
+    expect(c.changes, isEmpty);
+  });
+  testWidgets('sysfs describes the opt-in delay check', (tester) async {
     const path = '/sys/devices/platform/example/power/autosuspend_delay_ms';
     final c = Demo()..root = true;
     addTearDown(c.dispose);
@@ -1892,7 +2184,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(path));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Mở Tinh chỉnh để kiểm tra'), findsOneWidget);
+    expect(
+      find.textContaining('Chọn Tự ngủ rồi nhấn Kiểm tra'),
+      findsOneWidget,
+    );
     expect(find.text('apply'), findsNothing);
     expect(c.changes, isEmpty);
   });

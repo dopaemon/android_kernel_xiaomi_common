@@ -91,6 +91,24 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual({r[0] for r in rows if r[2] == 'advanced-rule'}, set(valid))
         self.assertEqual({r[0] for r in rows if r[2] == 'metadata-only'}, set(missing))
 
+    def test_neighbour_legacy_requires_same_report(self):
+        for family in ('ipv4', 'ipv6'):
+            for leaf, suffix in [('base_reachable_time', '_ms'), ('retrans_time', '_ms'),
+                                 ('unres_qlen', '_bytes')]:
+                path = f'/proc/sys/net/{family}/neigh/wlan0/{leaf}'
+                legacy = (path, '644')
+                peer = (path + suffix, '644')
+                _, rows = compare([sample('sysctl', legacy, peer)])
+                link = next(r for r in rows if r[0] == path)
+                self.assertEqual(link[2], 'linked-editor')
+                self.assertEqual(link[4], peer[0].replace('wlan0', '@'))
+                for reports in [[sample('sysctl', legacy), sample('sysctl', peer)],
+                                [sample('sysctl', legacy), sample('controls', peer)],
+                                [sample('sysctl', legacy, (peer[0], '444'))],
+                                [sample('sysctl', legacy, (peer[0].replace('wlan0', 'lo'), '644'))]]:
+                    _, rows = compare(reports)
+                    self.assertEqual(next(r[2] for r in rows if r[0] == path), 'metadata-only')
+
     def test_autosuspend_needs_readability_probe(self):
         delay = ('/sys/devices/platform/test/power/autosuspend_delay_ms', '644')
         sys = sample('sys', delay, ('/sys/devices/platform/test/uevent', '644'))

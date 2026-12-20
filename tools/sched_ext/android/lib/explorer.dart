@@ -28,7 +28,7 @@ class KernelExplorer extends StatefulWidget {
   State<KernelExplorer> createState() => _ExplorerState();
 }
 
-enum _Filter { all, writable, editor, action, metadata }
+enum _Filter { all, writable, editor, action, metadata, delay }
 
 class _ExplorerState extends State<KernelExplorer> {
   Console get c => widget.console;
@@ -42,6 +42,11 @@ class _ExplorerState extends State<KernelExplorer> {
   Timer? debounce;
   bool loading = true, partial = false, device = false;
   bool exporting = false, probing = false;
+  bool checkingDelays = false, delaysPartial = false, readyOnly = false;
+  String delayError = '';
+  int delayCount = 0;
+  int delayReady = 0;
+  int delayChecked = 0;
   _Filter mode = _Filter.all;
   String failure = '';
   int revision = 0;
@@ -69,6 +74,9 @@ class _ExplorerState extends State<KernelExplorer> {
       failure = '';
       partial = false;
       device = false;
+      delayCount = delayReady = delayChecked = 0;
+      checkingDelays = delaysPartial = readyOnly = false;
+      delayError = '';
       rows = [];
       visible = [];
     });
@@ -86,6 +94,10 @@ class _ExplorerState extends State<KernelExplorer> {
         final result = await c.scan(source);
         if (!mounted || token != revision) return;
         rows = result.items;
+        if (source == Dataset.sys) {
+          delayCount = rows.where((r) => r.delayRule != null).length;
+          if (delayCount == 0 && mode == _Filter.delay) mode = _Filter.all;
+        }
         partial = result.partial;
         device = true;
       } else if (source == Dataset.controls) {
@@ -101,6 +113,55 @@ class _ExplorerState extends State<KernelExplorer> {
     }
   }
 
+  Future<void> checkDelays() async {
+    if (!device || selected != Dataset.sys || checkingDelays || !c.root) return;
+    final owner = c;
+    final token = revision;
+    setState(() {
+      checkingDelays = true;
+      delayError = '';
+    });
+    DelayScan? scan;
+    try {
+      await owner.whenIdle();
+      if (!mounted || token != revision) return;
+      scan = await owner.checkAutosuspend();
+    } catch (error) {
+      if (!mounted || token != revision) return;
+      delayError = problem(owner, error.toString());
+    }
+    if (!mounted || token != revision) return;
+    if (!owner.root) {
+      await load();
+      return;
+    }
+    final results = scan?.status ?? const <String, DelayStatus>{};
+    var checked = 0, ready = 0;
+    final updated = List<EntryData>.of(rows);
+    for (var i = 0; i < updated.length; i++) {
+      final row = updated[i];
+      if (row.delayRule == null) continue;
+      final status = results[row.name] ?? DelayStatus.unchecked;
+      if (status != DelayStatus.unchecked) checked++;
+      if (status == DelayStatus.ready) ready++;
+      updated[i] = row.withDelayStatus(status);
+    }
+    rows = updated;
+    checkingDelays = false;
+    delayReady = ready;
+    delayChecked = checked;
+    delaysPartial = scan != null && (scan.partial || checked != delayCount);
+    if (ready == 0 || mode == _Filter.delay) readyOnly = ready > 0;
+    filter();
+  }
+
+  String delayLabel(DelayStatus status) => switch (status) {
+    DelayStatus.unchecked => l('Chưa kiểm tra', 'Unchecked'),
+    DelayStatus.ready => l('Đọc được', 'Readable'),
+    DelayStatus.unavailable => l('Không đọc được', 'Read unavailable'),
+    DelayStatus.outside => l('Ngoài khoảng chỉnh', 'Outside limits'),
+  };
+
   bool get grouped =>
       selected == Dataset.controls ||
       mode == _Filter.editor ||
@@ -115,6 +176,7 @@ class _ExplorerState extends State<KernelExplorer> {
     _Filter.editor => row.hasEditor,
     _Filter.action => row.action != null,
     _Filter.metadata => row.metadataGroup != null,
+    _Filter.delay => row.delayRule != null && (!readyOnly || row.hasEditor),
   };
 
   void filter() {
@@ -600,6 +662,12 @@ class _ExplorerState extends State<KernelExplorer> {
                                   _Filter.metadata,
                                   l('Chưa hỗ trợ', 'Unsupported'),
                                 ),
+                                if (selected == Dataset.sys && delayCount > 0)
+                                  (
+                                    'delay-filter',
+                                    _Filter.delay,
+                                    l('Tự ngủ', 'Autosuspend'),
+                                  ),
                               ])
                                 FilterChip(
                                   key: Key(key),
@@ -620,6 +688,24 @@ class _ExplorerState extends State<KernelExplorer> {
                                   },
                                 ),
                             ],
+                          ),
+                        if (selected == Dataset.sys &&
+                            mode == _Filter.delay &&
+                            device)
+                          _DelayPanel(
+                            vi: c.vi,
+                            checking: checkingDelays,
+                            readyOnly: readyOnly,
+                            ready: delayReady,
+                            checked: delayChecked,
+                            total: delayCount,
+                            partial: delaysPartial || partial,
+                            failure: delayError,
+                            onCheck: checkDelays,
+                            onFilter: (value) {
+                              readyOnly = value;
+                              filter();
+                            },
                           ),
                         if (mode == _Filter.action)
                           Note(
@@ -660,8 +746,10 @@ class _ExplorerState extends State<KernelExplorer> {
                     itemBuilder: (context, i) {
                       final row = visible[i];
                       final rule = row.rule;
-                      final label = row.preciseRatio != null
+                      final label = row.linkedPath != null
                           ? '${row.detail} → ${row.controlPath.split("/").last}'
+                          : row.delayStatus != null
+                          ? '${row.name.split("/power/").first.split("/").last} · ${delayLabel(row.delayStatus!)}'
                           : row.powerDevice != null
                           ? '${row.powerDevice} · ${rule!.name(c.vi)}'
                           : row.diskName != null
@@ -796,15 +884,33 @@ class _ExplorerState extends State<KernelExplorer> {
         'This kernel accepts writes here but keeps the value unchanged.',
       );
     }
+    if (row.delayStatus == DelayStatus.unavailable) {
+      return l(
+        'Không đọc được độ trễ trong lần kiểm tra này. Có thể kiểm tra lại trong Tự ngủ.',
+        'The delay could not be read during this check. Retry under Autosuspend.',
+      );
+    }
+    if (row.delayStatus == DelayStatus.outside) {
+      return l(
+        'Driver cho đọc nhưng giá trị ngoài khoảng −1 đến 60.000 ms. App không ghi đè.',
+        'The delay is readable but outside −1 to 60,000 ms. Editing is disabled.',
+      );
+    }
     if (row.name.endsWith('/power/autosuspend_delay_ms')) {
+      if (selected == Dataset.sys && row.delayRule == null) {
+        return l(
+          'Thiếu thông tin thiết bị hợp lệ trong lần quét này. Kiểm tra đường dẫn và tệp uevent của thiết bị.',
+          'Device evidence is missing. Check the path and the device uevent entry in this scan.',
+        );
+      }
       return selected == Dataset.qemu
           ? l(
               'Driver trên QEMU không cho đọc độ trễ tự ngủ ở đường dẫn này.',
               'This QEMU device rejected the autosuspend delay read.',
             )
           : l(
-              'Mở Tinh chỉnh để kiểm tra thiết bị có hỗ trợ tự ngủ hay không. Driver có thể tạo tệp này nhưng từ chối đọc.',
-              'Open Controls to check autosuspend support. The driver may expose this file but reject reads.',
+              'Chọn Tự ngủ rồi nhấn Kiểm tra để tìm thiết bị cho phép đọc độ trễ.',
+              'Select Autosuspend and tap Check to find devices with readable delays.',
             );
     }
     if (row.name.endsWith('/uevent')) {
@@ -1459,6 +1565,26 @@ class _NodeState extends State<_NodeSheet> {
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
+              if (widget.row.neighborPeer != null) ...[
+                if (widget.row.name.contains('/neigh/default/'))
+                  Note(
+                    l(
+                      'Giá trị mặc định áp dụng cho các giao diện đang kế thừa nó.',
+                      'This default affects interfaces that inherit it.',
+                    ),
+                  ),
+                Note(
+                  widget.row.detail == 'unres_qlen'
+                      ? l(
+                          'Chỉnh giới hạn theo byte. Số gói chỉ là ước tính. Giảm giới hạn có thể làm mất gói đang chờ.',
+                          'Edit the limit in bytes. The packet count is approximate. Lower limits can drop queued packets.',
+                        )
+                      : l(
+                          'Dùng mili giây để tránh làm tròn bộ hẹn giờ cũ.',
+                          'Use milliseconds to avoid rounding the legacy timer.',
+                        ),
+                ),
+              ],
               if (widget.row.preciseRatio != null)
                 Note(
                   l(
@@ -1997,6 +2123,114 @@ class _WakeChoices extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DelayPanel extends StatelessWidget {
+  const _DelayPanel({
+    required this.vi,
+    required this.checking,
+    required this.readyOnly,
+    required this.ready,
+    required this.checked,
+    required this.total,
+    required this.partial,
+    required this.failure,
+    required this.onCheck,
+    required this.onFilter,
+  });
+  final bool vi, checking, readyOnly, partial;
+  final int ready, checked, total;
+  final String failure;
+  final VoidCallback onCheck;
+  final ValueChanged<bool> onFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    String l(String viLabel, String enLabel) => vi ? viLabel : enLabel;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.paper,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.bedtime_outlined, color: context.accent, size: 21),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l('Độ trễ tự ngủ', 'Autosuspend delay'),
+                  style: strong(17),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Note(
+            l(
+              'Đọc độ trễ của tất cả thiết bị trong /sys. Không ghi giá trị.',
+              'Read delays across all devices in /sys. No values are written.',
+            ),
+          ),
+          if (checking)
+            const LinearProgressIndicator()
+          else ...[
+            if (failure.isNotEmpty) Note(failure),
+            if (checked > 0) ...[
+              Text(
+                l(
+                  '$ready mục có thể chỉnh · $checked/$total đã kiểm tra',
+                  '$ready editable · $checked/$total checked',
+                ),
+                style: strong(14, color: context.accent),
+              ),
+              const SizedBox(height: 8),
+              if (ready > 0)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final only in [false, true])
+                      ChoiceChip(
+                        key: Key(only ? 'delay-ready' : 'delay-all'),
+                        label: Text(
+                          only
+                              ? l('Có trình chỉnh', 'Has editor')
+                              : l('Tất cả', 'All'),
+                        ),
+                        selected: readyOnly == only,
+                        showCheckmark: false,
+                        onSelected: (_) => onFilter(only),
+                      ),
+                  ],
+                ),
+            ],
+            if (partial)
+              Note(
+                l(
+                  'Kết quả chưa đầy đủ. Quét lại /sys nếu thiết bị đã thay đổi.',
+                  'Partial results. Refresh /sys if the devices have changed.',
+                ),
+              ),
+            const SizedBox(height: 5),
+            FilledButton.icon(
+              key: const Key('check-delays'),
+              onPressed: onCheck,
+              icon: const Icon(Icons.manage_search, size: 22),
+              label: Text(
+                checked == 0
+                    ? l('Kiểm tra', 'Check')
+                    : l('Kiểm tra lại', 'Check again'),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

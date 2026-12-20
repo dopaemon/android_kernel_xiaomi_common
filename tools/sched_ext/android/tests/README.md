@@ -100,3 +100,8 @@ Mốc `QA_POWER_PASS` kiểm tra bật, tắt và khôi phục nhật ký quản
 nguồn đánh thức PL011 và mặt nạ CPU của nvme-wq trên máy khách ARM64.
 `QA_POWER_FIXTURE_PASS` dùng tệp tạm trên tmpfs cho liên kết ASoC và
 hàng đợi tuần tự. Không đưa máy vào trạng thái ngủ trong các phép thử này.
+
+`QA_DELAY_DRIVERS_PASS` đối chiếu cổng nối tiếp có tự ngủ với thiết bị
+không cho đọc. Bộ thử kiểm tra độ trễ và chính sách nguồn trước và sau
+khi quét. `QA_DELAY_FIXTURES_PASS` kiểm tra giới hạn, tên có khoảng trắng,
+tệp mất sau khi quét, giá trị không hợp lệ và trường hợp thiếu uevent.

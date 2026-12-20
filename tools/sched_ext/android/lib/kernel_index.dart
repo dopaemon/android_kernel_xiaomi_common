@@ -296,6 +296,31 @@ enum MetadataGroup {
   }
 }
 
+enum DelayStatus { unchecked, ready, outside, unavailable }
+
+class DelayScan {
+  const DelayScan(this.status, this.partial);
+  final Map<String, DelayStatus> status;
+  final bool partial;
+
+  static DelayScan parse(String output, bool partial) {
+    final result = <String, DelayStatus>{};
+    for (final line in const LineSplitter().convert(output)) {
+      final fields = line.split('\t');
+      if (fields.length != 2 || result.containsKey(fields.last)) {
+        throw const ExploreFailure('incomplete');
+      }
+      result[fields.last] = switch (fields.first) {
+        'ready' => DelayStatus.ready,
+        'outside' => DelayStatus.outside,
+        'unavailable' => DelayStatus.unavailable,
+        _ => throw const ExploreFailure('incomplete'),
+      };
+    }
+    return DelayScan(result, partial);
+  }
+}
+
 class EntryData {
   const EntryData(
     this.name,
@@ -304,6 +329,9 @@ class EntryData {
     this.rule,
     this.alias,
     this.preciseRatio,
+    this.neighborPeer,
+    this.delayRule,
+    this.delayStatus,
     this.writable = false,
   });
   final String name, detail, tag;
@@ -312,7 +340,26 @@ class EntryData {
   // A BDI byte count or integer ratio is a lossy view of its fine ratio.
   // Keep the original path in exports. Only the exact sibling is editable.
   final String? preciseRatio;
-  String get controlPath => preciseRatio ?? alias ?? name;
+  final String? neighborPeer;
+  final ControlRule? delayRule;
+  final DelayStatus? delayStatus;
+
+  EntryData withDelayStatus(DelayStatus status) {
+    final candidate = delayRule;
+    if (candidate == null) return this;
+    return EntryData(
+      name,
+      detail,
+      tag,
+      writable: writable,
+      delayRule: candidate,
+      delayStatus: status,
+      rule: status == DelayStatus.ready ? candidate : null,
+    );
+  }
+
+  String? get linkedPath => preciseRatio ?? neighborPeer;
+  String get controlPath => linkedPath ?? alias ?? name;
   String? get powerDevice {
     if (name == rule?.path || rule == null) return null;
     if (rule!.wakeup ||
@@ -360,8 +407,8 @@ class EntryData {
   }
 
   String? get target => alias == null ? null : name;
-  String get displayPath => preciseRatio != null
-      ? '$name\n→ $preciseRatio'
+  String get displayPath => linkedPath != null
+      ? '$name\n→ $linkedPath'
       : alias == null
       ? name
       : '$alias\n$name';
@@ -473,6 +520,26 @@ class KernelIndex {
     final byteQueues = <String>{};
     final netEvidence = <String>{};
     final fineRatios = <String>{};
+    const peerNames = {
+      'unres_qlen': 'unres_qlen_bytes',
+      'base_reachable_time': 'base_reachable_time_ms',
+      'retrans_time': 'retrans_time_ms',
+    };
+    final neighborPeers = <String>{};
+    if (dataset == Dataset.sysctl || dataset == Dataset.qemu) {
+      for (final line in const LineSplitter().convert(raw)) {
+        if (!line.contains('/neigh/') ||
+            (scanned != null && !scanned.contains(line))) {
+          continue;
+        }
+        final f = line.split('\t');
+        if (f.length != 2 || !peerNames.containsValue(f[1].split('/').last)) {
+          continue;
+        }
+        final bits = int.tryParse(f[0], radix: 8) ?? 0;
+        if (bits & 0x124 != 0 && bits & 0x92 != 0) neighborPeers.add(f[1]);
+      }
+    }
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
       for (final line in const LineSplitter().convert(raw)) {
         if (line.endsWith('_ratio_fine') &&
@@ -557,11 +624,22 @@ class KernelIndex {
             '${node.substring(0, node.lastIndexOf('/') + 1)}${name.substring(0, 3)}_ratio_fine';
         if (fineRatios.contains(sibling)) preciseRatio = sibling;
       }
-      final lookup = preciseRatio ?? alias ?? node;
+      String? neighborPeer;
+      final modern = peerNames[name];
+      if (modern != null &&
+          alias == null &&
+          mode & 0x124 != 0 &&
+          mode & 0x92 != 0 &&
+          node.contains('/neigh/')) {
+        final sibling =
+            '${node.substring(0, node.lastIndexOf('/') + 1)}$modern';
+        if (neighborPeers.contains(sibling)) neighborPeer = sibling;
+      }
+      final lookup = preciseRatio ?? neighborPeer ?? alias ?? node;
       ControlRule? rule = exact[lookup];
       if (rule == null) {
         for (final possible in [
-          dynamicRules[preciseRatio == null ? name : lookup.split('/').last],
+          dynamicRules[lookup == node ? name : lookup.split('/').last],
           dynamicRules['*'],
         ]) {
           if (possible == null) continue;
@@ -615,11 +693,20 @@ class KernelIndex {
                   )))) {
         rule = null;
       }
-      // The kernel creates autosuspend attributes even on devices whose
-      // driver always returns EIO. Only the controls scan tests readability.
+      // Preserve the vetted candidate separately. An ordinary sys scan
+      // does not open the attribute and must not grant an editor.
+      final delayRule =
+          dataset == Dataset.sys &&
+              alias == null &&
+              name == 'autosuspend_delay_ms' &&
+              mode & 0x124 != 0 &&
+              mode & 0x92 != 0
+          ? rule
+          : null;
       if (rule != null &&
           ((dataset == Dataset.qemu &&
                   preciseRatio == null &&
+                  neighborPeer == null &&
                   scanned?.contains(line) != true) ||
               (dataset == Dataset.sys && name == 'autosuspend_delay_ms'))) {
         rule = null;
@@ -631,6 +718,9 @@ class KernelIndex {
           f.first,
           alias: alias,
           preciseRatio: rule == null ? null : preciseRatio,
+          neighborPeer: rule == null ? null : neighborPeer,
+          delayRule: delayRule,
+          delayStatus: delayRule == null ? null : DelayStatus.unchecked,
           rule: rule,
           writable: mode & 0x92 != 0,
         ),

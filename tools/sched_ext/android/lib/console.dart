@@ -410,6 +410,15 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     return ScanResult(rows, status == 'truncated');
   }
 
+  Future<DelayScan> checkAutosuspend() async {
+    final r = await _explore(['scan', 'autosuspend']);
+    final status = r.data['DC_STATUS'];
+    if (status != 'ok' && status != 'truncated') {
+      throw const ExploreFailure('incomplete');
+    }
+    return DelayScan.parse(r.output, status == 'truncated');
+  }
+
   Future<void> slabAction(String path, {required bool execute}) async {
     if (SlabAction.forPath(path) == null) throw const ExploreFailure('invalid');
     final r = await _explore([execute ? 'action' : 'probe', path]);

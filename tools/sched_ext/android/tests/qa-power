@@ -38,6 +38,25 @@ orig=$($b sed -n 's/^DC_VALUE=//p' /tmp/qa-dump)
 if explore write "$queue/cpumask" 0 "$orig" >/tmp/qa-dump; then exit 1; fi
 expect_line DC_ERROR=mask_changed
 if [ "$orig" != 1 ]; then pm_restore "$queue/cpumask" "$orig" 1; fi
+# Compare the opt-in check to two actual drivers without changing them.
+tab=$(printf '\t')
+serial=/sys/devices/platform/9000000.pl011/9000000.pl011:0/9000000.pl011:0.0/power/autosuspend_delay_ms
+unsupported=/sys/devices/breakpoint/power/autosuspend_delay_ms
+delay=$($b cat "$serial")
+policy=$($b cat "${serial%/*}/control")
+if $b cat "$unsupported" >/dev/null 2>&1; then exit 1; fi
+explore scan autosuspend >/tmp/qa-dump
+expect_line DC_STATUS=ok
+expect_line "ready$tab$serial"
+expect_line "unavailable$tab$unsupported"
+test "$delay" = "$($b cat "$serial")"
+test "$policy" = "$($b cat "${serial%/*}/control")"
+$b awk -F '\t' '/^DC_STATUS=/ {next}
+    NF!=2 || $1 !~ /^(ready|outside|unavailable)$/ ||
+    $2 !~ /^\/sys\/devices\/.+\/power\/autosuspend_delay_ms$/ {exit 1}
+    {n[$1]++}
+    END {print "QA_DELAY_COUNTS",n["ready"]+0,n["outside"]+0,n["unavailable"]+0}' /tmp/qa-dump
+echo QA_DELAY_DRIVERS_PASS
 # Isolated files exercise audio runtimes absent on QEMU, and ordered queues.
 $b mount -t tmpfs tmpfs /sys
 trap '$b umount /sys' EXIT
@@ -110,4 +129,20 @@ if explore write "$part/power/control" on auto "diskseq=37:$part/power/control" 
 expect_line DC_ERROR=changed_target
 test "$($b cat "$part/power/control")" = auto
 echo QA_PM_SWAP_PASS
+for pair in a:-1 b:0 c:60000 d:-2 e:60001 f:broken g:03 h:1; do
+    base="/sys/devices/platform/probe ${pair%:*}"
+    $b mkdir -p "$base/power"
+    [ "$pair" = h:1 ] || : > "$base/uevent"
+    echo "${pair#*:}" > "$base/power/autosuspend_delay_ms"
+done
+explore scan autosuspend >/tmp/qa-dump
+expect_line DC_STATUS=ok
+for pair in a:ready b:ready c:ready d:outside e:outside f:unavailable g:unavailable; do
+    expect_line "${pair#*:}$tab/sys/devices/platform/probe ${pair%:*}/power/autosuspend_delay_ms"
+done
+test "$($b wc -l < /tmp/qa-dump)" = 8
+$b rm "/sys/devices/platform/probe a/power/autosuspend_delay_ms"
+if explore read "/sys/devices/platform/probe a/power/autosuspend_delay_ms" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=unavailable
+echo QA_DELAY_FIXTURES_PASS
 echo QA_POWER_FIXTURE_PASS

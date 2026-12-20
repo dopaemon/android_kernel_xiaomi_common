@@ -271,3 +271,19 @@ của bộ lập lịch trước. App so sánh đường dẫn và `diskseq` tr�
   Bật có thể làm tăng số bản ghi và thời gian xử lý. Kernel bỏ qua
   lệnh ghi vào [pm_freeze_timeout](../../../kernel/power/main.c#L976)
   và [rq_based_seq_io_merge_deadline](../../../drivers/md/dm-rq.c#L427).
+
+## Kiểm tra tự ngủ và liên kết mạng
+
+Trong **/sys → Tự ngủ**, chọn **Kiểm tra** để đọc thử các tệp
+`power/autosuspend_delay_ms` dưới thiết bị có `uevent`. Bộ lọc từ khóa
+chỉ thay đổi danh sách hiển thị. Phép kiểm tra vẫn chạy cho mọi thiết bị.
+Khi driver chưa bật tự ngủ, [hàm đọc](../../../drivers/base/power/sysfs.c#L182)
+trả lỗi. Quyền ghi và chế độ `auto` không xác nhận khả năng này.
+Mở lại một mục sẽ đọc giá trị và kiểm tra thiết bị hiện tại.
+Giá trị −1 ngăn thiết bị tự ngủ. Giá trị 0 cho phép tự ngủ không chờ.
+
+Trong **/proc/sys**, `base_reachable_time` và `retrans_time` mở trình
+chỉnh tương ứng theo mili giây. `unres_qlen` mở `unres_qlen_bytes`.
+Các liên kết này cần mục đích có quyền đọc và ghi trong cùng lần quét,
+đúng giao diện và phiên bản IP. App giữ đường dẫn gốc trong JSON và chỉ
+đọc hoặc ghi mục đích. Xem [neighbour.c](../../../net/core/neighbour.c#L3751).

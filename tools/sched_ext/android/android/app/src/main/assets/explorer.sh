@@ -236,10 +236,37 @@ inventory() {
     fi
 }
 
+# Explicit read-only capability scan. Keep the ordinary sys inventory
+# metadata-only. Never accept caller paths or return the delay itself.
+autosuspend_paths() {
+    find /sys/devices -xdev -type f -path '*/power/autosuspend_delay_ms' -print0 |
+    while IFS= read -r -d '' item; do
+        in_scope "$item" && family "$item" || continue
+        [ "$template" = '/sys/devices/**/power/autosuspend_delay_ms' ] || continue
+        if IFS= read -r delay < "$item"; then
+            case "$delay" in
+                -1|0) status=ready ;;
+                ''|-0|0*|-0*|*[!0-9-]*) status=unavailable ;;
+                -*) case "${delay#-}" in ''|*[!0-9]*) status=unavailable ;; *) status=outside ;; esac ;;
+                *-*) status=unavailable ;;
+                *) if [ "${#delay}" -le 5 ] && [ "$delay" -le 60000 ]; then
+                       status=ready
+                   else
+                       status=outside
+                   fi ;;
+            esac
+        else
+            status=unavailable
+        fi
+        echo "$status$TAB$item"
+    done
+}
+
 produce() {
     case "$1" in
         sys|sysctl|proc) inventory "$1" ;;
         controls) controls ;;
+        autosuspend) autosuspend_paths ;;
         modules) cat /proc/modules ;;
         config) gzip -dc /proc/config.gz ;;
     esac
@@ -249,7 +276,7 @@ produce() {
 # input on overflow, and distinguish a partial scan from an empty directory.
 scan() {
     case "$1" in
-        sys|sysctl|proc|controls|modules|config) ;;
+        sys|sysctl|proc|controls|modules|config|autosuspend) ;;
         *) fail command ;;
     esac
     { produce "$1" 2>/dev/null || echo DC_SCAN_FAILED; } |
@@ -264,6 +291,11 @@ scan() {
             bytes+=length(line)+1
         }
         $0=="DC_SCAN_FAILED" { partial=1; next }
+        group=="autosuspend" {
+            if ($0 ~ /^(ready|outside|unavailable)\t\/sys\/devices\/.+\/power\/autosuspend_delay_ms$/) emit($0)
+            else partial=1
+            next
+        }
         (group=="sys" || group=="controls") && $0 ~ /^DC_ALIAS\t\/sys\/devices\// {
             if (split($0,a,"\t")==3) {
                 alias[a[2]]=a[3]
