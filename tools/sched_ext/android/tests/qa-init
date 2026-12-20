@@ -284,6 +284,32 @@ if [ -f "$app/toolkit.sh" ]; then
     expect_line "DC_VALUE=$saved"
     test "$($b awk '{$1=$1;print}' "$node")" = "$saved"
     echo QA_VECTOR_PASS
+    stage_set slab-actions
+    cache=/sys/kernel/slab/kmalloc-512
+    explore probe "$cache/shrink" >/tmp/qa-dump
+    expect_line DC_VALUE=ready
+    explore action "$cache/shrink" >/tmp/qa-dump
+    expect_line DC_VALUE=accepted
+    for node in "$cache/skip_kfence" "$cache/../kmalloc-512/shrink" "$cache/cpu_partial" /proc/sys/vm/drop_caches; do
+        if explore action "$node" >/tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=invalid
+    done
+    if explore write "$cache/shrink" 1 0 >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    if explore action "$cache/shrink" 1 >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=command
+    if explore probe "$cache/validate" >/tmp/qa-dump; then
+        expect_line DC_VALUE=ready
+        explore action "$cache/validate" >/tmp/qa-dump
+        expect_line DC_VALUE=accepted
+        echo QA_SLAB_VALIDATE_ACCEPTED
+    else
+        expect_line DC_ERROR=debug_disabled
+        if explore action "$cache/validate" >/tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=debug_disabled
+        echo QA_SLAB_VALIDATE_DISABLED
+    fi
+    echo QA_SLAB_PASS
     echo QA_EXPLORER_PASS
 
     # Overlay synthetic Android hardware only in this disposable guest.

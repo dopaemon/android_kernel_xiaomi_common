@@ -67,6 +67,9 @@ refer to one physical attribute. Counts are paths, not distinct actions.
 
 - `advanced-rule` identifies a match in controls.tsv.
 - `dedicated-editor` identifies paths covered by another Toolkit page.
+- `action-candidate` marks the two per-cache SLUB operations. A mode match
+  cannot prove the driver will accept a command. Live execution requires a
+  separate capability check and user confirmation. There is no readback.
 - `metadata-only` means a readable path with a write bit has no matching
   editor. It can be a command, driver diagnostic, dynamic value or another
   alias. Review each driver's interface before adding a rule.
@@ -79,7 +82,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,691 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,791 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.

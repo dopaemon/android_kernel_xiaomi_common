@@ -44,3 +44,9 @@ Mốc `QA_VECTOR_PASS` yêu cầu ghi và khôi phục cả ba trường `tcp_rm
 và cả bốn trường `cpu_ratios` của UKSM. Bộ thử kiểm tra từ chối chuỗi
 thiếu hoặc thừa trường, thứ tự sai, tỷ lệ không thể đọc lại chính xác và
 giá trị cũ đã thay đổi. Các lần ghi này chỉ chạy trong máy khách QEMU.
+
+Mốc `QA_SLAB_PASS` xác nhận lệnh thu hồi slab trống trên cache kmalloc-512
+của máy khách. Bộ thử từ chối đường dẫn ngoài danh mục, tham số bổ sung và
+yêu cầu dùng trình chỉnh giá trị để chạy lệnh. Với `validate`, bộ thử kiểm
+tra cả bước thăm dò lẫn thực thi. Tùy cờ gỡ lỗi của cache, kết quả phải là
+`QA_SLAB_VALIDATE_DISABLED` hoặc `QA_SLAB_VALIDATE_ACCEPTED`.

@@ -18,21 +18,30 @@ final catalog = KernelIndex.decodeWithSnapshot((
 ));
 
 class ChannelConsole extends Console {
+  String fixture = '644\t/proc/sys/kernel/sched_burst_smoothness';
   @override
   Future<KernelIndex> loadIndex() async => catalog;
   @override
   Future<ScanResult> scan(Dataset source) async => ScanResult(
-    KernelIndex.parseLive((
-      source,
-      '644\t/proc/sys/kernel/sched_burst_smoothness',
-      catalog.rules,
-    )),
+    KernelIndex.parseLive((source, fixture, catalog.rules)),
     false,
   );
 }
 
 class Demo extends Console {
   final changes = <List<String>>[];
+  final actions = <(String, bool)>[];
+  bool debug = false;
+  Completer<void>? pendingProbe;
+  @override
+  Future<void> slabAction(String path, {required bool execute}) async {
+    actions.add((path, execute));
+    if (!execute && pendingProbe != null) await pendingProbe!.future;
+    if (!debug && path.endsWith('/validate')) {
+      throw const ExploreFailure('debug_disabled');
+    }
+  }
+
   final results = <Dataset, Future<ScanResult>>{};
   Completer<String>? pendingWrite;
   bool stale = false;
@@ -368,11 +377,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1702);
+    expect(editable, 1802);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
+      'actions': 546,
+      'metadata': 3759,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -578,6 +589,221 @@ void main() {
     expect(find.text('apply'), findsNothing);
     expect(c.changes, isEmpty);
   });
+  test('SLUB command names exclude paths outside the target cache', () {
+    expect(
+      SlabAction.forPath('/sys/kernel/slab/AF_VSOCK/shrink'),
+      SlabAction.shrink,
+    );
+    expect(
+      SlabAction.forPath('/sys/kernel/slab/kmalloc-512/validate'),
+      SlabAction.validate,
+    );
+    for (final path in [
+      '/sys/kernel/slab/../shrink',
+      '/sys/kernel/slab/@/shrink',
+      '/sys/kernel/slab/kmalloc-512/skip_kfence',
+      '/sys/kernel/slab/sub/other/validate',
+      '/sys/kernel/slab/a/shrink;echo',
+    ]) {
+      expect(SlabAction.forPath(path), isNull);
+    }
+    final rows = KernelIndex.parseLive((
+      Dataset.sys,
+      '200\t/sys/kernel/slab/kmalloc-512/shrink\n200\t/sys/kernel/mm/uksm/run',
+      catalog.rules,
+    ));
+    expect(rows.every((row) => row.action == null && !row.hasEditor), true);
+  });
+
+  test('interface timers skip all and WALT validates complete CPU vectors', () {
+    final timer = catalog.rules.singleWhere(
+      (r) => r.path.endsWith('/router_solicitation_interval'),
+    );
+    for (final name in ['lo', 'default', 'wlan0']) {
+      expect(
+        timer.matches(
+          '/proc/sys/net/ipv6/conf/$name/router_solicitation_interval',
+        ),
+        true,
+      );
+    }
+    expect(
+      timer.matches('/proc/sys/net/ipv6/conf/all/router_solicitation_interval'),
+      false,
+    );
+    final rule = catalog.rules.singleWhere(
+      (r) => r.path.endsWith('/sched_util_busy_hyst_cpu_util'),
+    );
+    expect(rule.accepts('15 15 15 15 15 15 15 15'), true);
+    expect(rule.accepts('15 15 15 15 15 15 15'), false);
+    expect(rule.accepts('15 15 15 15 15 15 15 1001'), false);
+    final pairs = catalog.rules.singleWhere(
+      (r) => r.path.endsWith('/sched_upmigrate'),
+    );
+    expect(pairs.accepts('90 75'), true);
+    expect(pairs.accepts('90 0'), false);
+  });
+
+  const shrink = '/sys/kernel/slab/kmalloc-512/shrink';
+  const validate = '/sys/kernel/slab/kmalloc-512/validate';
+  Future<Demo> slabPage(WidgetTester tester) async {
+    final c = await mount(tester, connected: true);
+    c.results[Dataset.sys] = Future.value(
+      ScanResult(
+        KernelIndex.parseLive((
+          Dataset.sys,
+          '600\t$shrink\n600\t$validate',
+          catalog.rules,
+        )),
+        false,
+      ),
+    );
+    await tester.tap(find.byKey(const Key('tab-sys')));
+    await tester.pumpAndSettle();
+    return c;
+  }
+
+  testWidgets(
+    'individual SLUB actions require probe and explicit confirmation',
+    (tester) async {
+      final c = await slabPage(tester);
+      await tester.tap(find.text(shrink));
+      await tester.pumpAndSettle();
+      expect(c.actions, [(shrink, false)]);
+      await tester.tap(find.text('Hủy'));
+      await tester.pumpAndSettle();
+      expect(c.actions, [(shrink, false)]);
+      await tester.tap(find.text(shrink));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(c.actions, [(shrink, false), (shrink, false), (shrink, true)]);
+      expect(find.textContaining('Kernel đã nhận lệnh'), findsOneWidget);
+      expect(c.changes, isEmpty);
+    },
+  );
+  testWidgets('blocked validation never offers a write', (tester) async {
+    final c = await slabPage(tester);
+    await tester.tap(find.text(validate));
+    await tester.pumpAndSettle();
+    expect(c.actions, [(validate, false)]);
+    expect(find.textContaining('chưa bật gỡ lỗi SLUB'), findsOneWidget);
+    expect(find.text('apply'), findsNothing);
+  });
+  testWidgets('switching source while probing cannot run a command', (
+    tester,
+  ) async {
+    final c = await slabPage(tester);
+    c.pendingProbe = Completer<void>();
+    await tester.tap(find.text(shrink));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('tab-qemu')));
+    c.pendingProbe!.complete();
+    await tester.pumpAndSettle();
+    expect(c.actions, [(shrink, false)]);
+    expect(find.text('apply'), findsNothing);
+    await tester.tap(find.byKey(const Key('actions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thu hồi slab trống').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ảnh chụp QEMU'), findsOneWidget);
+    expect(c.actions, [(shrink, false)]);
+    expect(find.textContaining('/sys → Lệnh SLUB'), findsOneWidget);
+  });
+  testWidgets(
+    'registered read-only controls still display their current value',
+    (tester) async {
+      const path = '/sys/kernel/mm/uksm/run';
+      final c = Demo()..root = true;
+      addTearDown(c.dispose);
+      c.results[Dataset.controls] = Future.value(
+        ScanResult(
+          KernelIndex.parseLive((
+            Dataset.controls,
+            '444\t$path',
+            catalog.rules,
+          )),
+          false,
+        ),
+      );
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(path));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hiện tại  ·  1'), findsOneWidget);
+      expect(find.text('apply'), findsNothing);
+      expect(c.changes, isEmpty);
+    },
+  );
+
+  for (final fault in ['ok', 'malformed', 'probe', 'action']) {
+    testWidgets('native action order, cancellation and root loss with $fault', (
+      tester,
+    ) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '600\t$shrink';
+      addTearDown(c.dispose);
+      final calls = <List<String>>[];
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'explore');
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        if (args.first == fault) return {'error': 'root', 'data': {}};
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': args.first == 'probe' && fault != 'malformed'
+                ? 'ready'
+                : 'accepted',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sys')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(shrink));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        ['probe', shrink],
+      ]);
+      if (fault == 'probe' || fault == 'malformed') {
+        expect(find.text('apply'), findsNothing);
+      } else {
+        await tester.tap(find.text('Hủy'));
+        await tester.pumpAndSettle();
+        expect(calls, [
+          ['probe', shrink],
+        ]);
+        await tester.tap(find.text(shrink));
+        await tester.pumpAndSettle();
+        expect(calls, [
+          ['probe', shrink],
+          ['probe', shrink],
+        ]);
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        expect(calls, [
+          ['probe', shrink],
+          ['probe', shrink],
+          ['action', shrink],
+        ]);
+      }
+      await tester.tap(find.text('close'));
+      await tester.pumpAndSettle();
+      final disconnected = fault == 'probe' || fault == 'action';
+      expect(c.root, !disconnected);
+      expect(find.text(shrink), disconnected ? findsNothing : findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('requires confirmation, compares old value and reports drift', (
     tester,
   ) async {

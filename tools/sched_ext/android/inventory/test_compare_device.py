@@ -86,6 +86,27 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(probed['matched_templates'], 1)
         self.assertEqual(rows[0][2], 'advanced-rule')
 
+    def test_command_candidates_are_never_value_controls(self):
+        summary, rows = compare([sample('sys',
+            ('/sys/kernel/slab/kmalloc-512/shrink', '600'),
+            ('/sys/kernel/slab/kmalloc-512/validate', '600'),
+            ('/sys/kernel/slab/kmalloc-512/skip_kfence', '600'),
+            ('/sys/kernel/slab/@/shrink', '600'),
+            ('/sys/kernel/slab/other/cache/validate', '600'),
+            ('/sys/kernel/slab/other/shrink', '400'))])
+        self.assertEqual(summary['by_status'],
+                         {'action-candidate': 2, 'metadata-only': 3, 'no-write-bit': 1})
+        self.assertEqual(summary['matched_templates'], 0)
+        self.assertTrue(all(not r[4] for r in rows))
+
+    def test_conf_timers_exclude_all_but_include_default(self):
+        summary, _ = compare([sample('sysctl',
+            ('/proc/sys/net/ipv6/conf/default/router_solicitation_interval', '644'),
+            ('/proc/sys/net/ipv6/conf/all/router_solicitation_interval', '644'),
+            ('/proc/sys/net/ipv4/conf/all/igmpv2_unsolicited_report_interval', '644'),
+            ('/proc/sys/net/ipv4/conf/lo/igmpv2_unsolicited_report_interval', '644'))])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2})
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

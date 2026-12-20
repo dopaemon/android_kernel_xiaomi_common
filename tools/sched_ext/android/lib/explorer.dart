@@ -28,6 +28,8 @@ class KernelExplorer extends StatefulWidget {
   State<KernelExplorer> createState() => _ExplorerState();
 }
 
+enum _Filter { all, writable, editor, action, metadata }
+
 class _ExplorerState extends State<KernelExplorer> {
   Console get c => widget.console;
   String l(String vi, String en) => c.l(vi, en);
@@ -38,8 +40,9 @@ class _ExplorerState extends State<KernelExplorer> {
   List<EntryData> rows = [], visible = [];
   String? group;
   Timer? debounce;
-  bool loading = true, writes = false, partial = false, device = false;
-  bool exporting = false, editorsOnly = false;
+  bool loading = true, partial = false, device = false;
+  bool exporting = false, probing = false;
+  _Filter mode = _Filter.all;
   String failure = '';
   int revision = 0;
 
@@ -102,13 +105,22 @@ class _ExplorerState extends State<KernelExplorer> {
     final needle = search.text.trim().toLowerCase();
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
-      visible = needle.isEmpty && !writes && !editorsOnly && group == null
+      visible = needle.isEmpty && mode == _Filter.all && group == null
           ? rows
           : rows
                 .where(
                   (row) =>
-                      (!writes || row.writable) &&
-                      (!editorsOnly || row.hasEditor) &&
+                      (switch (mode) {
+                        _Filter.all => true,
+                        _Filter.writable => row.writable,
+                        _Filter.editor => row.hasEditor,
+                        _Filter.action => row.action != null,
+                        _Filter.metadata =>
+                          row.writable &&
+                              row.readable &&
+                              !row.hasEditor &&
+                              row.action == null,
+                      }) &&
                       (group == null || row.rule?.group == group) &&
                       row.contains(needle),
                 )
@@ -122,8 +134,7 @@ class _ExplorerState extends State<KernelExplorer> {
     search.clear();
     selected = dataset;
     group = null;
-    writes = false;
-    editorsOnly = false;
+    mode = _Filter.all;
     load();
   }
 
@@ -470,7 +481,9 @@ class _ExplorerState extends State<KernelExplorer> {
                         ),
                         const SizedBox(height: 9),
                         Wrap(
-                          alignment: WrapAlignment.spaceBetween,
+                          alignment: selected == Dataset.controls
+                              ? WrapAlignment.spaceBetween
+                              : WrapAlignment.center,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Row(
@@ -519,60 +532,73 @@ class _ExplorerState extends State<KernelExplorer> {
                                   LucideIcons.listFilter,
                                   size: 17,
                                 ),
-                              )
-                            else if (selected.paths &&
-                                (device || selected == Dataset.qemu)) ...[
-                              Wrap(
-                                spacing: 6,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  FilterChip(
-                                    showCheckmark: false,
-                                    labelPadding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 3,
-                                      vertical: 6,
-                                    ),
-                                    key: const Key('write-bit'),
-                                    selected: writes,
-                                    label: Text(
-                                      l('Có bit ghi', 'Write bit'),
-                                      style: strong(12),
-                                    ),
-                                    onSelected: (v) {
-                                      writes = v;
-                                      editorsOnly = false;
-                                      filter();
-                                    },
-                                  ),
-                                  FilterChip(
-                                    key: const Key('has-editor'),
-                                    showCheckmark: false,
-                                    labelPadding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 3,
-                                      vertical: 6,
-                                    ),
-                                    selected: editorsOnly,
-                                    label: Text(
-                                      l('Có trình chỉnh', 'Has editor'),
-                                      style: strong(12),
-                                    ),
-                                    onSelected: (v) {
-                                      editorsOnly = v;
-                                      writes = false;
-                                      filter();
-                                    },
-                                  ),
-                                ],
                               ),
-                            ],
                           ],
                         ),
+                        if (selected != Dataset.controls &&
+                            selected.paths &&
+                            (device || selected == Dataset.qemu))
+                          Wrap(
+                            spacing: 5,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              for (final (key, option, title) in [
+                                (
+                                  'write-bit',
+                                  _Filter.writable,
+                                  l('Có bit ghi', 'Write bit'),
+                                ),
+                                (
+                                  'has-editor',
+                                  _Filter.editor,
+                                  l('Có trình chỉnh', 'Has editor'),
+                                ),
+                                if (selected == Dataset.sys ||
+                                    selected == Dataset.qemu)
+                                  (
+                                    'actions',
+                                    _Filter.action,
+                                    l('Lệnh SLUB', 'SLUB actions'),
+                                  ),
+                                (
+                                  'metadata',
+                                  _Filter.metadata,
+                                  l('Chưa hỗ trợ', 'Unsupported'),
+                                ),
+                              ])
+                                FilterChip(
+                                  key: Key(key),
+                                  selected: mode == option,
+                                  showCheckmark: false,
+                                  labelPadding: const EdgeInsets.symmetric(
+                                    horizontal: 3,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 6,
+                                  ),
+                                  label: Text(title, style: strong(12)),
+                                  onSelected: (active) {
+                                    mode = active ? option : _Filter.all;
+                                    filter();
+                                  },
+                                ),
+                            ],
+                          ),
+                        if (mode == _Filter.action)
+                          Note(
+                            l(
+                              'Lệnh một lần cho từng cache. Kiểm tra cache cần bật gỡ lỗi SLUB.',
+                              'One operation per cache. Validation requires SLUB debugging.',
+                            ),
+                          ),
+                        if (mode == _Filter.metadata)
+                          Note(
+                            l(
+                              'Tệp có bit đọc và ghi nhưng chưa có trình chỉnh. Chạm để xem chi tiết.',
+                              'Read/write bits present without an editor. Tap for details.',
+                            ),
+                          ),
                         if (loading)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 24),
@@ -600,10 +626,13 @@ class _ExplorerState extends State<KernelExplorer> {
                       final rule = row.rule;
                       final label =
                           rule?.name(c.vi) ??
+                          row.action?.title(c.vi) ??
                           (selected.paths ? row.detail : row.name);
                       final detail = selected.paths ? row.name : row.detail;
                       final enabled =
-                          rule != null && device && row.writable && c.root;
+                          device &&
+                          (row.hasEditor || row.action != null) &&
+                          c.root;
                       return Material(
                         borderRadius: BorderRadius.vertical(
                           top: i == 0 ? const Radius.circular(15) : Radius.zero,
@@ -664,7 +693,9 @@ class _ExplorerState extends State<KernelExplorer> {
                                     ),
                                     const SizedBox(width: 6),
                                     Icon(
-                                      enabled
+                                      row.action != null
+                                          ? LucideIcons.zap
+                                          : enabled
                                           ? LucideIcons.pencil
                                           : LucideIcons.chevronRight,
                                       size: 15,
@@ -703,51 +734,166 @@ class _ExplorerState extends State<KernelExplorer> {
     );
   }
 
+  String metadataReason(EntryData row) {
+    if (!row.writable) {
+      return l('Tệp không có bit ghi.', 'No write bit is set.');
+    }
+    if (!row.readable) {
+      return l(
+        'Tệp chỉ ghi. App không thể đối chiếu giá trị cũ.',
+        'Write-only file. The app cannot compare the previous value.',
+      );
+    }
+    if (row.name.endsWith('/power/autosuspend_delay_ms')) {
+      return selected == Dataset.qemu
+          ? l(
+              'Driver trên QEMU không cho đọc độ trễ tự ngủ ở đường dẫn này.',
+              'This QEMU device rejected the autosuspend delay read.',
+            )
+          : l(
+              'Mở Tinh chỉnh để kiểm tra thiết bị có hỗ trợ tự ngủ hay không. Driver có thể tạo tệp này nhưng từ chối đọc.',
+              'Open Controls to check autosuspend support. The driver may expose this file but reject reads.',
+            );
+    }
+    if (row.name.endsWith('/uevent')) {
+      return l(
+        'Ghi vào đây sẽ phát sự kiện thiết bị cho hệ thống.',
+        'A write here sends a device event to the system.',
+      );
+    }
+    if (row.name.startsWith('/sys/kernel/slab/') &&
+        row.detail == 'skip_kfence') {
+      return l(
+        'Mục này thay đổi phạm vi kiểm tra bộ nhớ của KFENCE. App giữ nguyên cấu hình kernel.',
+        'This changes KFENCE memory checking. The app preserves the kernel setting.',
+      );
+    }
+    if (row.name.startsWith('/sys/devices/virtual/bdi/') &&
+        const {
+          'min_ratio',
+          'max_ratio',
+          'min_bytes',
+          'max_bytes',
+        }.contains(row.detail)) {
+      return l(
+        'Ưu tiên min_ratio_fine và max_ratio_fine của cùng thiết bị để tránh làm tròn hoặc phụ thuộc bộ nhớ hiện tại.',
+        'Use min_ratio_fine and max_ratio_fine on this device to avoid rounding and memory-dependent readings.',
+      );
+    }
+    if (row.name.startsWith('/proc/sys/net/') &&
+        row.name.contains('/conf/all/') &&
+        (row.detail.endsWith('_unsolicited_report_interval') ||
+            row.detail.startsWith('router_solicitation') &&
+                row.detail.endsWith('interval'))) {
+      return l(
+        'Bộ hẹn giờ này dùng cấu hình của từng giao diện. Tìm cùng tên trong thư mục của giao diện.',
+        'This timer uses per-interface settings. Search for this name under the interface.',
+      );
+    }
+    if (row.name.startsWith('/sys/devices/virtual/block/') &&
+        const {'io_poll', 'io_poll_delay'}.contains(row.detail)) {
+      return l(
+        'Kernel tham chiếu bỏ qua hoặc từ chối ghi thuộc tính này.',
+        'The reference kernel ignores or rejects writes to this attribute.',
+      );
+    }
+    return l(
+      'Chỉ hiển thị thông tin. Chưa có quy tắc kiểm tra giá trị cho đường dẫn này.',
+      'Metadata only. There is no verified value rule for this path.',
+    );
+  }
+
+  Future<void> runOnce(EntryData row, SlabAction action) async {
+    if (probing || c.busy) return;
+    final owner = c;
+    final token = revision;
+    final title = action.title(owner.vi);
+    final route = ModalRoute.of(context);
+    bool current() => route?.isCurrent == true && revision == token;
+    probing = true;
+    try {
+      await owner.slabAction(row.name, execute: false);
+      if (!mounted || !current() || !owner.root) return;
+      final accepted = await confirm(
+        context,
+        owner,
+        title,
+        '${row.name}\n\n${action.description(owner.vi)}\n\n${l("Chạy một lần, không thể hoàn tác. Tiếp tục?", "Run once. This cannot be undone. Continue?")}',
+      );
+      if (!accepted || !mounted || !current() || !owner.root) return;
+      await owner.slabAction(row.name, execute: true);
+      final text = owner.l(
+        'Kernel đã nhận lệnh. Không có giá trị để đọc lại.',
+        'Command accepted by kernel. No value is available for readback.',
+      );
+      if (mounted && current()) {
+        await messageBox(context, title, text, close: owner.t('close'));
+      } else {
+        owner.feedback?.call('', '$title · $text');
+      }
+    } catch (e) {
+      final text = problem(owner, e.toString());
+      if (mounted && current()) {
+        await messageBox(context, title, text, close: owner.t('close'));
+      } else {
+        owner.feedback?.call('', '$title · $text');
+      }
+    } finally {
+      probing = false;
+      if (mounted && token == revision && !owner.root) await load();
+    }
+  }
+
   Future<void> inspect(EntryData row) async {
     final r = row.rule;
-    if (device && c.root && r == null) {
+    final action = row.action;
+    if (device && selected == Dataset.sys && c.root && action != null) {
+      await runOnce(row, action);
+      return;
+    }
+    if (device && c.root && row.hasEditor && r == null) {
       final target = editorFor(row.name);
       if (target != null) {
         Navigator.pop(context, target);
         return;
       }
     }
-    if (!device || r == null || !c.root) {
+    if (!device || r == null || !c.root || !row.readable) {
       final details = [
         row.name,
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[r.spec, r.source],
+        if (action != null) action.description(c.vi),
+        if (selected.paths &&
+            selected != Dataset.controls &&
+            !row.hasEditor &&
+            action == null)
+          metadataReason(row),
         if (selected == Dataset.qemu && editorFor(row.name) != null)
           l(
             'Trang điều chỉnh trên máy thật · ${groupName(editorFor(row.name)!)}',
             'Device editor · ${groupName(editorFor(row.name)!)}',
           ),
-        if (selected == Dataset.qemu)
+        if (selected == Dataset.qemu && action != null)
           l(
-            'Ảnh chụp QEMU chỉ để đọc. Để chỉnh, mở Tinh chỉnh trên thiết bị DoraCore.',
-            'Read-only QEMU snapshot. Open Controls on a DoraCore device to make changes.',
+            'Ảnh chụp QEMU chỉ để đọc. Trên thiết bị DoraCore đã kết nối root, mở /sys → Lệnh SLUB.',
+            'Read-only QEMU snapshot. Connect root on DoraCore and open /sys → SLUB actions.',
           )
-        else if (selected == Dataset.sys &&
-            row.name.endsWith('/power/autosuspend_delay_ms'))
+        else if (selected == Dataset.qemu)
           l(
-            'Mở Tinh chỉnh để kiểm tra thiết bị có hỗ trợ tự ngủ hay không. Driver có thể tạo tệp này nhưng từ chối đọc.',
-            'Open Controls to check autosuspend support. The driver may expose this file but reject reads.',
+            'Ảnh chụp QEMU chỉ để đọc. Các mục có quy tắc nằm trong Tinh chỉnh trên thiết bị DoraCore.',
+            'Read-only QEMU snapshot. Registered controls appear under Controls on a DoraCore device.',
           )
-        else if (selected.paths)
-          r == null
-              ? l(
-                  'Chỉ hiển thị thông tin. Chưa có quy tắc kiểm tra giá trị cho đường dẫn này.',
-                  'Metadata only. There is no verified value rule for this path.',
-                )
-              : l(
-                  'Kết nối root rồi quét lại để kiểm tra hỗ trợ.',
-                  'Connect root and rescan to verify support.',
-                ),
+        else if (selected == Dataset.controls && !device)
+          l(
+            'Kết nối root rồi quét lại để kiểm tra hỗ trợ.',
+            'Connect root and rescan to verify support.',
+          ),
       ];
       await messageBox(
         context,
-        r?.name(c.vi) ?? selected.label(c.vi),
+        r?.name(c.vi) ?? action?.title(c.vi) ?? selected.label(c.vi),
         details.join('\n\n'),
         close: c.t('close'),
       );
@@ -769,6 +915,10 @@ String problem(Console c, String code) {
     'unavailable' => l(
       'Không thể đọc mục này trên thiết bị.',
       'Unavailable on this device.',
+    ),
+    'debug_disabled' => l(
+      'Cache này chưa bật gỡ lỗi SLUB. Không thực hiện kiểm tra.',
+      'SLUB debugging is off for this cache. Validation was not run.',
     ),
     'scheduler' => l(
       'Chỉ chỉnh độ sâu hàng đợi loop khi bộ lập lịch I/O là none.',
@@ -871,8 +1021,34 @@ class _NodeState extends State<_NodeSheet> {
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
           )
-        : widget.row.name.contains('/neigh/')
-        ? widget.row.name.contains('/neigh/default/')
+        : rule.path.startsWith('/proc/sys/kernel/sched_util_clamp_')
+        ? l(
+            'Giới hạn min phải nhỏ hơn hoặc bằng max. Khôi phục giá trị không tắt cơ chế theo dõi UCLAMP đã kích hoạt.',
+            'The min cap must not exceed max. Restoring the numbers leaves UCLAMP accounting enabled.',
+          )
+        : rule.path.startsWith('/proc/sys/kernel/sched_deadline_period_')
+        ? l(
+            'Thu hẹp khoảng chu kỳ có thể khiến yêu cầu SCHED_DEADLINE mới thất bại.',
+            'A narrower range can cause new SCHED_DEADLINE requests to fail.',
+          )
+        : rule.path.endsWith('/laptop_mode')
+        ? l(
+            'Trì hoãn ghi dữ liệu có thể làm mất nhiều dữ liệu hơn khi mất nguồn.',
+            'Delaying writes may increase data loss if power is interrupted.',
+          )
+        : rule.path.endsWith('/max_map_count')
+        ? l(
+            'Giảm giới hạn có thể khiến ứng dụng lớn không cấp phát được vùng nhớ mới.',
+            'Lower limits can prevent large apps from creating new memory mappings.',
+          )
+        : widget.row.name.contains('/ipv6/conf/default/')
+        ? l(
+            'Mặc định này áp dụng khi khởi tạo giao diện IPv6 mới.',
+            'This default applies to newly created IPv6 interfaces.',
+          )
+        : widget.row.name.contains('/neigh/') ||
+              widget.row.name.contains('/ipv4/conf/')
+        ? widget.row.name.contains('/default/')
               ? l(
                   'Giá trị mặc định có thể áp dụng cho nhiều giao diện mạng.',
                   'Defaults can affect multiple network interfaces.',
@@ -1075,6 +1251,14 @@ class _VectorFieldsState extends State<_VectorFields> {
                 border: const OutlineInputBorder(),
                 labelText: rule.ordered
                     ? labels[i]
+                    : fields.length == 8
+                    ? 'CPU $i'
+                    : rule.path.endsWith('/sched_pipeline_rearrange_delay_ms')
+                    ? (vi
+                          ? ['Chu kỳ (ms)', 'Số cửa sổ bỏ qua']
+                          : ['Interval (ms)', 'Skipped windows'])[i]
+                    : fields.length == 2
+                    ? (vi ? 'Cụm $i ↔ ${i + 1}' : 'Cluster $i ↔ ${i + 1}')
                     : vi
                     ? 'Cấp ${i + 1}'
                     : 'Level ${i + 1}',

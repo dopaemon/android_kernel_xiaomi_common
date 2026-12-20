@@ -410,6 +410,14 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     return ScanResult(rows, status == 'truncated');
   }
 
+  Future<void> slabAction(String path, {required bool execute}) async {
+    if (SlabAction.forPath(path) == null) throw const ExploreFailure('invalid');
+    final r = await _explore([execute ? 'action' : 'probe', path]);
+    if (r.data['DC_VALUE'] != (execute ? 'accepted' : 'ready')) {
+      throw const ExploreFailure('incomplete');
+    }
+  }
+
   Future<String> readNode(String path) async {
     final r = await _explore(['read', path]);
     return r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));

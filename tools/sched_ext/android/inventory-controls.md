@@ -1,21 +1,21 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **406 mẫu đường dẫn** thuộc 10 nhóm. Có 300 đường dẫn cố định, 78 mẫu dùng `#` cho chỉ số, 25 mẫu dùng `@` cho tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **454 mẫu đường dẫn** thuộc 10 nhóm. Có 335 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 31 mẫu dùng `@` cho tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
-| CPU | 51 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
+| CPU | 89 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 6 | Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
-| Bộ nhớ | 80 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Bộ nhớ | 83 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 102 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 107 | ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Mạng | 113 | IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 19 | Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
-| Hệ thống | 27 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Hệ thống | 28 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
@@ -29,7 +29,7 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 - **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
 - **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
 - **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
-- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài bốn quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
+- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài 11 quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
 
 ## Đối chiếu các điều khiển theo nhà sản xuất
 
@@ -62,8 +62,8 @@ Một số tệp có quyền ghi nhưng không có giá trị có thể đặt l
 Ứng dụng dùng tên thứ hai. Thiết lập Binder trong `fg_list_enable` của
 procfs điều khiển cờ động riêng với cờ tĩnh trong sysfs.
 
-Trong danh sách QEMU và đường dẫn thực, **Có quyền ghi** lọc theo bit
-quyền của tệp. **Có trình chỉnh** lọc các đường dẫn vừa có bit ghi vừa
+Trong danh sách QEMU và đường dẫn thực, **Có bit ghi** lọc theo bit
+quyền của tệp. **Có trình chỉnh** lọc các đường dẫn vừa có bit đọc và ghi vừa
 khớp quy tắc hoặc màn hình điều chỉnh riêng của ứng dụng. Dữ liệu QEMU
 luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
@@ -75,3 +75,23 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 - **ARP và NDP.** Ghi một tham số cho một giao diện có thể ngắt kế thừa từ `default` đến khi giao diện được tạo lại, kể cả khi khôi phục số cũ. Thay đổi `default` có thể áp dụng cho nhiều giao diện. Xem [neigh_proc_update](../../../net/core/neighbour.c#L3572).
 - **Bộ nhớ đệm ghi.** Với BDI, 10.000 ppm tương đương 1%. Kernel kiểm tra tổng tỷ lệ tối thiểu của các thiết bị. Độ sâu hàng đợi loop chỉ được chỉnh khi bộ lập lịch I/O là `none` để tránh đặt lại tham số của bộ lập lịch khác.
 - **Tự ngủ.** [Driver nguồn](../../../drivers/base/power/sysfs.c#L182) có thể trả lỗi dù tệp tồn tại. Giá trị −1 ngăn thiết bị tự ngủ. Trong ảnh QEMU, chỉ 1 trong 209 đường dẫn cho đọc.
+- **UCLAMP.** Hai giới hạn toàn hệ thống nằm trong khoảng 0 đến 1024. Khi giảm cả hai, hạ giới hạn min trước. Khi tăng cả hai, tăng max trước. Khôi phục giá trị cũ không tắt cơ chế theo dõi UCLAMP đã kích hoạt. Xem [sched/core.c](../../../kernel/sched/core.c#L1900).
+- **CPU idle.** Chỉ bộ điều phối có trong `available_governors` mới được chọn. Độ trễ đánh thức 0 bỏ giới hạn của CPU tương ứng. Giá trị `n/a` không thể chỉnh bằng quy tắc số.
+- **WALT.** Các cặp ngưỡng di chuyển ứng với hai ranh giới giữa ba cụm CPU. Ngưỡng lên thông thường phải lớn hơn hoặc bằng ngưỡng xuống. Với ngưỡng sớm, ngưỡng lên phải nhỏ hơn ngưỡng xuống. Các dãy tải gồm tám số cho CPU 0 đến 7. Khoảng xét lại chuỗi xử lý gồm số mili giây và số cửa sổ bỏ qua. Xem [sysctl.c](../../../kernel/sched/walt/sysctl.c#L638).
+- **Mạng.** Bộ hẹn giờ IGMP, MLD và tìm bộ định tuyến IPv6 chỉ dùng thư mục giao diện hoặc `default`. Với IPv4, ghi riêng có thể ngắt kế thừa. Với IPv6, mặc định được sao chép khi khởi tạo giao diện. Không thay đổi `conf/all` cho sáu tham số này.
+
+## Lệnh SLUB cho từng cache
+
+Hai thao tác này độc lập với 454 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
+hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
+lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
+
+- [shrink](../../../mm/slub.c#L5931) yêu cầu thu hồi slab trống. Kernel có
+  thể nhận lệnh ngay cả khi không giải phóng được bộ nhớ.
+- [validate](../../../mm/slub.c#L5888) chỉ hoạt động khi cache đã bật gỡ lỗi
+  SLUB. App không tự bật cờ gỡ lỗi. Kết quả thành công cho biết kernel đã
+  nhận lệnh, không chứng minh cache hoàn toàn không có lỗi.
+
+Cả hai thao tác có thể gây khựng trong lúc xử lý. Ảnh chụp ngoại tuyến chỉ
+cho biết tệp nào đã xuất hiện trên QEMU và không cho chạy lệnh.

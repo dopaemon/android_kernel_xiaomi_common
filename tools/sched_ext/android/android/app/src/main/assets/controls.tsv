@@ -404,3 +404,51 @@
 /sys/fs/f2fs/dm-#/max_victim_search	storage	F2FS · GC segment search limit	F2FS · Giới hạn số phân đoạn xét khi dọn rác	1024:8192	-	fs/f2fs/sysfs.c:1212
 /sys/fs/f2fs/dm-#/iostat_period_ms	storage	F2FS · I/O statistics interval	F2FS · Chu kỳ thống kê I/O	1000:30000	ms	fs/f2fs/sysfs.c:1218
 /sys/fs/f2fs/dm-#/max_read_extent_count	storage	F2FS · Cached read extents per inode	F2FS · Số vùng đọc lưu trong bộ nhớ đệm mỗi inode	2048:16384	-	fs/f2fs/sysfs.c:1246
+/proc/sys/net/ipv4/conf/@/igmpv2_unsolicited_report_interval	network	IPv4 IGMPv1/v2 membership report retry window	IPv4 IGMPv1/v2 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	5000|6000|8000|10000|12000|15000	ms	net/ipv4/devinet.c:2595
+/proc/sys/net/ipv4/conf/@/igmpv3_unsolicited_report_interval	network	IPv4 IGMPv3 membership report retry window	IPv4 IGMPv3 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	500|800|1000|1200|1500|2000	ms	net/ipv4/devinet.c:2597
+/proc/sys/net/ipv6/conf/@/mldv1_unsolicited_report_interval	network	IPv6 MLDv1 membership report retry window	IPv6 MLDv1 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	5000|6000|8000|10000|12000|15000	ms	net/ipv6/addrconf.c:6873
+/proc/sys/net/ipv6/conf/@/mldv2_unsolicited_report_interval	network	IPv6 MLDv2 membership report retry window	IPv6 MLDv2 · Khoảng thời gian gửi lại báo cáo thành viên nhóm	500|800|1000|1200|1500|2000	ms	net/ipv6/addrconf.c:6881
+/proc/sys/net/ipv6/conf/@/router_solicitation_interval	network	IPv6 initial router solicitation retry interval	IPv6 · Khoảng chờ ban đầu để gửi lại yêu cầu tìm bộ định tuyến	4:12	s	net/ipv6/addrconf.c:6845
+/proc/sys/net/ipv6/conf/@/router_solicitation_max_interval	network	IPv6 nominal maximum router solicitation retry interval	IPv6 · Khoảng chờ tối đa danh định giữa các lần yêu cầu tìm bộ định tuyến	900|1800|2700|3600|5400|7200	s	net/ipv6/addrconf.c:6852
+/proc/sys/kernel/sched_util_clamp_min	cpu	System cap on UCLAMP_MIN requests	Giới hạn yêu cầu UCLAMP_MIN toàn hệ thống	0:1024	-	kernel/sched/core.c:4892
+/proc/sys/kernel/sched_util_clamp_max	cpu	System cap on UCLAMP_MAX requests	Giới hạn yêu cầu UCLAMP_MAX toàn hệ thống	0:1024	-	kernel/sched/core.c:4899
+/proc/sys/kernel/sched_util_clamp_min_rt_default	cpu	Default UCLAMP_MIN for real-time tasks	UCLAMP_MIN mặc định của tác vụ thời gian thực	0:1024	-	kernel/sched/core.c:4906
+/proc/sys/kernel/sched_deadline_period_min_us	cpu	Shortest allowed SCHED_DEADLINE period	Chu kỳ SCHED_DEADLINE ngắn nhất được phép	100:10000	us	kernel/sched/deadline.c:39
+/proc/sys/kernel/sched_deadline_period_max_us	cpu	Longest allowed SCHED_DEADLINE period	Chu kỳ SCHED_DEADLINE dài nhất được phép	1000000:4194304	us	kernel/sched/deadline.c:31
+/sys/devices/system/cpu/cpuidle/current_governor	cpu	CPU idle governor	Thuật toán chọn trạng thái nghỉ của CPU	menu|teo|qcom-cpu-lpm	-	drivers/cpuidle/sysfs.c:103
+/sys/devices/system/cpu/cpu#/power/pm_qos_resume_latency_us	cpu	CPU wake latency limit	Giới hạn độ trễ đánh thức CPU	0:10000	us	drivers/base/power/sysfs.c:253
+/sys/module/workqueue/parameters/default_affinity_scope	system	Default CPU affinity scope for workqueues	Phạm vi chọn CPU mặc định cho hàng đợi công việc	cpu|smt|cache|numa|system	-	kernel/workqueue.c:6074
+/sys/module/kvm/parameters/halt_poll_ns	cpu	KVM vCPU halt polling limit	KVM · Thời gian chờ chủ động tối đa khi vCPU tạm dừng	0:500000	ns	virt/kvm/kvm_main.c:81
+/sys/module/kvm/parameters/halt_poll_ns_grow	cpu	KVM halt polling growth factor	KVM · Hệ số tăng thời gian chờ chủ động	0|1|2|3|4	-	virt/kvm/kvm_main.c:86
+/sys/module/kvm/parameters/halt_poll_ns_grow_start	cpu	KVM initial halt polling interval	KVM · Thời gian chờ chủ động ban đầu	1000:100000	ns	virt/kvm/kvm_main.c:91
+/sys/module/kvm/parameters/halt_poll_ns_shrink	cpu	KVM halt polling shrink divisor	KVM · Số chia khi giảm thời gian chờ chủ động	0|1|2|3|4	-	virt/kvm/kvm_main.c:96
+/proc/sys/vm/percpu_pagelist_high_fraction	memory	Per-CPU free page limit divisor	Số chia để tính giới hạn trang trống trên mỗi CPU	0|32|64|128|256|512|1024	-	mm/page_alloc.c:6822
+/proc/sys/vm/max_map_count	memory	Maximum memory mappings per process	Số vùng ánh xạ bộ nhớ tối đa mỗi tiến trình	65530:1048576	-	kernel/sysctl.c:2150
+/proc/sys/vm/laptop_mode	memory	Delayed writeback after I/O	Thời gian hoãn ghi dữ liệu sau I/O	0:5	s	mm/page-writeback.c:2324
+/sys/devices/system/cpu/cpufreq/policy#/conservative/sampling_rate	cpu	Conservative load sampling interval	Conservative · Chu kỳ lấy mẫu tải	8000:200000	us	drivers/cpufreq/cpufreq_conservative.c:243
+/sys/devices/system/cpu/qcom_lpm/parameters/prediction_disabled	cpu	Disable Qualcomm idle duration prediction	Qualcomm · Tắt dự đoán thời gian nghỉ	0|1	-	drivers/cpuidle/governors/qcom-lpm-sysfs.c:196
+/sys/devices/system/cpu/cpufreq/policy#/walt/rtg_boost_freq	cpu	WALT frequency boost for related threads	WALT · Xung tăng tốc cho nhóm luồng liên quan	0:2000000	kHz	kernel/sched/walt/cpufreq_walt.c:1264
+/sys/devices/system/cpu/cpufreq/policy#/walt/hispeed_cond_freq	cpu	WALT frequency threshold for high-speed boost	WALT · Ngưỡng xung để kích hoạt tăng tốc	0:2000000	kHz	kernel/sched/walt/cpufreq_walt.c:1263
+/sys/devices/system/cpu/cpu#/core_ctl/enable	cpu	WALT dynamic core count	WALT · Tự điều chỉnh số nhân hoạt động	0|1	-	kernel/sched/walt/core_ctl.c:616
+/sys/devices/system/cpu/cpu#/core_ctl/nrrun_cpu_min_misfit	cpu	WALT misfit task threshold for core activation	WALT · Ngưỡng tác vụ quá tải nhân để kích hoạt thêm nhân	0:8	-	kernel/sched/walt/core_ctl.c:619
+/sys/devices/system/cpu/cpu#/core_ctl/assist_cpu_min_misfit	cpu	WALT misfit task threshold for cluster assistance	WALT · Ngưỡng tác vụ quá tải nhân để hỗ trợ cụm khác	0:8	-	kernel/sched/walt/core_ctl.c:622
+/proc/sys/walt/sched_group_upmigrate	cpu	WALT group threshold for moving to faster cores	WALT · Ngưỡng chuyển nhóm tác vụ lên cụm mạnh hơn	1:100	%	kernel/sched/walt/sysctl.c:1370
+/proc/sys/walt/sched_group_downmigrate	cpu	WALT group threshold for moving to slower cores	WALT · Ngưỡng chuyển nhóm tác vụ xuống cụm nhỏ hơn	0:99	%	kernel/sched/walt/sysctl.c:1377
+/proc/sys/walt/sched_ravg_window_nr_ticks	cpu	WALT load averaging window in ticks	WALT · Cửa sổ tính tải trung bình theo nhịp	2|3|4|5|8	-	kernel/sched/walt/sysctl.c:1544
+/proc/sys/walt/sched_upmigrate	cpu	WALT upward migration thresholds by cluster boundary	WALT · Ngưỡng chuyển lên theo từng cặp cụm CPU	20:100,20:100	%	kernel/sched/walt/sysctl.c:1551
+/proc/sys/walt/sched_downmigrate	cpu	WALT downward migration thresholds by cluster boundary	WALT · Ngưỡng chuyển xuống theo từng cặp cụm CPU	20:100,20:100	%	kernel/sched/walt/sysctl.c:1558
+/proc/sys/walt/sched_early_upmigrate	cpu	WALT early upward migration margins	WALT · Hệ số chuyển lên sớm theo từng cặp cụm CPU	1024:2047,1024:2047	-	kernel/sched/walt/sysctl.c:1565
+/proc/sys/walt/sched_early_downmigrate	cpu	WALT early downward migration margins	WALT · Hệ số chuyển xuống sớm theo từng cặp cụm CPU	1025:2048,1025:2048	-	kernel/sched/walt/sysctl.c:1572
+/proc/sys/walt/sched_busy_hysteresis_enable_cpus	cpu	WALT busy hysteresis CPU mask	WALT · Mặt nạ CPU giữ trạng thái bận	0:255	-	kernel/sched/walt/sysctl.c:1463
+/proc/sys/walt/sched_coloc_busy_hysteresis_enable_cpus	cpu	WALT group hysteresis CPU mask	WALT · Mặt nạ CPU giữ trạng thái bận khi gom nhóm	0:255	-	kernel/sched/walt/sysctl.c:1481
+/proc/sys/walt/sched_util_busy_hysteresis_enable_cpus	cpu	WALT load hysteresis CPU mask	WALT · Mặt nạ CPU giữ trạng thái bận theo tải	0:255	-	kernel/sched/walt/sysctl.c:1517
+/proc/sys/walt/sched_coloc_busy_hyst_cpu_busy_pct	cpu	WALT group load thresholds for CPU 0–7	WALT · Ngưỡng tải khi gom nhóm trên CPU 0–7	1:100,1:100,1:100,1:100,1:100,1:100,1:100,1:100	%	kernel/sched/walt/sysctl.c:1508
+/proc/sys/walt/sched_util_busy_hyst_cpu_util	cpu	WALT total load thresholds for CPU 0–7	WALT · Ngưỡng tổng tải trên CPU 0–7	1:1000,1:1000,1:1000,1:1000,1:1000,1:1000,1:1000,1:1000	-	kernel/sched/walt/sysctl.c:1535
+/proc/sys/walt/sched_suppress_region2	cpu	WALT restrict second cluster evaluation	WALT · Hạn chế xét cụm CPU thứ hai	0|1	-	kernel/sched/walt/sysctl.c:1615
+/proc/sys/walt/sched_sbt_enable	cpu	WALT single heavy thread mode	WALT · Chế độ một luồng nặng	0|1	-	kernel/sched/walt/sysctl.c:1844
+/proc/sys/walt/sched_sbt_delay_windows	cpu	WALT windows before single heavy thread mode	WALT · Số cửa sổ chờ trước khi vào chế độ một luồng nặng	0:20	-	kernel/sched/walt/sysctl.c:1862
+/proc/sys/walt/sched_heavy_nr	cpu	WALT heavy task count for automatic pipeline selection	WALT · Số tác vụ nặng tự chọn cho chuỗi xử lý	0|1|2|3	-	kernel/sched/walt/sysctl.c:1835
+/proc/sys/walt/sched_single_thread_pipeline	cpu	WALT pin only one pipeline thread	WALT · Chỉ gắn một luồng trong chuỗi xử lý vào CPU	0|1	-	kernel/sched/walt/sysctl.c:1979
+/proc/sys/walt/sched_pipeline_pin_thres_low_pct	cpu	WALT lower pipeline pinning threshold	WALT · Ngưỡng dưới khi gắn luồng vào CPU	1:50	%	kernel/sched/walt/sysctl.c:1988
+/proc/sys/walt/sched_pipeline_pin_thres_high_pct	cpu	WALT upper pipeline pinning threshold	WALT · Ngưỡng trên khi gắn luồng vào CPU	51:100	%	kernel/sched/walt/sysctl.c:1997
+/proc/sys/walt/sched_pipeline_rearrange_delay_ms	cpu	WALT pipeline review interval (ms) and skipped windows	WALT · Chu kỳ xét lại (ms) và số cửa sổ bỏ qua	10:1000,1:30	-	kernel/sched/walt/sysctl.c:1952

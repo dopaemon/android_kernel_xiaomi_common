@@ -103,6 +103,8 @@ def compare(reports):
         key = path if path in rules else next((p for rx, p in patterns if rx.fullmatch(path)), None)
         if '/@/' in path or '/**/' in path or '#' in path:
             key = None
+        if key and '/conf/@/' in key and '/conf/all/' in path:
+            key = None
         if key and '/**/' in key and 'controls' not in sources:
             # A power attribute needs evidence of its device parent. The backend
             # checks for a uevent file before including it in the controls scan.
@@ -119,6 +121,11 @@ def compare(reports):
             state = 'no-write-bit'
         elif not bits & 0o444:
             state = 'write-only'
+        elif (re.fullmatch(r'/sys/kernel/slab/[a-zA-Z0-9_.:@,+ -]+/(shrink|validate)', path)
+              and '/@/' not in path):
+            state = 'action-candidate'
+            group = 'memory'
+            origin = 'mm/slub.c:5931' if path.endswith('/shrink') else 'mm/slub.c:5888'
         elif key:
             state = 'advanced-rule'
         elif editor:

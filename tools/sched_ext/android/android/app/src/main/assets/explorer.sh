@@ -7,7 +7,7 @@ TAB=$(printf '\t')
 fail() { printf 'DC_ERROR=%s\n' "$1"; exit 1; }
 
 # Never use an inventory entry, a mode bit, or a caller-supplied pattern as
-# authorization. Only templates in the packaged registry can grant access.
+# authorization. Value rules and the two one-shot SLUB operations are separate.
 in_scope() {
     case "$1" in
         *[!A-Za-z0-9_./:@,+#\ -]*|*//*|*/./*|*/../*|*/.|*/..|*/|/sys/kernel/debug/*|\
@@ -22,7 +22,8 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
-        /sys/kernel/slab/*/min_partial|/sys/kernel/slab/*/cpu_partial)
+        /sys/kernel/slab/*/min_partial|/sys/kernel/slab/*/cpu_partial|\
+        /sys/kernel/slab/*/shrink|/sys/kernel/slab/*/validate)
             instance=${1#/sys/kernel/slab/}
             instance=${instance%/*}
             case "$instance" in ''|*/*|.|..) return 1 ;; esac
@@ -38,11 +39,12 @@ family() {
             parent=${1%/power/*}
             [ -f "$parent/uevent" ] || return 1
             template="/sys/devices/**/power/${1##*/}" ;;
-        /proc/sys/net/ipv[46]/neigh/*/*|/sys/devices/virtual/net/*/*)
+        /proc/sys/net/ipv[46]/conf/*/*|/proc/sys/net/ipv[46]/neigh/*/*|/sys/devices/virtual/net/*/*)
             parent=${1%/*}
             instance=${parent##*/}
             case "$instance" in ''|.|..|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
             [ "${#instance}" -le 15 ] || return 1
+            case "$parent" in /proc/sys/net/ipv[46]/conf/all) return 1 ;; esac
             template="${parent%/*}/@/${1##*/}" ;;
         *) return 1 ;;
     esac
@@ -60,7 +62,7 @@ numeric_matches() {
 control_paths() {
     registry | while IFS="$TAB" read -r key rest; do
         case "$key" in ''|'#'*) continue ;;
-            /proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
+            /proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
                 for item in "${key%%@*}"*"${key#*@}"; do
                     [ -f "$item" ] && in_scope "$item" && family "$item" || continue
                     [ "$template" = "$key" ] && printf '%s\0' "$item"
@@ -191,7 +193,7 @@ authorize() {
             family "$1" || fail invalid ;;
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
-        /proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
+        /proc/sys/net/ipv[46]/conf/*|/proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
         /sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
@@ -205,6 +207,10 @@ authorize() {
                substr(node,length(p[1])+n+1)==p[2]) print $5
         }') || fail invalid
     case "$spec" in ''|*[!A-Za-z0-9_'|':.,+-]*) fail invalid ;; esac
+    check_file "$1"
+}
+
+check_file() {
     path=$(readlink -f "$1") || fail unavailable
     in_scope "$path" && [ -f "$path" ] || fail unavailable
     [ "$template" = "$1" ] || [ "$path" = "$1" ] || fail invalid
@@ -216,6 +222,38 @@ authorize() {
     metadata=$(stat -c '%d %a' "$path") || fail unavailable
     [ "${metadata% *}" = "$device" ] || fail invalid
     mode=${metadata#* }
+}
+
+# SLUB command files return no value. Never route them through read/write
+# or accept a caller-supplied payload. The kernel may reject validation even
+# when the file exists, for example without active slub_debug flags.
+slab_action() {
+    in_scope "$2" || fail invalid
+    case "$2" in *'#'*|*'/@/'*) fail invalid ;; esac
+    family "$2" || fail invalid
+    case "$template" in
+        /sys/kernel/slab/@/shrink|/sys/kernel/slab/@/validate) ;;
+        *) fail invalid ;;
+    esac
+    check_file "$2"
+    case "$mode" in *[2367]*) ;; *) fail write ;; esac
+    if [ "${path##*/}" = validate ]; then
+        debug=0
+        for flag in red_zone poison store_user trace sanity_checks; do
+            if IFS= read -r enabled < "${path%/*}/$flag" && [ "$enabled" = 1 ]; then
+                debug=1
+                break
+            fi
+        done
+        [ "$debug" = 1 ] || fail debug_disabled
+    fi
+    if [ "$1" = probe ]; then
+        echo DC_VALUE=ready
+    else
+        printf '1\n' > "$path" || fail write
+        echo DC_VALUE=accepted
+    fi
+    echo DC_STATUS=ok
 }
 
 # Vector controls travel as one quoted argument with canonical single spaces.
@@ -269,6 +307,10 @@ current() {
             valid "$value" || fail invalid
             return ;;
     esac
+    case "$path" in
+        /sys/devices/system/cpu/cpu*/power/pm_qos_resume_latency_us)
+            [ "$value" != 'n/a' ] || { fail unavailable; } ;;
+    esac
     if [ "$path" = /proc/oplus_scheduler/sched_assist/sched_assist_enabled ]; then
         case "$value" in enabled=*) value=${value#enabled=} ;; *) fail invalid ;; esac
     fi
@@ -295,6 +337,9 @@ control() {
         fi
         # Changing queue depth under an I/O scheduler can reset async_depth.
         case "$path" in
+            /sys/devices/system/cpu/cpuidle/current_governor)
+                available=$(cat "${path%/*}/available_governors") || fail unavailable
+                case " $available " in *" $3 "*) ;; *) fail unavailable ;; esac ;;
             /sys/devices/virtual/block/loop*/queue/nr_requests)
                 scheduler=$(cat "${path%/*}/scheduler") || fail unavailable
                 case "$scheduler" in none|*'[none]'*) ;; *) fail scheduler ;; esac ;;
@@ -319,5 +364,6 @@ fi
 case "$1:$#" in
     scan:2) scan "$2" ;;
     read:2|write:4) control "$@" ;;
+    probe:2|action:2) slab_action "$@" ;;
     *) fail command ;;
 esac

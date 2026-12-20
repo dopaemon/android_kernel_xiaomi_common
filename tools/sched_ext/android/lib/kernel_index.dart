@@ -74,6 +74,7 @@ class ControlRule {
     if (node.contains('/../') || node.contains('/./') || node.contains('/@/')) {
       return false;
     }
+    if (path.contains('/conf/@/') && node.contains('/conf/all/')) return false;
     return pattern.hasMatch(node);
   }
 
@@ -155,6 +156,37 @@ String? editorFor(String path) {
   return null;
 }
 
+// These commands do not expose a setting to read back. Only the live
+// sysfs view may request an individual operation after a runtime probe.
+enum SlabAction {
+  shrink,
+  validate;
+
+  static final _node = RegExp(
+    r'^/sys/kernel/slab/([a-zA-Z0-9_.:@,+ -]+)/(shrink|validate)$',
+  );
+  static SlabAction? forPath(String path) {
+    final match = _node.firstMatch(path);
+    if (match == null || const {'.', '..', '@'}.contains(match[1])) return null;
+    return match[2] == 'shrink' ? shrink : validate;
+  }
+
+  String title(bool vi) => switch (this) {
+    shrink => vi ? 'Thu hồi slab trống' : 'Reclaim empty slabs',
+    validate => vi ? 'Kiểm tra cache SLUB' : 'Validate SLUB cache',
+  };
+  String description(bool vi) => switch (this) {
+    shrink =>
+      vi
+          ? 'Yêu cầu kernel thu hồi các slab trống của riêng cache này. Có thể gây khựng tạm thời. Không đảm bảo giải phóng được bộ nhớ.'
+          : 'Ask the kernel to reclaim empty slabs in this cache. This may cause a brief stall. Memory savings are not guaranteed.',
+    validate =>
+      vi
+          ? 'Kiểm tra cấu trúc cache khi đã bật gỡ lỗi SLUB. Có thể gây khựng. Chi tiết lỗi do kernel ghi vào nhật ký.'
+          : 'Check this cache with SLUB debugging enabled. This may cause a stall. The kernel logs any errors.',
+  };
+}
+
 class EntryData {
   const EntryData(
     this.name,
@@ -166,7 +198,11 @@ class EntryData {
   final String name, detail, tag;
   final ControlRule? rule;
   final bool writable;
-  bool get hasEditor => writable && (rule != null || editorFor(name) != null);
+  bool get readable => ((int.tryParse(tag, radix: 8) ?? 0) & 0x124) != 0;
+  SlabAction? get action =>
+      writable && readable ? SlabAction.forPath(name) : null;
+  bool get hasEditor =>
+      writable && readable && (rule != null || editorFor(name) != null);
   bool contains(String needle) =>
       needle.isEmpty ||
       name.toLowerCase().contains(needle) ||
