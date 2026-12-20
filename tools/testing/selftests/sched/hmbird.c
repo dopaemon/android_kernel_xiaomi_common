@@ -232,6 +232,85 @@ static bool stale_session(void)
 	return ok;
 }
 
+static bool thresholds(void)
+{
+	static const struct {
+		const char *low;
+		const char *high;
+	} pairs[] = {
+		{ HB "cpuctrl_low", HB "cpuctrl_high" },
+		{ HB "parctrl_low_ratio", HB "parctrl_high_ratio" },
+		{ HB "parctrl_low_ratio_l", HB "parctrl_high_ratio_l" },
+		{ HB "isoctrl_low_ratio", HB "isoctrl_high_ratio" },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(pairs) / sizeof(*pairs); i++) {
+		int low = number(pairs[i].low);
+		int high = number(pairs[i].high);
+
+		if (low < 0 || high > 100 || low >= high ||
+		    set_value(pairs[i].low, high) != -ERANGE ||
+		    set_value(pairs[i].high, low) != -ERANGE ||
+		    number(pairs[i].low) != low || number(pairs[i].high) != high)
+			return false;
+	}
+	return true;
+}
+
+static bool load_history(void)
+{
+	const char *path = HB "slim_walt/slim_walt_policy";
+	int saved = number(path), i;
+	bool ok = true;
+
+	if (saved < 0 || saved > 3)
+		return false;
+	for (i = 0; i < 4; i++) {
+		FILE *file;
+		int enabled, policy;
+		unsigned long long window;
+
+		if (set_value(path, i)) {
+			ok = false;
+			break;
+		}
+		file = fopen(HB "slim_walt/slim_walt_dump", "r");
+		if (!file) {
+			ok = false;
+			break;
+		}
+		if (fscanf(file, "tracking %d policy %d window_ns %llu",
+			   &enabled, &policy, &window) != 3 ||
+		    (enabled != 0 && enabled != 1) || policy != i ||
+		    window < 1000000000 / 240 || window > 1000000000 / 30)
+			ok = false;
+		fclose(file);
+	}
+	return !set_value(path, saved) && number(path) == saved && ok;
+}
+
+static bool diagnostics(void)
+{
+	const char *path = HB "hmbirdcore_debug";
+	int saved = number(path);
+	char line[192];
+	FILE *file;
+	int events = 0;
+
+	if (saved < 0 || set_value(path, 1))
+		return false;
+	file = fopen(HB "hmbird_stats", "r");
+	if (file) {
+		while (fgets(line, sizeof(line), file)) {
+			if (!strncmp(line, "switch ", 7))
+				events++;
+		}
+		fclose(file);
+	}
+	return !set_value(path, saved) && events > 0 && events <= 5;
+}
+
 int main(void)
 {
 	FILE *file;
@@ -249,10 +328,13 @@ int main(void)
 		ksft_exit_skip("A scheduler or game profile is already in use\n");
 	fclose(file);
 	atexit(restore);
-	ksft_set_plan(9);
+	ksft_set_plan(12);
 	ksft_test_result(set_value(ENABLE, 2) == -ERANGE &&
 			 set_value(HB "slim_walt/frame_per_sec", 0) == -ERANGE &&
-			 set_value(HB "misfit_ds", 101) == -ERANGE,
+			 set_value(HB "misfit_ds", 101) == -ERANGE &&
+			 set_value(HB "cpu7_tl", 0) == -ERANGE &&
+			 set_value(HB "slim_walt/slim_walt_policy", 4) == -ERANGE &&
+			 number(HB "watchdog_enable") == 1,
 			 "Reject out-of-range settings\n");
 	start_policy(1);
 	ksft_test_result(policy(SCHED_OTHER, 0) && policy(SCHED_EXT, 1),
@@ -272,5 +354,8 @@ int main(void)
 	ksft_test_result(!on_scx() && !number(ENABLE), "Back to the original scheduler\n");
 	ksft_test_result(session_close(), "Close restores mode and clears the session\n");
 	ksft_test_result(stale_session(), "Stale session leaves the next policy alone\n");
+	ksft_test_result(thresholds(), "Pressure thresholds reject crossed limits\n");
+	ksft_test_result(load_history(), "All frame policies report a bounded window\n");
+	ksft_test_result(diagnostics(), "Recent SCX transitions are bounded\n");
 	ksft_finished();
 }
