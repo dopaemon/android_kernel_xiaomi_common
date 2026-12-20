@@ -22,6 +22,11 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
+        /sys/block/sd*/queue/*)
+            disk=${1#/sys/block/sd}
+            disk=${disk%%/*}
+            case "$disk" in ''|*[!a-z]*) return 1 ;; esac
+            template="/sys/block/@/${1#"/sys/block/sd$disk/"}" ;;
         /sys/kernel/slab/*/min_partial|/sys/kernel/slab/*/cpu_partial|\
         /sys/kernel/slab/*/shrink|/sys/kernel/slab/*/validate)
             instance=${1#/sys/kernel/slab/}
@@ -59,9 +64,15 @@ numeric_matches() {
     case "$digits" in ''|*[!0-9]*) return 1 ;; esac
 }
 
-control_paths() {
+registry_paths() {
     registry | while IFS="$TAB" read -r key rest; do
         case "$key" in ''|'#'*) continue ;;
+            /sys/block/@/queue/*)
+                for item in /sys/block/sd*/"${key#/sys/block/@/}"; do
+                    [ -f "$item" ] && family "$item" || continue
+                    [ "$template" = "$key" ] && printf '%s\0' "$item"
+                done
+                continue ;;
             /proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
                 for item in "${key%%@*}"*"${key#*@}"; do
                     [ -f "$item" ] && in_scope "$item" && family "$item" || continue
@@ -80,6 +91,10 @@ control_paths() {
             printf '%s\0' "$item"
         done
     done || return 1
+}
+
+control_paths() {
+    registry_paths || return 1
     # Match canonical cache and device paths only. find never follows symlinks.
     find /sys/kernel/slab /sys/devices -xdev -type f \
         '(' -path '/sys/kernel/slab/*/min_partial' -o -path '/sys/kernel/slab/*/cpu_partial' \
@@ -98,14 +113,39 @@ control_paths() {
 }
 
 controls() {
+    aliases || return 1
     control_paths | xargs -0 -r stat -L -c "%a$TAB%n"
+}
+
+# Map only editor paths to existing devices. Never traverse a symlink tree.
+# Send metadata separately so the raw sysfs inventory keeps a single row
+# per canonical path. The shell re-resolves the alias at read and write time.
+alias_paths() {
+    registry_paths || return 1
+    for item in /sys/class/kgsl/kgsl-3d0/min_clock_mhz /sys/class/kgsl/kgsl-3d0/max_clock_mhz \
+        /sys/class/kgsl/kgsl-3d0/devfreq/governor \
+        /sys/class/qcom-battery/night_charging /sys/class/qcom-battery/input_suspend \
+        /sys/class/backlight/panel0-backlight/brightness; do
+        [ ! -f "$item" ] || printf '%s\0' "$item"
+    done
+}
+
+aliases() {
+    alias_paths | while IFS= read -r -d '' item; do
+        case "$item" in /sys/class/*|/sys/block/*) ;; *) continue ;; esac
+        target=$(readlink -f "$item") || continue
+        case "$target" in /sys/devices/*) ;; *) continue ;; esac
+        in_scope "$target" && in_scope "$item" || continue
+        [ "${target##*/}" = "${item##*/}" ] || continue
+        printf 'DC_ALIAS\t%s\t%s\n' "$target" "$item"
+    done
 }
 
 # Toybox supports -printf. Older find implementations and BusyBox use stat
 # in batches. Neither branch follows directory symlinks or opens attributes.
 inventory() {
     case "$1" in
-        sys) set -- /sys ;;
+        sys) aliases || return 1; set -- /sys ;;
         sysctl) set -- /proc/sys ;;
         proc)
             set --
@@ -152,6 +192,14 @@ scan() {
             bytes+=length(line)+1
         }
         $0=="DC_SCAN_FAILED" { partial=1; next }
+        (group=="sys" || group=="controls") && $0 ~ /^DC_ALIAS\t\/sys\/devices\// {
+            if (split($0,a,"\t")==3) {
+                alias[a[2]]=a[3]
+                target[a[3]]=a[2]
+            }
+            else partial=1
+            next
+        }
         group=="modules" {
             if ($1 ~ /^[a-zA-Z0-9_.-]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^([0-9]+|-)$/)
                 emit($1 "\t" $2 "\t" $3)
@@ -168,8 +216,15 @@ scan() {
             next
         }
         /^[0-7][0-7]?[0-7]?[0-7]?\t\// {
-            if (substr($0,index($0,"\t")+1) ~ /[[:cntrl:]]/) partial=1
-            else emit($0)
+            node=substr($0,index($0,"\t")+1)
+            if (node ~ /[[:cntrl:]]/) partial=1
+            else if (group=="sys" && node in alias) emit($0 "\t" alias[node])
+            else if (group=="controls" && node in target)
+                emit(substr($0,1,index($0,"\t")) target[node] "\t" node)
+            else if (group=="controls" && node ~ /^\/sys\/(block|class)\//) {
+                if (node ~ /^\/sys\/class\/qcom-battery\//) emit($0)
+                else partial=1
+            } else emit($0)
             next
         }
         { partial=1 }
@@ -194,7 +249,7 @@ authorize() {
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
         /proc/sys/net/ipv[46]/conf/*|/proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
-        /sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
+        /sys/block/sd*/queue/*|/sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
     spec=$(registry | awk -F '\t' -v node="$template" '
@@ -213,7 +268,13 @@ authorize() {
 check_file() {
     path=$(readlink -f "$1") || fail unavailable
     in_scope "$path" && [ -f "$path" ] || fail unavailable
-    [ "$template" = "$1" ] || [ "$path" = "$1" ] || fail invalid
+    case "$1" in
+        /sys/block/*)
+            disk=${1#/sys/block/}
+            disk=${disk%%/*}
+            case "$path" in /sys/devices/*/block/"$disk"/"${1#"/sys/block/$disk/"}") ;; *) fail invalid ;; esac ;;
+        *) [ "$template" = "$1" ] || [ "$path" = "$1" ] || fail invalid ;;
+    esac
     case "$1" in
         /proc/*) [ "$path" = "$1" ] || fail invalid; root=/proc ;;
         /sys/*) case "$path" in /sys/*) root=/sys ;; *) fail invalid ;; esac ;;
@@ -327,6 +388,11 @@ current() {
 
 control() {
     authorize "$2"
+    case "$1:$#" in
+        read:3) [ "$path" = "$3" ] || fail changed_target ;;
+        write:5) [ "$path" = "$5" ] || fail changed_target ;;
+        write:4) [ "$path" = "$2" ] || fail changed_target ;;
+    esac
     if [ "$1" = write ]; then
         valid "$3" && valid "$4" || fail invalid
         case "$mode" in *[2367]*) ;; *) fail write ;; esac
@@ -337,6 +403,9 @@ control() {
         fi
         # Changing queue depth under an I/O scheduler can reset async_depth.
         case "$path" in
+            /sys/devices/*/block/sd*/queue/scheduler)
+                available=$(tr -d '[]' < "$path") || fail unavailable
+                case " $available " in *" $3 "*) ;; *) fail unavailable ;; esac ;;
             /sys/devices/system/cpu/cpuidle/current_governor)
                 available=$(cat "${path%/*}/available_governors") || fail unavailable
                 case " $available " in *" $3 "*) ;; *) fail unavailable ;; esac ;;
@@ -363,7 +432,7 @@ else
 fi
 case "$1:$#" in
     scan:2) scan "$2" ;;
-    read:2|write:4) control "$@" ;;
+    read:2|read:3|write:4|write:5) control "$@" ;;
     probe:2|action:2) slab_action "$@" ;;
     *) fail command ;;
 esac

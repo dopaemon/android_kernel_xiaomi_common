@@ -107,6 +107,32 @@ class ComparisonTests(unittest.TestCase):
             ('/proc/sys/net/ipv4/conf/lo/igmpv2_unsolicited_report_interval', '644'))])
         self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2})
 
+    def test_live_aliases_are_counted_once_with_the_canonical_path(self):
+        device = '/sys/devices/platform/ufs/block/sdb/queue/nomerges'
+        alias = '/sys/block/sdb/queue/nomerges'
+        gpu = '/sys/devices/platform/kgsl/kgsl-3d0/min_clock_mhz'
+        report = dict(sample('sys', (device, '644'), (gpu, '664')),
+                      aliases={device: alias, gpu: '/sys/class/kgsl/kgsl-3d0/min_clock_mhz'})
+        summary, rows = compare([report, sample('controls', (alias, '644'))])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 1, 'dedicated-editor': 1})
+        self.assertEqual(summary['paths'], 2)
+        self.assertEqual(next(row[-2:] for row in rows if row[0] == device), (alias, 'controls,sys'))
+        self.assertEqual(next(row[4] for row in rows if row[0] == device), '/sys/block/@/queue/nomerges')
+        with self.assertRaises(ValueError):
+            compare([report, sample('controls', (alias, '444'))])
+
+    def test_alias_rejects_missing_targets_malformed_names_and_conflicting_evidence(self):
+        device = '/sys/devices/platform/ufs/block/sda/queue/iostats'
+        alias = '/sys/block/sda/queue/iostats'
+        report = sample('sys', (device, '644'))
+        for aliases in [{device: '/sys/block/../iostats'}, {device: '/sys/block/sda/queue/nomerges'},
+                        {device: '/tmp/iostats'}, {'/sys/devices/nonexistent/iostats': alias}]:
+            with self.assertRaises(ValueError):
+                compare([dict(report, aliases=aliases)])
+        with self.assertRaises(ValueError):
+            compare([dict(report, aliases={device: alias}),
+                     dict(report, aliases={device: alias.replace('sda', 'sdb')})])
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

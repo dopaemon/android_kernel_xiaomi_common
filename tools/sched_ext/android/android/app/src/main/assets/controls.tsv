@@ -121,19 +121,19 @@
 /sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/ab_scale	memory	LLCC average bandwidth scale	LLCC · Hệ số băng thông trung bình	25:150	%	drivers/soc/qcom/dcvs/bwmon.c:382
 /proc/oplus_io_priority/enable	storage	Oplus foreground I/O priority	Oplus · Ưu tiên I/O cho ứng dụng đang dùng	0|1	-	drivers/soc/oplus/storage/oplus_io_priority.c:313
 /proc/ufs_feature/fastdiscard_en	storage	Oplus UFS fast discard	Oplus · Thu hồi khối UFS nhanh	0|1	-	drivers/soc/oplus/storage/oplus_ufs_fastdiscard.c:95
-/sys/block/sda/queue/nomerges	storage	sda request merge policy	sda · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
-/sys/block/sda/queue/rq_affinity	storage	sda completion CPU affinity	sda · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
-/sys/block/sda/queue/iosched/read_expire	storage	sda deadline read expiry	sda · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
-/sys/block/sda/queue/iosched/write_expire	storage	sda deadline write expiry	sda · Thời hạn ghi	100|200|500|1000|2000|2500|3000|5000	ms	block/mq-deadline.c:1041
-/sys/block/sda/queue/iosched/writes_starved	storage	sda read batches before writes	sda · Số lượt đọc trước khi ghi	0:8	-	block/mq-deadline.c:1042
-/sys/block/sda/queue/iosched/front_merges	storage	sda front merges	sda · Gộp yêu cầu ở đầu	0|1	-	block/mq-deadline.c:1043
-/sys/block/sda/queue/iosched/fifo_batch	storage	sda deadline FIFO batch size	sda · Số yêu cầu mỗi đợt FIFO	1:64	-	block/mq-deadline.c:1045
-/sys/block/sda/queue/iosched/bq_refill_below_ratio	storage	sda ADIOS refill threshold	sda · Ngưỡng bổ sung hàng đợi ADIOS	0:100	%	block/adios.c:1914
-/sys/block/sda/queue/iosched/back_seek_max	storage	sda BFQ backward seek limit	sda · Giới hạn tìm lùi BFQ	0:65536	KiB	block/bfq-iosched.c:7633
-/sys/block/sda/queue/iosched/back_seek_penalty	storage	sda BFQ backward seek penalty	sda · Hệ số phạt tìm lùi BFQ	1:16	-	block/bfq-iosched.c:7634
-/sys/block/sda/queue/iosched/slice_idle_us	storage	sda BFQ idle slice	sda · Khoảng chờ BFQ	0:32000	us	block/bfq-iosched.c:7636
-/sys/block/sda/queue/iosched/read_lat_nsec	storage	sda Kyber read latency target	sda · Mục tiêu độ trễ đọc Kyber	100000:10000000	ns	block/kyber-iosched.c:893
-/sys/block/sda/queue/iosched/write_lat_nsec	storage	sda Kyber write latency target	sda · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
+/sys/block/@/queue/nomerges	storage	SCSI request merge policy	SCSI · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/block/@/queue/rq_affinity	storage	SCSI completion CPU affinity	SCSI · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
+/sys/block/@/queue/iosched/read_expire	storage	SCSI deadline read expiry	SCSI · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
+/sys/block/@/queue/iosched/write_expire	storage	SCSI deadline write expiry	SCSI · Thời hạn ghi	100|200|500|1000|2000|2500|3000|5000	ms	block/mq-deadline.c:1041
+/sys/block/@/queue/iosched/writes_starved	storage	SCSI read batches before writes	SCSI · Số lượt đọc trước khi ghi	0:8	-	block/mq-deadline.c:1042
+/sys/block/@/queue/iosched/front_merges	storage	SCSI front merges	SCSI · Gộp yêu cầu ở đầu	0|1	-	block/mq-deadline.c:1043
+/sys/block/@/queue/iosched/fifo_batch	storage	SCSI deadline FIFO batch size	SCSI · Số yêu cầu mỗi đợt FIFO	1:64	-	block/mq-deadline.c:1045
+/sys/block/@/queue/iosched/bq_refill_below_ratio	storage	SCSI ADIOS refill threshold	SCSI · Ngưỡng bổ sung hàng đợi ADIOS	0:100	%	block/adios.c:1914
+/sys/block/@/queue/iosched/back_seek_max	storage	SCSI BFQ backward seek limit	SCSI · Giới hạn tìm lùi BFQ	0:65536	KiB	block/bfq-iosched.c:7633
+/sys/block/@/queue/iosched/back_seek_penalty	storage	SCSI BFQ backward seek penalty	SCSI · Hệ số phạt tìm lùi BFQ	1:16	-	block/bfq-iosched.c:7634
+/sys/block/@/queue/iosched/slice_idle_us	storage	SCSI BFQ idle slice	SCSI · Khoảng chờ BFQ	0:32000	us	block/bfq-iosched.c:7636
+/sys/block/@/queue/iosched/read_lat_nsec	storage	SCSI Kyber read latency target	SCSI · Mục tiêu độ trễ đọc Kyber	100000:10000000	ns	block/kyber-iosched.c:893
+/sys/block/@/queue/iosched/write_lat_nsec	storage	SCSI Kyber write latency target	SCSI · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
 /sys/block/mmcblk#/queue/nomerges	storage	mmcblk request merge policy	mmcblk · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
 /sys/block/mmcblk#/queue/rq_affinity	storage	mmcblk completion CPU affinity	mmcblk · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
 /sys/block/mmcblk#/queue/iosched/read_expire	storage	mmcblk deadline read expiry	mmcblk · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
@@ -348,24 +348,24 @@
 /sys/devices/virtual/bdi/@/max_ratio_fine	storage	BDI · Maximum writeback cache share	BDI · Tỷ lệ bộ nhớ đệm ghi tối đa	100000:1000000	ppm	mm/backing-dev.c:219
 /sys/devices/virtual/bdi/@/strict_limit	storage	BDI · Enforce device writeback limit early	BDI · Áp dụng sớm giới hạn ghi của thiết bị	0|1	-	mm/backing-dev.c:304
 /sys/devices/virtual/block/loop#/queue/nr_requests	storage	loop · Request queue depth	loop · Độ sâu hàng đợi yêu cầu	16:128	-	block/blk-sysfs.c:489
-/sys/block/sda/queue/iostats	storage	sda · I/O accounting	sda · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
-/sys/block/sda/queue/iosched/async_depth	storage	sda · mq-deadline async and write depth	sda · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
-/sys/block/sda/queue/iosched/prio_aging_expire	storage	sda · mq-deadline low-priority wait limit	sda · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
-/sys/block/sda/queue/iosched/fifo_expire_sync	storage	sda · BFQ synchronous FIFO expiry	sda · BFQ · Thời hạn FIFO đồng bộ	32:500	ms	block/bfq-iosched.c:7631
-/sys/block/sda/queue/iosched/fifo_expire_async	storage	sda · BFQ asynchronous FIFO expiry	sda · BFQ · Thời hạn FIFO bất đồng bộ	64:1000	ms	block/bfq-iosched.c:7632
-/sys/block/sda/queue/iosched/max_budget	storage	sda · BFQ sector budget (0 = auto)	sda · BFQ · Hạn mức sector (0 = tự động)	0|1024|2048|4096|8192|16384|32768	-	block/bfq-iosched.c:7637
-/sys/block/sda/queue/iosched/timeout_sync	storage	sda · BFQ queue time limit	sda · BFQ · Thời gian phục vụ hàng đợi	40|60|80|100|120|124|160|200|240	ms	block/bfq-iosched.c:7638
-/sys/block/sda/queue/iosched/low_latency	storage	sda · BFQ low-latency mode	sda · BFQ · Ưu tiên độ trễ thấp	0|1	-	block/bfq-iosched.c:7640
-/sys/block/sda/queue/iosched/global_latency_window	storage	sda · ADIOS batch latency window	sda · ADIOS · Cửa sổ độ trễ của mỗi đợt	4000000:32000000	ns	block/adios.c:1915
-/sys/block/sda/queue/iosched/lat_model_latency_limit	storage	sda · ADIOS latency sample limit	sda · ADIOS · Giới hạn độ trễ mẫu	100000000:1000000000	ns	block/adios.c:1916
-/sys/block/sda/queue/iosched/compliance_flags	storage	sda · ADIOS fixed async ordering	sda · ADIOS · Giữ thứ tự I/O bất đồng bộ	0|1	-	block/adios.c:1918
-/sys/block/sda/queue/iosched/batch_limit_read	storage	sda · ADIOS reads per batch	sda · ADIOS · Số yêu cầu đọc mỗi đợt	8:64	-	block/adios.c:1920
-/sys/block/sda/queue/iosched/batch_limit_write	storage	sda · ADIOS writes per batch	sda · ADIOS · Số yêu cầu ghi mỗi đợt	16:128	-	block/adios.c:1921
-/sys/block/sda/queue/iosched/batch_limit_discard	storage	sda · ADIOS discards per batch	sda · ADIOS · Số yêu cầu thu hồi khối mỗi đợt	1:8	-	block/adios.c:1922
-/sys/block/sda/queue/iosched/shrink_at_kreqs	storage	sda · ADIOS small I/O history threshold	sda · ADIOS · Ngưỡng lịch sử I/O nhỏ	1000:10000	kreq	block/adios.c:1932
-/sys/block/sda/queue/iosched/shrink_at_gbytes	storage	sda · ADIOS large I/O history threshold	sda · ADIOS · Ngưỡng lịch sử I/O lớn	10:100	GiB	block/adios.c:1933
-/sys/block/sda/queue/iosched/shrink_resist	storage	sda · ADIOS history retention level	sda · ADIOS · Mức giữ lại lịch sử	1|2|3	-	block/adios.c:1934
-/sys/block/sda/queue/iosched/read_priority	storage	sda · ADIOS read priority	sda · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
+/sys/block/@/queue/iostats	storage	SCSI · I/O accounting	SCSI · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
+/sys/block/@/queue/iosched/async_depth	storage	SCSI · mq-deadline async and write depth	SCSI · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
+/sys/block/@/queue/iosched/prio_aging_expire	storage	SCSI · mq-deadline low-priority wait limit	SCSI · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
+/sys/block/@/queue/iosched/fifo_expire_sync	storage	SCSI · BFQ synchronous FIFO expiry	SCSI · BFQ · Thời hạn FIFO đồng bộ	32:500	ms	block/bfq-iosched.c:7631
+/sys/block/@/queue/iosched/fifo_expire_async	storage	SCSI · BFQ asynchronous FIFO expiry	SCSI · BFQ · Thời hạn FIFO bất đồng bộ	64:1000	ms	block/bfq-iosched.c:7632
+/sys/block/@/queue/iosched/max_budget	storage	SCSI · BFQ sector budget (0 = auto)	SCSI · BFQ · Hạn mức sector (0 = tự động)	0|1024|2048|4096|8192|16384|32768	-	block/bfq-iosched.c:7637
+/sys/block/@/queue/iosched/timeout_sync	storage	SCSI · BFQ queue time limit	SCSI · BFQ · Thời gian phục vụ hàng đợi	40|60|80|100|120|124|160|200|240	ms	block/bfq-iosched.c:7638
+/sys/block/@/queue/iosched/low_latency	storage	SCSI · BFQ low-latency mode	SCSI · BFQ · Ưu tiên độ trễ thấp	0|1	-	block/bfq-iosched.c:7640
+/sys/block/@/queue/iosched/global_latency_window	storage	SCSI · ADIOS batch latency window	SCSI · ADIOS · Cửa sổ độ trễ của mỗi đợt	4000000:32000000	ns	block/adios.c:1915
+/sys/block/@/queue/iosched/lat_model_latency_limit	storage	SCSI · ADIOS latency sample limit	SCSI · ADIOS · Giới hạn độ trễ mẫu	100000000:1000000000	ns	block/adios.c:1916
+/sys/block/@/queue/iosched/compliance_flags	storage	SCSI · ADIOS fixed async ordering	SCSI · ADIOS · Giữ thứ tự I/O bất đồng bộ	0|1	-	block/adios.c:1918
+/sys/block/@/queue/iosched/batch_limit_read	storage	SCSI · ADIOS reads per batch	SCSI · ADIOS · Số yêu cầu đọc mỗi đợt	8:64	-	block/adios.c:1920
+/sys/block/@/queue/iosched/batch_limit_write	storage	SCSI · ADIOS writes per batch	SCSI · ADIOS · Số yêu cầu ghi mỗi đợt	16:128	-	block/adios.c:1921
+/sys/block/@/queue/iosched/batch_limit_discard	storage	SCSI · ADIOS discards per batch	SCSI · ADIOS · Số yêu cầu thu hồi khối mỗi đợt	1:8	-	block/adios.c:1922
+/sys/block/@/queue/iosched/shrink_at_kreqs	storage	SCSI · ADIOS small I/O history threshold	SCSI · ADIOS · Ngưỡng lịch sử I/O nhỏ	1000:10000	kreq	block/adios.c:1932
+/sys/block/@/queue/iosched/shrink_at_gbytes	storage	SCSI · ADIOS large I/O history threshold	SCSI · ADIOS · Ngưỡng lịch sử I/O lớn	10:100	GiB	block/adios.c:1933
+/sys/block/@/queue/iosched/shrink_resist	storage	SCSI · ADIOS history retention level	SCSI · ADIOS · Mức giữ lại lịch sử	1|2|3	-	block/adios.c:1934
+/sys/block/@/queue/iosched/read_priority	storage	SCSI · ADIOS read priority	SCSI · ADIOS · Mức ưu tiên đọc	-5:10	-	block/adios.c:1936
 /sys/block/mmcblk#/queue/iostats	storage	mmcblk · I/O accounting	mmcblk · Thống kê I/O	0|1	-	block/blk-sysfs.c:542
 /sys/block/mmcblk#/queue/iosched/async_depth	storage	mmcblk · mq-deadline async and write depth	mmcblk · mq-deadline · Độ sâu hàng đợi ghi và I/O bất đồng bộ	8:256	-	block/mq-deadline.c:1044
 /sys/block/mmcblk#/queue/iosched/prio_aging_expire	storage	mmcblk · mq-deadline low-priority wait limit	mmcblk · mq-deadline · Thời hạn chờ của yêu cầu ưu tiên thấp	1000|2000|5000|10000|15000|20000	ms	block/mq-deadline.c:1046
@@ -452,3 +452,13 @@
 /proc/sys/walt/sched_pipeline_pin_thres_low_pct	cpu	WALT lower pipeline pinning threshold	WALT · Ngưỡng dưới khi gắn luồng vào CPU	1:50	%	kernel/sched/walt/sysctl.c:1988
 /proc/sys/walt/sched_pipeline_pin_thres_high_pct	cpu	WALT upper pipeline pinning threshold	WALT · Ngưỡng trên khi gắn luồng vào CPU	51:100	%	kernel/sched/walt/sysctl.c:1997
 /proc/sys/walt/sched_pipeline_rearrange_delay_ms	cpu	WALT pipeline review interval (ms) and skipped windows	WALT · Chu kỳ xét lại (ms) và số cửa sổ bỏ qua	10:1000,1:30	-	kernel/sched/walt/sysctl.c:1952
+/sys/class/kgsl/kgsl-3d0/dispatch/inflight	gpu	Adreno single-context in-flight limit	Adreno · Giới hạn lệnh đang chạy khi có một ngữ cảnh	8:24	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_dispatch.c:2627
+/sys/class/kgsl/kgsl-3d0/dispatch/inflight_low_latency	gpu	Adreno multi-context in-flight limit	Adreno · Giới hạn lệnh đang chạy khi có nhiều ngữ cảnh	2:8	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_dispatch.c:2630
+/sys/class/kgsl/kgsl-3d0/dispatch/context_drawqueue_size	gpu	Adreno queue size per context	Adreno · Độ dài hàng đợi của mỗi ngữ cảnh	32:64	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_dispatch.c:2638
+/sys/class/kgsl/kgsl-3d0/dispatch/context_burst_count	gpu	Adreno commands per context per round	Adreno · Số lệnh mỗi ngữ cảnh gửi trong một lượt	1:8	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_dispatch.c:2640
+/sys/class/kgsl/kgsl-3d0/l3_vote	gpu	Allow Adreno L3 performance requests	Cho phép Adreno yêu cầu mức hiệu năng L3	0|1	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:557
+/sys/class/kgsl/kgsl-3d0/dcvs_tuning_mingap	gpu	Adreno DCVS downshift delay level	Adreno DCVS · Mức trì hoãn giảm xung	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:568
+/sys/class/kgsl/kgsl-3d0/dcvs_tuning_penalty	gpu	Adreno DCVS load threshold level	Adreno DCVS · Mức ngưỡng tải để đổi xung	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:569
+/sys/class/kgsl/kgsl-3d0/dcvs_tuning_numbusy	gpu	Adreno DCVS response level under load	Adreno DCVS · Mức phản hồi khi tải tăng	0x0|0x1|0x2|0x3	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:570
+/sys/block/@/queue/scheduler	storage	SCSI · I/O scheduler for this disk	SCSI · Bộ lập lịch I/O của ổ này	none|mq-deadline|kyber|adios|bfq	-	block/blk-sysfs.c:496
+/sys/block/@/queue/read_ahead_kb	storage	SCSI · Read-ahead for this disk	SCSI · Đọc trước trên ổ này	0|16|32|64|128|256|512|1024|2048	KiB	block/blk-sysfs.c:490

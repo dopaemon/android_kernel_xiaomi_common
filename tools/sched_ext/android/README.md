@@ -23,7 +23,7 @@ app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Mở app k
 | Mục | Chức năng trên thiết bị hỗ trợ |
 | --- | --- |
 | CPU | Governor, xung theo cụm, hispeed, WALT, input boost, CASS và BORE |
-| GPU | Xung, tải, nhiệt độ, governor và giới hạn nhiệt Adreno |
+| GPU | Xung, tải, nhiệt độ, governor, hàng đợi Adreno và DCVS khi có driver hỗ trợ |
 | Màn hình | Tần số tự động, linh hoạt hoặc cố định, ép tần số, độ sáng, chạm hai lần |
 | Pin | Dòng, áp, công suất, sức khỏe pin, sạc ban đêm và tạm dừng sạc |
 | Hệ thống | I/O, TCP, VM, MGLRU, ZRAM, OOM protection, IRQ và SBalance |
@@ -48,9 +48,15 @@ kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫ
 273 cache. **Chưa hỗ trợ** lọc 3.759 tệp có bit đọc và ghi nhưng chưa có
 trình chỉnh hay thao tác tương ứng. Chạm một dòng để xem thêm thông tin.
 
+**Ổ lưu trữ.** Chọn Tinh chỉnh rồi tìm `/sys/block/sdb/queue` để chỉ chỉnh
+ổ sdb, hoặc đổi tên ổ theo thiết bị đang dùng. Mỗi dòng hiển thị đường dẫn
+bí danh và đường dẫn thiết bị. Nếu bí danh trỏ đến vị trí khác, app yêu cầu
+quét lại. Mục lưu trữ ở trang Hệ thống vẫn áp dụng chung cho các ổ `sd*`
+và cần xác nhận riêng.
+
 Nhấn biểu tượng tải xuống cạnh số kết quả để lưu danh sách đã lọc thành JSON.
 File ghi rõ nguồn, số dòng và tình trạng quét. Với sysfs và sysctl, file chỉ
-chứa đường dẫn và quyền. Chọn nơi lưu bằng trình chọn tệp Android. Khi chia sẻ,
+chứa đường dẫn, quyền và bí danh đã đối chiếu nếu có. Chọn nơi lưu bằng trình chọn tệp Android. Khi chia sẻ,
 hãy kiểm tra tên đường dẫn có chứa thông tin thiết bị hay không.
 
 - **Chưa kết nối** có thể xem [quy tắc chỉnh](inventory-controls.md),

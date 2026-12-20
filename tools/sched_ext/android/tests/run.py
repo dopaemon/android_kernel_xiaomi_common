@@ -61,6 +61,8 @@ def make_initrd(args, work):
     add('bin/busybox', EXEC, args.busybox.read_bytes())
     add('bin/sh', LINK, b'/bin/busybox')
     add('system/bin/sh', LINK, b'/bin/busybox')
+    if args.ufs:
+        add('qa-ufs', EXEC, (HERE / 'qa-ufs').read_bytes())
     add('qa-init', EXEC, (HERE / 'qa-init').read_bytes())
     add('work', EXEC, work.read_bytes())
     with zipfile.ZipFile(args.apk) as apk:
@@ -103,6 +105,12 @@ def boot(args, initrd):
         '-no-reboot', '-kernel', args.image, '-initrd', initrd, '-append',
         'console=ttyAMA0,115200 earlycon=pl011,0x09000000 rdinit=/qa-init loglevel=7 panic=2',
     ]
+    if args.ufs:
+        # Disposable virtual LUs only. No path to host media or backing file.
+        command.extend(['-device', 'ufs,id=ufs0,serial=DoraCoreTest'])
+        for lun in range(2):
+            command.extend(['-blockdev', f'driver=null-co,node-name=lu{lun},size=268435456',
+                            '-device', f'ufs-lu,bus=ufs0,lun={lun},drive=lu{lun}'])
     print('Guest log:', args.log, flush=True)
     try:
         with args.log.open('wb') as log:
@@ -117,7 +125,9 @@ def boot(args, initrd):
     expected = ['QA_BORE_DEFAULT_PASS', 'QA_MODE_PASS vtime', 'QA_MODE_PASS partial',
                 'QA_MODE_PASS fifo', 'QA_SWITCH_PASS', 'QA_FOREIGN_PASS', 'QA_ALL_PASS']
     if not args.scx_only:
-        expected.extend(('QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
+        if args.ufs:
+            expected.append('QA_UFS_PASS')
+        expected.extend(('QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
                          'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
         expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
     if (process.returncode or any(item not in result for item in expected)
@@ -136,7 +146,10 @@ def main():
     parser.add_argument('--timeout', type=int, default=1700)
     parser.add_argument('--log', type=Path, default=Path('doracore-qemu.log'))
     parser.add_argument('--scx-only', action='store_true', help='skip Toolkit tests')
+    parser.add_argument('--ufs', action='store_true', help='exercise two simulated UFS disks')
     args = parser.parse_args()
+    if args.ufs and args.scx_only:
+        parser.error('--ufs requires the Toolkit tests')
     if not args.apksigner:
         sdk = os.getenv('ANDROID_HOME') or os.getenv('ANDROID_SDK_ROOT')
         if sdk:

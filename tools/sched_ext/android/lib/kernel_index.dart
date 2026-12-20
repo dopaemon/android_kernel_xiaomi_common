@@ -62,6 +62,7 @@ class ControlRule {
     final component = switch (token) {
       '#' => r'[0-9]+',
       '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
+      '@' when path.startsWith('/sys/block/') => r'sd[a-z]+',
       '@' when path.contains('/bdi/') => r'[0-9]+:[0-9]+',
       '@' => r'[a-zA-Z0-9_.-]{1,15}',
       _ => r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*',
@@ -136,7 +137,7 @@ final _editorPatterns = <String, RegExp>{
     r'^(/proc/sys/kernel/sched_(bore|cass_override_vendor)|/proc/sys/walt/(sched_boost|input_boost/(input_boost_ms|sched_boost_on_input))|/sys/devices/system/cpu/cpufreq/policy[0-9]+/(scaling_(governor|min_freq|max_freq)|walt/hispeed_freq))$',
   ),
   'gpu': RegExp(
-    r'^/sys/class/kgsl/kgsl-3d0/(min_clock_mhz|max_clock_mhz|devfreq/governor|throttling)$',
+    r'^/sys/class/kgsl/kgsl-3d0/(min_clock_mhz|max_clock_mhz|devfreq/governor)$',
   ),
   'battery': RegExp(
     r'^/sys/class/qcom-battery/(night_charging|input_suspend)$',
@@ -145,7 +146,7 @@ final _editorPatterns = <String, RegExp>{
     r'^/sys/(class/backlight/panel0-backlight/brightness|devices/virtual/touch/touch_dev/gesture_double_tap_enabled)$',
   ),
   'system': RegExp(
-    r'^(/proc/sys/vm/(swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)|/sys/block/sd[a-z]+/queue/(scheduler|read_ahead_kb)|/proc/sys/net/ipv4/tcp_congestion_control|/sys/kernel/mm/lru_gen/enabled|/sys/module/sbalance/parameters/enabled|/sys/module/oom_protect/parameters/(apps|unkillable))$',
+    r'^(/proc/sys/vm/(swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)|/proc/sys/net/ipv4/tcp_congestion_control|/sys/kernel/mm/lru_gen/enabled|/sys/module/sbalance/parameters/enabled|/sys/module/oom_protect/parameters/(apps|unkillable))$',
   ),
 };
 
@@ -193,19 +194,25 @@ class EntryData {
     this.detail,
     this.tag, {
     this.rule,
+    this.alias,
     this.writable = false,
   });
   final String name, detail, tag;
   final ControlRule? rule;
+  final String? alias;
+  String get controlPath => alias ?? name;
+  String? get target => alias == null ? null : name;
+  String get displayPath => alias == null ? name : '$alias\n$name';
   final bool writable;
   bool get readable => ((int.tryParse(tag, radix: 8) ?? 0) & 0x124) != 0;
   SlabAction? get action =>
       writable && readable ? SlabAction.forPath(name) : null;
   bool get hasEditor =>
-      writable && readable && (rule != null || editorFor(name) != null);
+      writable && readable && (rule != null || editorFor(controlPath) != null);
   bool contains(String needle) =>
       needle.isEmpty ||
       name.toLowerCase().contains(needle) ||
+      (alias?.toLowerCase().contains(needle) ?? false) ||
       detail.toLowerCase().contains(needle) ||
       tag.toLowerCase().contains(needle) ||
       (rule != null &&
@@ -312,17 +319,34 @@ class KernelIndex {
         if (f.length == 3) list.add(EntryData(f[0], '${f[1]} B', '× ${f[2]}'));
         continue;
       }
-      if (f.length != 2 || !f[1].startsWith('/')) continue;
+      if ((f.length != 2 &&
+              !((dataset == Dataset.sys || dataset == Dataset.controls) &&
+                  f.length == 3)) ||
+          !f[1].startsWith('/')) {
+        continue;
+      }
       final mode = int.tryParse(f.first, radix: 8);
       if (mode == null) continue;
-      final node = f.last;
+      final node = f[1];
       final name = node.substring(node.lastIndexOf('/') + 1);
-      ControlRule? rule = exact[node];
+      // Only attach kernel-provided aliases from the same live scan.
+      // A pinned physical target is checked again before every read/write.
+      final alias =
+          f.length == 3 &&
+              node.startsWith('/sys/devices/') &&
+              (f[2].startsWith('/sys/class/') ||
+                  f[2].startsWith('/sys/block/')) &&
+              f[2].endsWith('/$name') &&
+              !f[2].split('/').skip(1).any(const {'', '.', '..'}.contains)
+          ? f[2]
+          : null;
+      final lookup = alias ?? node;
+      ControlRule? rule = exact[lookup];
       if (rule == null) {
         for (final possible in [dynamicRules[name], dynamicRules['*']]) {
           if (possible == null) continue;
           for (final candidate in possible) {
-            if (candidate.matches(node)) {
+            if (candidate.matches(lookup)) {
               rule = candidate;
               break;
             }
@@ -346,7 +370,14 @@ class KernelIndex {
         rule = null;
       }
       list.add(
-        EntryData(node, name, f.first, rule: rule, writable: mode & 0x92 != 0),
+        EntryData(
+          node,
+          name,
+          f.first,
+          alias: alias,
+          rule: rule,
+          writable: mode & 0x92 != 0,
+        ),
       );
     }
     list.sort((a, b) => a.name.compareTo(b.name));
@@ -393,6 +424,13 @@ Uint8List encodeReport(ReportInput input) {
     'partial': input.partial,
     'available': input.total,
     'exported': input.rows.length,
+    if (input.device &&
+        (input.dataset == Dataset.sys || input.dataset == Dataset.controls) &&
+        input.rows.any((e) => e.alias != null))
+      'aliases': {
+        for (final row in input.rows)
+          if (row.alias != null) row.name: row.alias!,
+      },
     'columns': paths
         ? [templates ? 'template' : 'path', templates ? 'group' : 'mode']
         : ['name', 'detail', 'tag'],

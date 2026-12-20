@@ -221,10 +221,14 @@ if [ -f "$app/toolkit.sh" ]; then
     # Read every visible registered control and verify the production parser.
     $b cp /tmp/qa-dump /tmp/qa-control-paths
     checked=0
-    while read -r mode path; do
+    while IFS=$(printf '\t') read -r mode path alias; do
         [ -n "$path" ] || continue
         echo "QA_READ $path"
-        explore read "$path" > /tmp/qa-dump
+        if [ -n "$alias" ]; then
+            explore read "$alias" "$path" > /tmp/qa-dump
+        else
+            explore read "$path" > /tmp/qa-dump
+        fi
         expect_line DC_STATUS=ok
         $b grep -q '^DC_VALUE=.' /tmp/qa-dump
         checked=$((checked+1))
@@ -310,6 +314,11 @@ if [ -f "$app/toolkit.sh" ]; then
         echo QA_SLAB_VALIDATE_DISABLED
     fi
     echo QA_SLAB_PASS
+    if [ -f /qa-ufs ]; then
+        stage_set ufs
+        ( . /qa-ufs )
+        echo QA_UFS_PASS
+    fi
     echo QA_EXPLORER_PASS
 
     # Overlay synthetic Android hardware only in this disposable guest.

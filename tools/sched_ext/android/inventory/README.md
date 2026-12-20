@@ -88,3 +88,10 @@ offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
 Use the controls scan to confirm its availability. Generic sysfs inventories
 only record metadata. The comparison tool follows this same distinction.
+
+Sysfs and controls exports can include a top-level `aliases` object mapping
+canonical paths in the exported rows to registered class or block paths.
+The row columns remain unchanged. The comparator checks the two paths, uses
+only the alias from the captured metadata for matching, and emits an alias
+column. It rejects conflicting aliases and mode changes across input files.
+No host symlinks or paths from an export are opened.

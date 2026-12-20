@@ -50,3 +50,11 @@ của máy khách. Bộ thử từ chối đường dẫn ngoài danh mục, tha
 yêu cầu dùng trình chỉnh giá trị để chạy lệnh. Với `validate`, bộ thử kiểm
 tra cả bước thăm dò lẫn thực thi. Tùy cờ gỡ lỗi của cache, kết quả phải là
 `QA_SLAB_VALIDATE_DISABLED` hoặc `QA_SLAB_VALIDATE_ACCEPTED`.
+
+Thêm `--ufs` nếu QEMU có thiết bị `ufs` và `ufs-lu`. Bộ thử tạo hai
+ổ ảo 256 MiB bằng `null-co`, không gắn ổ vật lý. Kernel cần có UFS PCI,
+SCSI và các bộ lập lịch BFQ, mq-deadline, Kyber, ADIOS. Bộ thử đối chiếu
+bí danh và đường dẫn trong cả hai lần quét, thử ghi nhầm đích, so sánh
+hai ổ khi đổi bộ lập lịch và kích thước đọc trước riêng của sdb, rồi đọc
+các mục nâng cao sau mỗi lần đổi bộ lập lịch. Xem `QA_UFS_ISOLATION_PASS`,
+`QA_UFS_READ` và `QA_UFS_PASS`.

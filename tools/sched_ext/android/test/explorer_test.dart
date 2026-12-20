@@ -61,13 +61,19 @@ class Demo extends Console {
   }
 
   @override
-  Future<String> readNode(String path) async => path.endsWith('_time_ms')
+  Future<String> readNode(String path, {String? target}) async =>
+      path.endsWith('_time_ms')
       ? '10000'
       : path.endsWith('/tcp_rmem')
       ? '4096 131072 6291456'
       : '1';
   @override
-  Future<String> changeNode(String path, String value, String previous) async {
+  Future<String> changeNode(
+    String path,
+    String value,
+    String previous, {
+    String? target,
+  }) async {
     changes.add([path, value, previous]);
     if (pendingWrite != null) return pendingWrite!.future;
     if (stale) throw const ExploreFailure('stale');
@@ -211,7 +217,11 @@ void main() {
               .replaceAll('#', '12')
               .replaceAll(
                 '/@/',
-                rule.path.contains('/bdi/') ? '/1:0/' : '/eth0/',
+                rule.path.contains('/bdi/')
+                    ? '/1:0/'
+                    : rule.path.startsWith('/sys/block/')
+                    ? '/sdb/'
+                    : '/eth0/',
               )
               .replaceAll('/**/', '/platform/device0/'),
         ),
@@ -237,6 +247,170 @@ void main() {
       expect(rule.accepts(''), false);
     }
   });
+
+  test(
+    'alias routing keeps physical inventory paths with verified editors',
+    () {
+      const alias = '/sys/block/sdb/queue/iostats';
+      const node = '/sys/devices/platform/ufs/block/sdb/queue/iostats';
+      const gpu = '/sys/class/kgsl/kgsl-3d0/min_clock_mhz';
+      const physical =
+          '/sys/devices/platform/adreno/kgsl/kgsl-3d0/min_clock_mhz';
+      final rows = KernelIndex.parseLive((
+        Dataset.sys,
+        '644\t$node\t$alias\n644\t$physical\t$gpu',
+        catalog.rules,
+      ));
+      final row = rows.singleWhere((e) => e.name == node);
+      expect(row.rule?.path, '/sys/block/@/queue/iostats');
+      expect(row.hasEditor, isTrue);
+      expect(row.contains(alias), isTrue);
+      expect(row.controlPath, alias);
+      expect(row.target, node);
+      final clock = rows.singleWhere((e) => e.name == physical);
+      expect(clock.hasEditor, isTrue);
+      expect(editorFor(clock.controlPath), 'gpu');
+      final report = jsonDecode(
+        utf8.decode(
+          encodeReport((
+            dataset: Dataset.sys,
+            revision: catalog.revision,
+            device: true,
+            partial: false,
+            total: 2,
+            rows: [row],
+          )),
+        ),
+      );
+      expect(report['aliases'], {node: alias});
+      expect(report['rows'], [
+        [node, '644'],
+      ]);
+      for (final bad in [
+        'sda1',
+        'sd',
+        'sdA',
+        'sdx/../sda',
+        'sdb/queue/other',
+      ]) {
+        expect(row.rule!.matches('/sys/block/$bad/queue/iostats'), false);
+      }
+      expect(row.rule!.matches('/sys/block/sdaa/queue/iostats'), true);
+      expect(editorFor('/sys/class/kgsl/kgsl-3d0/throttling'), isNull);
+    },
+  );
+
+  test('alias lookup is unavailable for offline rows and mismatched leaves', () {
+    const path = '/sys/devices/platform/ufs/block/sdb/queue/iostats';
+    final rows = KernelIndex.parseLive((
+      Dataset.sys,
+      '644\t$path\t/sys/block/sdb/queue/nomerges\n644\t$path\t/sys/block/sda/../sdb/queue/iostats',
+      catalog.rules,
+    ));
+    expect(rows.every((row) => row.alias == null && !row.hasEditor), true);
+    expect(
+      KernelIndex.parseLive((
+        Dataset.qemu,
+        '644\t$path\t/sys/block/sdb/queue/iostats',
+        catalog.rules,
+      )),
+      isEmpty,
+    );
+  });
+
+  testWidgets(
+    'physical sysfs rows pin the target on both read and confirmed write',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      const alias = '/sys/block/sdb/queue/nomerges';
+      const path = '/sys/devices/platform/ufs/block/sdb/queue/nomerges';
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$path\t$alias';
+      addTearDown(c.dispose);
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <List<String>>[];
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        return {
+          'error': '',
+          'data': {
+            'DC_STATUS': 'ok',
+            'DC_VALUE': args.first == 'read' ? '0' : '1',
+          },
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-sys')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining(alias));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        ['read', alias, path],
+      ]);
+      await tester.tap(find.text('1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(calls.length, 1);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(calls.last, ['write', alias, '1', '0', path]);
+    },
+  );
+
+  testWidgets(
+    'Controls pins the original disk and requests rescan after reassignment',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      const alias = '/sys/block/sdb/queue/scheduler';
+      const original = '/sys/devices/platform/ufs/block/sdb/queue/scheduler';
+      const replacement =
+          '/sys/devices/platform/different/block/sdb/queue/scheduler';
+      final c = ChannelConsole()
+        ..root = true
+        ..fixture = '644\t$original\t$alias';
+      addTearDown(c.dispose);
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <List<String>>[];
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        final args = List<String>.from(call.arguments['args'] as List);
+        calls.add(args);
+        if (args.first == 'write') {
+          return {'error': 'changed_target', 'data': {}};
+        }
+        return {
+          'error': '',
+          'data': {'DC_STATUS': 'ok', 'DC_VALUE': 'bfq'},
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining(alias));
+      await tester.pumpAndSettle();
+      expect(calls.single, ['read', alias, original]);
+      await tester.tap(find.text('kyber'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      c.fixture = '644\t$replacement\t$alias';
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(calls.last, ['write', alias, 'kyber', 'bfq', original]);
+      expect(find.textContaining('Thiết bị đã thay đổi'), findsOneWidget);
+      expect(find.text('Đọc lại'), findsNothing);
+      await tester.tap(find.text('Quét lại'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(replacement), findsOneWidget);
+      expect(calls.length, 2);
+    },
+  );
 
   test('interface families restrict names and default-only leaves', () {
     final accepted = [

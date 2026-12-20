@@ -20,14 +20,13 @@ EDITORS = {
         r'/sys/devices/system/cpu/cpufreq/policy[0-9]+/(?:scaling_(?:governor|min_freq|max_freq)|walt/hispeed_freq)',
     ),
     'gpu': (
-        r'/sys/class/kgsl/kgsl-3d0/(?:min_clock_mhz|max_clock_mhz|devfreq/governor|throttling)',
+        r'/sys/class/kgsl/kgsl-3d0/(?:min_clock_mhz|max_clock_mhz|devfreq/governor)',
     ),
     'battery': (r'/sys/class/qcom-battery/(?:night_charging|input_suspend)',),
     'display': (r'/sys/class/backlight/panel0-backlight/brightness',
                 r'/sys/devices/virtual/touch/touch_dev/gesture_double_tap_enabled'),
     'system': (
         r'/proc/sys/vm/(?:swappiness|vfs_cache_pressure|dirty_ratio|dirty_background_ratio)',
-        r'/sys/block/sd[a-z]+/queue/(?:scheduler|read_ahead_kb)',
         r'/proc/sys/net/ipv4/tcp_congestion_control',
         r'/sys/kernel/mm/lru_gen/enabled', r'/sys/module/sbalance/parameters/enabled',
         r'/sys/module/oom_protect/parameters/(?:apps|unkillable)',
@@ -64,6 +63,17 @@ def validate(report):
         if (not path.startswith(PREFIX[dataset]) or set(path.split('/')[1:]) & {'', '.', '..'}
                 or any(ord(ch) < 32 for ch in path) or not re.fullmatch('[0-7]{1,4}', mode)):
             raise ValueError('Malformed path or mode')
+    aliases = report.get('aliases', {})
+    if not isinstance(aliases, dict) or (aliases and dataset not in ('sys', 'controls')):
+        raise ValueError('Expected a sysfs alias map')
+    paths = {row[0] for row in rows}
+    for target, alias in aliases.items():
+        if (target not in paths or not target.startswith('/sys/devices/')
+                or not isinstance(alias, str) or not alias.startswith(('/sys/class/', '/sys/block/'))
+                or set(alias.split('/')[1:]) & {'', '.', '..'}
+                or any(ord(ch) < 32 for ch in alias)
+                or alias.split('/')[-1] != target.split('/')[-1]):
+            raise ValueError('Invalid sysfs alias')
     return dataset, rows, report['partial'] or report['available'] != len(rows)
 
 
@@ -77,6 +87,8 @@ def compare(reports):
             token = '@'
             if '/bdi/' in path:
                 expr = r'[0-9]+:[0-9]+'
+            elif path.startswith('/sys/block/'):
+                expr = r'sd[a-z]+'
             elif '/slab/' in path:
                 expr = r'[a-zA-Z0-9_.:@,+ -]+'
             else:
@@ -88,8 +100,12 @@ def compare(reports):
         patterns.append((re.compile(expr.join(map(re.escape, path.split(token)))), path))
     editors = [(re.compile(p), group) for group in EDITORS for p in EDITORS[group]]
     covered, nodes, datasets, partial = set(), {}, set(), set()
+    aliases, targets = {}, {}
     for report in reports:
         kind, rows, incomplete = validate(report)
+        for target, alias in report.get('aliases', {}).items():
+            if aliases.setdefault(target, alias) != alias or targets.setdefault(alias, target) != target:
+                raise ValueError('Conflicting sysfs alias')
         if incomplete:
             partial.add(kind)
         datasets.add(kind)
@@ -98,10 +114,19 @@ def compare(reports):
             if path in nodes and nodes[path][0] != mode:
                 raise ValueError(f'Conflicting modes for {path}')
             nodes.setdefault(path, (mode, set()))[1].add(kind)
+    # A controls export uses the alias, a sysfs export uses the canonical path.
+    # Merge only when this specific snapshot establishes their identity.
+    for alias, target in targets.items():
+        if alias in nodes:
+            mode, sources = nodes.pop(alias)
+            if nodes[target][0] != mode:
+                raise ValueError(f'Conflicting modes for {target}')
+            nodes[target][1].update(sources)
     results = []
     for path, (mode, sources) in sorted(nodes.items()):
-        key = path if path in rules else next((p for rx, p in patterns if rx.fullmatch(path)), None)
-        if '/@/' in path or '/**/' in path or '#' in path:
+        lookup = aliases.get(path, path)
+        key = lookup if lookup in rules else next((p for rx, p in patterns if rx.fullmatch(lookup)), None)
+        if '/@/' in lookup or '/**/' in lookup or '#' in lookup:
             key = None
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None
@@ -111,7 +136,7 @@ def compare(reports):
             parent = path.rsplit('/power/', 1)[0]
             if parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms'):
                 key = None
-        editor = next((group for rx, group in editors if rx.fullmatch(path)), '')
+        editor = next((group for rx, group in editors if rx.fullmatch(lookup)), '')
         group = origin = ''
         if key:
             covered.add(key)
@@ -132,7 +157,8 @@ def compare(reports):
             state = 'dedicated-editor'
         else:
             state = 'metadata-only'
-        results.append((path, mode, state, group or editor, key or '', origin, ','.join(sorted(sources))))
+        results.append((path, mode, state, group or editor, key or '', origin,
+                        aliases.get(path, ''), ','.join(sorted(sources))))
     summary = {'paths': len(results), 'by_status': dict(Counter(r[2] for r in results)),
                'datasets': sorted(datasets), 'partial_or_filtered': sorted(partial),
                'missing_datasets': sorted(PREFIX.keys() - datasets),
@@ -153,7 +179,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     with (args.out / 'paths.tsv').open('w', newline='', encoding='utf-8') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
-        writer.writerow(('path', 'mode', 'status', 'group', 'template', 'source', 'datasets'))
+        writer.writerow(('path', 'mode', 'status', 'group', 'template', 'source', 'alias', 'datasets'))
         writer.writerows(rows)
     (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
     print({k: v for k, v in summary.items() if k != 'unobserved_templates'})

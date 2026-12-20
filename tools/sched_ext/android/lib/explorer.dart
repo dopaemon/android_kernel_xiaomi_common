@@ -628,7 +628,9 @@ class _ExplorerState extends State<KernelExplorer> {
                           rule?.name(c.vi) ??
                           row.action?.title(c.vi) ??
                           (selected.paths ? row.detail : row.name);
-                      final detail = selected.paths ? row.name : row.detail;
+                      final detail = selected.paths
+                          ? row.displayPath
+                          : row.detail;
                       final enabled =
                           device &&
                           (row.hasEditor || row.action != null) &&
@@ -852,7 +854,7 @@ class _ExplorerState extends State<KernelExplorer> {
       return;
     }
     if (device && c.root && row.hasEditor && r == null) {
-      final target = editorFor(row.name);
+      final target = editorFor(row.controlPath);
       if (target != null) {
         Navigator.pop(context, target);
         return;
@@ -860,7 +862,7 @@ class _ExplorerState extends State<KernelExplorer> {
     }
     if (!device || r == null || !c.root || !row.readable) {
       final details = [
-        row.name,
+        row.displayPath,
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[r.spec, r.source],
@@ -870,10 +872,10 @@ class _ExplorerState extends State<KernelExplorer> {
             !row.hasEditor &&
             action == null)
           metadataReason(row),
-        if (selected == Dataset.qemu && editorFor(row.name) != null)
+        if (selected == Dataset.qemu && editorFor(row.controlPath) != null)
           l(
-            'Trang điều chỉnh trên máy thật · ${groupName(editorFor(row.name)!)}',
-            'Device editor · ${groupName(editorFor(row.name)!)}',
+            'Trang điều chỉnh trên máy thật · ${groupName(editorFor(row.controlPath)!)}',
+            'Device editor · ${groupName(editorFor(row.controlPath)!)}',
           ),
         if (selected == Dataset.qemu && action != null)
           l(
@@ -899,13 +901,13 @@ class _ExplorerState extends State<KernelExplorer> {
       );
       return;
     }
-    await showModalBottomSheet<void>(
+    final rescan = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (ctx) => _NodeSheet(c, row),
     );
-    if (mounted && !c.root) load();
+    if (mounted && (!c.root || rescan == true)) load();
   }
 }
 
@@ -931,6 +933,10 @@ String problem(Console c, String code) {
     'write' => l(
       'Driver từ chối ghi. Kiểm tra lại giá trị.',
       'The driver rejected this write. Read the current value again.',
+    ),
+    'changed_target' => l(
+      'Thiết bị đã thay đổi. Quét lại rồi chọn đúng thiết bị.',
+      'Device changed. Rescan and select the device again.',
     ),
     'stale' => l(
       'Giá trị đã thay đổi. Đọc lại trước khi chỉnh.',
@@ -974,6 +980,7 @@ class _NodeState extends State<_NodeSheet> {
   Console get c => widget.c;
   String l(String vi, String en) => c.l(vi, en);
   String? before;
+  bool changedTarget = false;
   bool loading = true;
   String? error;
   @override
@@ -1000,12 +1007,16 @@ class _NodeState extends State<_NodeSheet> {
     try {
       await owner.whenIdle();
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final value = await owner.readNode(widget.row.name);
+      final value = await owner.readNode(
+        widget.row.controlPath,
+        target: widget.row.target,
+      );
       if (mounted) {
         before = value;
         input.text = value;
       }
     } catch (e) {
+      changedTarget = e.toString() == 'changed_target';
       error = problem(owner, e.toString());
     }
     if (mounted) setState(() => loading = false);
@@ -1020,6 +1031,11 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
+          )
+        : rule.path.endsWith('/queue/scheduler')
+        ? l(
+            'Chỉ đổi ổ đang chọn. Việc đổi bộ lập lịch có thể đặt lại tham số I/O của ổ.',
+            'Only this disk changes. Switching schedulers may reset its I/O settings.',
           )
         : rule.path.startsWith('/proc/sys/kernel/sched_util_clamp_')
         ? l(
@@ -1072,7 +1088,7 @@ class _NodeState extends State<_NodeSheet> {
       context,
       c,
       rule.name(c.vi),
-      '${widget.row.name}\n\n$old → $next ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
+      '${widget.row.displayPath}\n\n$old → $next ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
     );
     if (!mounted || !accepted || ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -1083,7 +1099,12 @@ class _NodeState extends State<_NodeSheet> {
     final unit = rule.unit;
     setState(() => loading = true);
     try {
-      final value = await owner.changeNode(widget.row.name, next, old);
+      final value = await owner.changeNode(
+        widget.row.controlPath,
+        next,
+        old,
+        target: widget.row.target,
+      );
       owner.feedback?.call('', '$name · $value $unit');
       if (mounted && route.isCurrent) Navigator.pop(context);
     } catch (e) {
@@ -1095,6 +1116,7 @@ class _NodeState extends State<_NodeSheet> {
       setState(() {
         before = null;
         loading = false;
+        changedTarget = e.toString() == 'changed_target';
         error = message;
       });
     }
@@ -1120,7 +1142,7 @@ class _NodeState extends State<_NodeSheet> {
             Text(rule.name(c.vi), style: strong(22)),
             const SizedBox(height: 10),
             SelectableText(
-              widget.row.name,
+              widget.row.displayPath,
               style: TextStyle(color: context.dim),
             ),
             Note(rule.source),
@@ -1129,8 +1151,14 @@ class _NodeState extends State<_NodeSheet> {
             else if (error != null) ...[
               Note(error!),
               OutlinedButton(
-                onPressed: read,
-                child: Text(l('Đọc lại', 'Reload')),
+                onPressed: changedTarget
+                    ? () => Navigator.pop(context, true)
+                    : read,
+                child: Text(
+                  changedTarget
+                      ? l('Quét lại', 'Rescan')
+                      : l('Đọc lại', 'Reload'),
+                ),
               ),
             ] else ...[
               Text(

@@ -84,7 +84,27 @@ class _Tuning {
       help,
       cur,
       {for (final s in values) s: '$s$unit'},
-      (value) => write(path, value),
+      (value) async {
+        if (path.startsWith('/sys/block/sd*/') &&
+            !await confirm(
+              context,
+              c,
+              t(label),
+              l(
+                'Áp dụng $value$unit cho tất cả ổ sd*. Mở Khám phá kernel để chỉnh riêng từng ổ.',
+                'Apply $value$unit to all sd* disks. Open Kernel explorer to change one disk.',
+              ),
+            )) {
+          return;
+        }
+        await write(path, value);
+      },
+      hint: path.startsWith('/sys/block/sd*/')
+          ? l(
+              'Tất cả ổ sd* · hiển thị ổ đầu tiên',
+              'All sd* disks · showing the first',
+            )
+          : null,
       value: '$cur$unit',
     );
   }
@@ -306,7 +326,15 @@ class _Tuning {
   List<Widget> gpu() {
     const path = '/sys/class/kgsl/kgsl-3d0';
     final controls = [
-      if (c.has('gpu.gov'))
+      if (c.has('gpu.gov') &&
+          (c.words(d('gpu.govs')).length < 2 ||
+              d('gpu.gov') == 'msm-adreno-tz'))
+        Entry(
+          t('gov'),
+          value: d('gpu.gov'),
+          hint: l('Driver cố định', 'Fixed by driver'),
+        )
+      else if (c.has('gpu.gov'))
         select(
           'gov',
           'gpugov',
@@ -324,7 +352,10 @@ class _Tuning {
             'gpu.freqs',
             scale: 1,
           ),
-      if (c.has('gpu.throttle'))
+      if (c.has('gpu.throttle') &&
+          RegExp(
+            r'(^|[^0-9])540([vV][0-9]+)?($|[^0-9])',
+          ).hasMatch(d('gpu.model')))
         flag(t('throttle'), 'throttle', 'gpu.throttle', '$path/throttling'),
     ];
     if (controls.isEmpty && !c.has('gpu.model') && !c.has('gpu.clk')) {

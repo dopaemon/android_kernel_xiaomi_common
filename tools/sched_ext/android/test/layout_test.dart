@@ -14,8 +14,10 @@ void main() {
   ).readAsStringSync();
   final commands = <String>[];
   var mode = 'off';
+  var gpuModel = 'Adreno 730';
   setUp(() {
     commands.clear();
+    gpuModel = 'Adreno 730';
     mode = 'off';
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
@@ -53,7 +55,9 @@ void main() {
               'cpu.0.cpus': '0 1 2 3',
               'cpu.0.gov': 'schedutil',
               'cpu.0.govs': 'schedutil performance',
-              'gpu.model': 'Adreno 730',
+              'gpu.model': gpuModel,
+              'gpu.gov': 'msm-adreno-tz',
+              'gpu.govs': 'msm-adreno-tz',
               'gpu.max': '800',
               'gpu.throttle': '1',
               'display.force': '0',
@@ -110,6 +114,10 @@ void main() {
         ]) {
           await c.go(id);
           await tester.pumpAndSettle();
+          if (id == 'gpu') {
+            expect(find.text('Driver cố định'), findsOneWidget);
+            expect(find.text(c.t('throttle')), findsNothing);
+          }
           if (id != 'home') {
             expect(
               tester.getCenter(find.byKey(const Key('page-title'))).dx,
@@ -129,6 +137,19 @@ void main() {
       },
     );
   }
+  testWidgets('the Adreno540v2 fallback retains the A540-only toggle', (
+    tester,
+  ) async {
+    gpuModel = 'Adreno540v2';
+    final c = Console();
+    await tester.pumpWidget(Toolkit(console: c));
+    await tester.pumpAndSettle();
+    await c.refresh(connect: true);
+    await c.go('gpu');
+    await tester.pumpAndSettle();
+    expect(find.text(c.t('throttle')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('selecting a scheduler does not apply it until requested', (
     tester,
   ) async {

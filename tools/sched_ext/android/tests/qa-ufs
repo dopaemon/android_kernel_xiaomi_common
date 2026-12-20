@@ -1,0 +1,74 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Sourced only by the disposable QA guest. Never address host storage.
+[ -f /qa-ufs ] && [ -f /qa-init ] || exit 1
+tab=$(printf '\t')
+explore scan sys > /tmp/qa-dump
+expect_line DC_STATUS=ok
+for disk in sda sdb; do
+    for entry in nomerges scheduler read_ahead_kb; do
+        alias="/sys/block/$disk/queue/$entry"
+        real=$($b readlink -f "$alias")
+        $b grep -Fq "$tab$real$tab$alias" /tmp/qa-dump
+    done
+done
+for disk in sda sdb; do
+    alias="/sys/block/$disk/queue/nomerges"
+    real=$($b readlink -f "$alias")
+    saved=$($b cat "$real")
+    alternate=1
+    if [ "$saved" = 1 ]; then alternate=2; fi
+    if explore write "$alias" "$alternate" "$saved" /sys/devices/wrong >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=changed_target
+    if explore write "$alias" "$alternate" "$saved" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=changed_target
+    test "$($b cat "$real")" = "$saved"
+    explore write "$alias" "$alternate" "$saved" "$real" >/tmp/qa-dump
+    expect_line "DC_VALUE=$alternate"
+    test "$($b cat "$real")" = "$alternate"
+    explore write "$alias" "$saved" "$alternate" "$real" >/tmp/qa-dump
+    expect_line "DC_VALUE=$saved"
+    test "$($b cat "$real")" = "$saved"
+done
+for bad in /sys/block/sda1/queue/nomerges /sys/block/sd/queue/nomerges /sys/block/sdA/queue/nomerges /sys/block/sda/queue/rotational; do
+    if explore read "$bad" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+done
+# Give each disk a different value. Changing sdb must leave sda alone.
+echo 256 > /sys/block/sda/queue/read_ahead_kb
+echo 128 > /sys/block/sdb/queue/read_ahead_kb
+alias=/sys/block/sdb/queue/read_ahead_kb
+real=$($b readlink -f "$alias")
+explore write "$alias" 512 128 "$real" > /tmp/qa-dump
+expect_line DC_VALUE=512
+test "$($b cat /sys/block/sda/queue/read_ahead_kb)" = 256
+explore write "$alias" 128 512 "$real" > /tmp/qa-dump
+expect_line DC_VALUE=128
+echo bfq > /sys/block/sda/queue/scheduler
+echo kyber > /sys/block/sdb/queue/scheduler
+alias=/sys/block/sdb/queue/scheduler
+real=$($b readlink -f "$alias")
+explore write "$alias" none kyber "$real" > /tmp/qa-dump
+expect_line DC_VALUE=none
+$b grep -Fq '[bfq]' /sys/block/sda/queue/scheduler
+explore write "$alias" kyber none "$real" > /tmp/qa-dump
+expect_line DC_VALUE=kyber
+echo QA_UFS_ISOLATION_PASS
+for scheduler in bfq mq-deadline kyber adios none; do
+    for disk in sda sdb; do
+        echo "$scheduler" > "/sys/block/$disk/queue/scheduler"
+        $b grep -Fq "[$scheduler]" "/sys/block/$disk/queue/scheduler"
+    done
+    explore scan controls > /tmp/qa-dump
+    expect_line DC_STATUS=ok
+    $b grep -E '/sys/block/sd[ab]/queue/' /tmp/qa-dump > /tmp/ufs-list
+    for disk in sda sdb; do
+        $b grep -Fq "/sys/block/$disk/queue/nomerges" /tmp/ufs-list
+    done
+    while IFS="$tab" read -r mode real path; do
+        test "$real" = "$($b readlink -f "$path")"
+        explore read "$path" "$real" > /tmp/qa-dump
+        expect_line DC_STATUS=ok
+        echo "QA_UFS_READ $scheduler $path"
+    done < /tmp/ufs-list
+done

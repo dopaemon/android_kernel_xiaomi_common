@@ -1,16 +1,16 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **454 mẫu đường dẫn** thuộc 10 nhóm. Có 335 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 31 mẫu dùng `@` cho tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **464 mẫu đường dẫn** thuộc 10 nhóm. Có 312 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 64 mẫu dùng `@` cho tên ổ SCSI, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
 | CPU | 89 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
-| GPU | 6 | Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
+| GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 83 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 102 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Lưu trữ | 104 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 113 | IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
@@ -82,7 +82,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 454 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 464 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -95,3 +95,27 @@ lệnh trên cache đã chọn. Không tự chạy khi khởi động và không
 
 Cả hai thao tác có thể gây khựng trong lúc xử lý. Ảnh chụp ngoại tuyến chỉ
 cho biết tệp nào đã xuất hiện trên QEMU và không cho chạy lệnh.
+
+## Ổ lưu trữ và bí danh sysfs
+
+Mẫu `/sys/block/@/queue/` chỉ nhận tên ổ gồm `sd` và một hay nhiều
+chữ cái thường, chẳng hạn `sda`, `sdb` hoặc `sdaa`. Không nhận tên phân
+vùng. Mỗi lần chỉnh chỉ ghi một ổ. Chuyển bộ lập lịch có thể đặt lại
+tham số của ổ đó. Chọn quét lại sau khi đổi bộ lập lịch. Mục Hệ thống
+vẫn có thiết lập chung riêng biệt cho tất cả ổ `sd*`.
+
+Trình quét kiểm tra đích của các bí danh đã đăng ký trong `/sys/block`
+và `/sys/class`. Trình chỉnh nâng cao so sánh đường dẫn thực trước khi
+đọc và ghi, rồi kiểm tra giá trị cũ trước khi ghi. Việc kiểm tra đường dẫn
+không nhận diện được thiết bị khác tái sử dụng chính xác cùng đường dẫn.
+Quét lại khi cắm hoặc rút thiết bị.
+
+## Adreno trên mayfly
+
+Tám mẫu bổ sung gồm bốn tham số hàng đợi, một cờ yêu cầu mức L3 và ba
+mức DCVS của KGSL. Tham khảo [adreno_dispatch.c](../../../vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_dispatch.c#L2627)
+và [adreno_sysfs.c](../../../vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c#L557).
+DCVS dùng các mức 0x0 đến 0x3. Đọc lại chỉ xác nhận mức driver đã lưu.
+Firmware có thể từ chối. Các module đồ họa ngoài cây không có trong danh
+sách module tham chiếu nên cần đối chiếu lại trên ROM. Nút throttling
+trong driver này chỉ có tác dụng trên Adreno 540.

@@ -418,12 +418,17 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<String> readNode(String path) async {
-    final r = await _explore(['read', path]);
+  Future<String> readNode(String path, {String? target}) async {
+    final r = await _explore(['read', path, ?target]);
     return r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
   }
 
-  Future<String> changeNode(String path, String value, String previous) async {
+  Future<String> changeNode(
+    String path,
+    String value,
+    String previous, {
+    String? target,
+  }) async {
     final rules = (await loadIndex()).rules;
     if (!rules.any(
       (rule) =>
@@ -431,7 +436,7 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     )) {
       throw const ExploreFailure('invalid');
     }
-    final r = await _explore(['write', path, value, previous]);
+    final r = await _explore(['write', path, value, previous, ?target]);
     if (r.data['DC_VALUE'] != value) throw const ExploreFailure('verify');
     return value;
   }
