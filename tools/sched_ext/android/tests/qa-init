@@ -218,6 +218,19 @@ if [ -f "$app/toolkit.sh" ]; then
             sysctl|controls) $b grep -q '/proc/sys/kernel/sched_burst_smoothness$' /tmp/qa-dump ;;
         esac
     done
+    # Read every visible registered control and verify the production parser.
+    $b cp /tmp/qa-dump /tmp/qa-control-paths
+    checked=0
+    while read -r mode path; do
+        [ -n "$path" ] || continue
+        echo "QA_READ $path"
+        explore read "$path" > /tmp/qa-dump
+        expect_line DC_STATUS=ok
+        $b grep -q '^DC_VALUE=.' /tmp/qa-dump
+        checked=$((checked+1))
+    done < /tmp/qa-control-paths
+    test "$checked" -gt 0
+    echo "QA_READ_COUNT $checked"
     node=/proc/sys/kernel/sched_burst_smoothness
     saved=$($b cat "$node")
     alternate=1

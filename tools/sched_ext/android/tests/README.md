@@ -18,7 +18,7 @@ python3 tests/run.py /path/DoraCore.apk --image /path/Image \
 Bộ thử xác minh chữ ký APK, biên dịch `work.c`, tạo initramfs tạm rồi chạy
 các script và chương trình SCX trích từ APK trong máy ảo không có mạng.
 Khi thành công, lệnh trả mã 0 và in `QA_ALL_PASS`. Dùng `--scx-only` để
-bỏ qua Toolkit hoặc `--timeout 300` nếu máy chậm.
+bỏ qua Toolkit hoặc `--timeout 420` nếu máy chậm.
 
 Các bài thử kiểm tra BORE mặc định, ba chế độ SCX, chuyển chế độ và bảo vệ
 scheduler do tiến trình khác bật. Toolkit đọc sáu nhóm dữ liệu và nhận diện
@@ -34,6 +34,8 @@ Cần thử riêng giao diện, quyền root Android, khởi động lại và t
 trên điện thoại thật.
 
 Bản 4.0 còn trích `explorer.sh` và `controls.tsv` từ APK. Trước khi mô phỏng
-phần cứng, bộ thử quét sáu nhóm dữ liệu trên kernel khách. Nó thử ghi một
+phần cứng, bộ thử quét sáu nhóm dữ liệu trên kernel khách. Nó đọc từng mục
+trong danh mục nâng cao xuất hiện trên máy khách và kiểm tra phản hồi.
+Số mục đọc thành công được in ở dòng `QA_READ_COUNT`. Bộ thử ghi một
 giá trị BORE hợp lệ, đọc lại và khôi phục giá trị cũ. Các trường hợp giá trị
 ngoài giới hạn, giá trị đã thay đổi và đường dẫn ngoài danh mục phải bị từ chối.

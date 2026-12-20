@@ -124,7 +124,7 @@ class _ExplorerState extends State<KernelExplorer> {
     'memory' => l('Bộ nhớ', 'Memory'),
     'network' => c.t('network'),
     'battery' => c.t('battery'),
-    'input' => l('Cảm ứng', 'Input'),
+    'input' => l('Thiết bị nhập', 'Input'),
     'display' => c.t('display'),
     'system' => c.t('system'),
     'game' => l('Trò chơi', 'Gaming'),

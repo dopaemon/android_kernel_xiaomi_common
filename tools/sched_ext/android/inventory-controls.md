@@ -1,20 +1,20 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **213 mẫu đường dẫn** thuộc 10 nhóm. Có 181 đường dẫn cố định và 32 mẫu chứa một dấu `#` đại diện cho một hoặc nhiều chữ số. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **236 mẫu đường dẫn** thuộc 10 nhóm. Có 204 đường dẫn cố định và 32 mẫu chứa một dấu `#` đại diện cho một hoặc nhiều chữ số. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
-| CPU | 48 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
+| CPU | 49 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 3 | Bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 7 | Oplus Game Opt, ngưỡng FPS và tăng tốc tác vụ nặng |
-| Bộ nhớ | 63 | DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Bộ nhớ | 70 | kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 32 | UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 40 | Bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Mạng | 42 | TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 1 | Chu kỳ đo FPS của SDE |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
-| Cảm ứng | 2 | Xiaomi, chạm một lần và tăng tần số lấy mẫu |
+| Thiết bị nhập | 15 | Xiaomi, USB HID, Wacom, tay cầm và bàn phím Apple |
 | Hệ thống | 16 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
@@ -35,5 +35,7 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 
 - **Qualcomm DCVS.** Hai nút Waipio được khai báo tại [waipio.dtsi](../../../arch/arm64/boot/dts/vendor/qcom/waipio.dtsi#L2956). Tên thiết bị gồm địa chỉ và tên nút theo [of_device_make_bus_id](../../../drivers/of/device.c#L336). Driver [DCVS](../../../drivers/soc/qcom/dcvs/dcvs.c#L711) tạo nhóm dưới CPU và [BWMON](../../../drivers/soc/qcom/dcvs/bwmon.c#L2219) tạo thư mục theo tên thiết bị. Có 16 tham số cho DDR và 16 cho LLCC. Không đặt xung hay điện áp trực tiếp. Khoảng lấy mẫu phải nhỏ hơn hoặc bằng cửa sổ đo. Nếu cần hoàn tác cả hai, hãy khôi phục khoảng lấy mẫu trước khi thu nhỏ cửa sổ.
 - **Xiaomi.** Các nút `power_save` và `balance_mode` lưu giá trị gợi ý cho phần mềm quản lý điện năng. Driver không định nghĩa hiệu ứng riêng cho từng ROM. Giá trị ban đầu của hai mục `power_save` là `-1`. Không điều chỉnh giới hạn sáng theo nhiệt độ, giả lập nhiệt độ hay ép HBM.
-- **Oplus.** Các giới hạn chờ khóa mutex và rwsem dùng nano giây. Tham số Binder nằm trong module `binder_sched`. Nút `sched_assist_enabled` trả về chuỗi có tiền tố nên không có trong danh mục. Tại [early_detect.c](../../../drivers/soc/oplus/game_opt/early_detect.c#L315), ghi 0 vào FPS mục tiêu không khôi phục độ dài khung hình, nên app chỉ cho đổi khi giá trị hiện hành là một mức FPS hợp lệ.
+- **Oplus.** Các giới hạn chờ khóa mutex và rwsem dùng nano giây. Tham số Binder nằm trong module `binder_sched`. Nút `sched_assist_enabled` trả về chuỗi có tiền tố `enabled=`. Trình đọc xử lý riêng định dạng của nút này trước khi đối chiếu. Tại [early_detect.c](../../../drivers/soc/oplus/game_opt/early_detect.c#L315), ghi 0 vào FPS mục tiêu không khôi phục độ dài khung hình, nên app chỉ cho đổi khi giá trị hiện hành là một mức FPS hợp lệ.
 - **Rung và cảm ứng.** Không ghi vào [primitive_duration](../../../drivers/input/misc/qcom-hv-haptics.c#L6096) vì driver nhận mã hiệu ứng nhưng trả về thời lượng. Các nút chạy hiệu ứng, hiệu chuẩn, tăng điện áp, giá trị gain thô và mặt nạ cử chỉ nhiều trường đều bị loại. Giữ hai điều khiển Xiaomi có giá trị 0 hoặc 1.
+- **Thiết bị nhập.** Chu kỳ thăm dò của USB HID chỉ có hiệu lực khi khởi tạo thiết bị. Giá trị 0 dùng mặc định của thiết bị. Khi thay đổi, có thể cần cắm lại chuột, bàn phím hoặc tay cầm.
+- **Bộ nhớ.** `kcompressd` có độ dài hàng đợi từ 0 đến 256, trong đó 0 tắt việc chuyển nén swap sang luồng nền. Các ngưỡng bảo vệ trang giới hạn từ 0 đến 20% trong ứng dụng vì ngưỡng quá cao dễ làm hệ thống thiếu bộ nhớ.

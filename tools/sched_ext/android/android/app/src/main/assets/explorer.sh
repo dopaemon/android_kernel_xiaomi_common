@@ -13,7 +13,7 @@ in_scope() {
         *[!A-Za-z0-9_./:@,+#-]*|*//*|*/./*|*/../*|*/.|*/..|*/|/sys/kernel/debug/*|\
         /sys/kernel/tracing/*|/sys/fs/bpf/*) return 1 ;;
         /sys/*|/proc/sys/*|/proc/game_opt/*|/proc/oplus_io_priority/*|\
-        /proc/oplus_resctrl/*|/proc/ufs_feature/*) return 0 ;;
+        /proc/oplus_resctrl/*|/proc/ufs_feature/*|/proc/oplus_scheduler/sched_assist/sched_assist_enabled) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -176,6 +176,9 @@ valid() {
 current() {
     value=$(head -c 256 "$path") || fail unavailable
     [ "${#value}" -lt 256 ] || fail invalid
+    if [ "$path" = /proc/oplus_scheduler/sched_assist/sched_assist_enabled ]; then
+        case "$value" in enabled=*) value=${value#enabled=} ;; *) fail invalid ;; esac
+    fi
     case "$value" in
         *'['*']'*) value=${value#*'['}; value=${value%%']'*} ;;
     esac

@@ -211,3 +211,26 @@
 /sys/module/binder_sched/parameters/binder_set_last_async_ux	system	Oplus previous asynchronous Binder UX hint	Oplus · Gợi ý UX cho lần gọi Binder bất đồng bộ trước	0|1	-	drivers/android/oplus_binder/binder_sched.c:2558
 /sys/module/binder_sched/parameters/binder_set_async_ux_after_pending	system	Oplus Binder UX after pending work	Oplus · Ưu tiên UX sau khi xử lý hàng đợi Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2559
 /sys/module/binder_sched/parameters/binder_allow_accumulate_ux	system	Oplus cumulative Binder UX priority	Oplus · Cộng dồn ưu tiên UX của Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2560
+/proc/sys/vm/kcompressd	memory	Swap compression queue depth	Độ dài hàng đợi nén swap	0:256	-	mm/page_io.c:215
+/proc/sys/vm/workingset_protection	memory	Protect active memory	Bảo vệ tập trang đang dùng	0|1	-	kernel/sysctl.c:2238
+/proc/sys/vm/anon_min_ratio	memory	Minimum anonymous memory	Tỷ lệ trang ẩn danh tối thiểu	0:20	%	kernel/sysctl.c:2245
+/proc/sys/vm/clean_low_ratio	memory	Soft clean page threshold	Ngưỡng mềm của trang sạch	0:20	%	kernel/sysctl.c:2254
+/proc/sys/vm/clean_min_ratio	memory	Minimum clean pages	Tỷ lệ trang sạch tối thiểu	0:20	%	kernel/sysctl.c:2263
+/sys/kernel/mm/transparent_hugepage/enabled	memory	Default THP policy	Chính sách THP mặc định	always|madvise|never	-	mm/huge_memory.c:342
+/sys/kernel/mm/transparent_hugepage/shmem_enabled	memory	Shared memory THP policy	THP cho bộ nhớ chia sẻ	always|within_size|advise|never	-	mm/shmem.c:4788
+/proc/oplus_scheduler/sched_assist/sched_assist_enabled	cpu	Oplus scheduler assist	Oplus · Hỗ trợ lập lịch	0|1	-	kernel/oplus_ux/ux_sysfs.c:772
+/sys/module/tcp_brutal/parameters/default_rate	network	TCP Brutal pacing rate	TCP Brutal · Tốc độ truyền mặc định	62500:125000000	B/s	net/ipv4/tcp_brutal.c:360
+/sys/module/tcp_brutal/parameters/default_cwnd_gain	network	TCP Brutal congestion window gain	TCP Brutal · Hệ số cửa sổ tắc nghẽn	5:80	×0.1	net/ipv4/tcp_brutal.c:361
+/sys/module/usbhid/parameters/mousepoll	input	USB mouse polling interval	Chu kỳ thăm dò chuột USB	0:16	-	drivers/hid/usbhid/hid-core.c:49
+/sys/module/usbhid/parameters/jspoll	input	USB joystick polling interval	Chu kỳ thăm dò cần điều khiển USB	0:16	-	drivers/hid/usbhid/hid-core.c:53
+/sys/module/usbhid/parameters/kbpoll	input	USB keyboard polling interval	Chu kỳ thăm dò bàn phím USB	0:16	-	drivers/hid/usbhid/hid-core.c:57
+/sys/module/usbhid/parameters/ignoreled	input	USB autosuspend while LEDs are lit	Cho phép USB ngủ khi đèn LED sáng	0|1	-	drivers/hid/usbhid/hid-core.c:61
+/sys/module/hid_apple/parameters/fnmode	input	Apple function key mode	Apple · Chế độ phím Fn	0|1|2|3	-	drivers/hid/hid-apple.c:48
+/sys/module/hid_apple/parameters/iso_layout	input	Apple ISO keyboard layout	Apple · Bố cục bàn phím ISO	-1|0|1	-	drivers/hid/hid-apple.c:53
+/sys/module/hid_apple/parameters/swap_opt_cmd	input	Apple swap Option and Command	Apple · Đổi phím Option và Command	0|1|2	-	drivers/hid/hid-apple.c:58
+/sys/module/hid_apple/parameters/swap_ctrl_cmd	input	Apple swap Control and Command	Apple · Đổi phím Control và Command	0|1	-	drivers/hid/hid-apple.c:64
+/sys/module/hid_apple/parameters/swap_fn_leftctrl	input	Apple swap Fn and left Control	Apple · Đổi phím Fn và Control trái	0|1	-	drivers/hid/hid-apple.c:70
+/sys/module/hid_steam/parameters/lizard_mode	input	Steam gamepad mouse emulation	Tay cầm Steam · Mô phỏng chuột và bàn phím	Y|N	-	drivers/hid/hid-steam.c:1865
+/sys/module/hid_wiimote/parameters/dpad_as_analog	input	Wii remote analog D-pad	Wii Remote · Dùng D-pad làm cần analog	Y|N	-	drivers/hid/hid-wiimote-core.c:1878
+/sys/module/xpad/parameters/auto_poweroff	input	Xbox automatic controller power-off	Tự tắt tay cầm Xbox	Y|N	-	drivers/input/joystick/xpad.c:121
+/sys/module/wacom/parameters/touch_arbitration	input	Wacom pen and touch arbitration	Wacom · Ưu tiên bút khi chạm	Y|N	-	drivers/hid/wacom_wac.c:30
