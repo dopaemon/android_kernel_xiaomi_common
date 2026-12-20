@@ -97,7 +97,7 @@ class ControlRule {
   List<String> get fields => spec.split(',');
 
   bool accepts(String value) {
-    if (value.length > 64) return false;
+    if (value.length > (vector ? 87 : 64)) return false;
     if (vector) {
       final parts = value.split(' ');
       final bounds = fields;

@@ -367,7 +367,11 @@ slab_action() {
 # Restrict MAX/n to divisors that round-trip through the UKSM ratio scale.
 valid_vector() {
     case "$1" in ''|*[!0-9MAX/\ ]*) return 1 ;; esac
-    awk -v v="$1" -v fields="$spec" 'BEGIN {
+    case "$path" in
+        /proc/sys/net/ipv4/tcp_rmem|/proc/sys/net/ipv4/tcp_wmem) ordered=1 ;;
+        *) ordered=0 ;;
+    esac
+    awk -v v="$1" -v fields="$spec" -v ordered="$ordered" 'BEGIN {
         count=split(fields,r,",")
         if (split(v,a," ")!=count) exit 1
         for (i=1;i<=count;i++) {
@@ -376,9 +380,9 @@ valid_vector() {
                 if (a[i] ~ /^MAX\/(1|2|4|5|10)$/) continue
                 if (a[i] !~ /^[1-9][0-9]*$/ || a[i]+0 > 1000) exit 1
             } else {
-                if (a[i] !~ /^[1-9][0-9]*$/ || split(r[i],b,":")!=2 ||
+                if (a[i] !~ /^(0|[1-9][0-9]*)$/ || length(a[i])>10 || split(r[i],b,":")!=2 ||
                     a[i]+0 < b[1]+0 || a[i]+0 > b[2]+0) exit 1
-                if (count==3 && i>1 && a[i]+0 < a[i-1]+0) exit 1
+                if (ordered && i>1 && a[i]+0 < a[i-1]+0) exit 1
             }
         }
         exit !(v==canonical)
@@ -388,8 +392,9 @@ valid_vector() {
 # Check integer syntax before numeric conversion. Avoid mksh signed 32-bit
 # wraparound and awk automatic string coercion for enum tokens.
 valid() {
+    # Eight 10-digit nanosecond values and seven separators fit in 87 bytes.
+    case "$spec" in *,*) [ "${#1}" -le 87 ] && valid_vector "$1"; return ;; esac
     [ "${#1}" -le 64 ] || return 1
-    case "$spec" in *,*) valid_vector "$1"; return ;; esac
     case "$1" in ''|*[!a-zA-Z0-9_.+-]*) return 1 ;; esac
     case "$spec" in
         *:*) awk -v v="$1" -v range="$spec" 'BEGIN {
@@ -408,6 +413,11 @@ valid() {
 current() {
     value=$(head -c 256 "$path") || fail unavailable
     [ "${#value}" -lt 256 ] || fail invalid
+    case "$path" in
+        */core_ctl/busy_up_thres|*/core_ctl/busy_down_thres)
+            # core_ctl appends a space even for a one-CPU cluster.
+            value=${value% } ;;
+    esac
     case "$spec" in
         *,*)
             value=$(printf '%s\n' "$value" | awk 'NR != 1 {exit 1} { $1=$1; print }') || fail invalid
@@ -461,6 +471,24 @@ control() {
                 else
                     [ "$peer" -le "$3" ] || fail bounds
                 fi ;;
+            */core_ctl/busy_up_thres|*/core_ctl/busy_down_thres)
+                # Never broadcast a single setting to a multi-core cluster.
+                if [ "${path##*/}" = busy_up_thres ]; then
+                    sibling=busy_down_thres
+                    up=1
+                else
+                    sibling=busy_up_thres
+                    up=0
+                fi
+                awk -v proposed="$3" -v up="$up" '
+                    BEGIN { count = split(proposed, levels, " ") }
+                    NR != 1 || NF != count { exit 1 }
+                    { for (i = 1; i <= NF; i++) {
+                        if ($i !~ /^(0|[1-9][0-9]*)$/ || $i+0 > 100) exit 1
+                        if (up ? levels[i]+0 < $i+0 : levels[i]+0 > $i+0) exit 1
+                    } }
+                    END { if (NR != 1) exit 1 }
+                ' "${path%/*}/$sibling" || fail cluster_bounds ;;
             /sys/devices/system/cpu/cpu*/core_ctl/task_thres)
                 # The driver exports one busy threshold per CPU in the cluster.
                 # Keep UINT_MAX out of signed mksh arithmetic.

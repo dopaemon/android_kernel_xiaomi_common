@@ -1021,6 +1021,10 @@ String problem(Console c, String code) {
       'Giới hạn dưới không được vượt giới hạn trên của cùng hàng đợi.',
       'The minimum must not exceed this queue’s maximum.',
     ),
+    'cluster_bounds' => l(
+      'Kiểm tra số mức của cụm. Ở mỗi mức, ngưỡng rảnh phải nhỏ hơn hoặc bằng ngưỡng bận.',
+      'Check the cluster width. Each idle threshold must be at or below its busy threshold.',
+    ),
     'cluster_size' => l(
       'Kiểm tra số nhân trong cụm. Ngưỡng phải lớn hơn hoặc bằng số nhân.',
       'Check the cluster size. The threshold must be at least the number of CPUs.',
@@ -1122,6 +1126,16 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
+          )
+        : rule.path.endsWith('_unmute_delay')
+        ? l(
+            'Áp dụng khi mở mic. Độ trễ lớn có thể làm mất phần đầu câu nói. Driver có thể tự tăng độ trễ khi dùng mic analog.',
+            'Applies at microphone startup. Longer delays may cut off the start of speech. The driver may raise this delay for analog microphones.',
+          )
+        : rule.path.contains('/spi4.0/grip_')
+        ? l(
+            'Giữ màn hình sáng. App đọc lại bộ nhớ đệm của driver, nên hãy kiểm tra cảm ứng ở mép sau khi áp dụng.',
+            'Keep the screen awake. Readback uses the driver cache. Test edge touches after applying.',
           )
         : rule.path.startsWith('/sys/fs/ext4/') &&
               !rule.path.endsWith('/inode_readahead_blks')
@@ -1287,6 +1301,13 @@ class _NodeState extends State<_NodeSheet> {
                   ),
                 )
               else ...[
+                if (rule.path.contains('/core_ctl/busy_'))
+                  Note(
+                    l(
+                      'Mỗi mức ứng với số nhân đang hoạt động trong cụm. Ngưỡng rảnh không được vượt ngưỡng bận.',
+                      'Each level corresponds to the number of active cores. Idle thresholds cannot exceed busy thresholds.',
+                    ),
+                  ),
                 if (rule.path.endsWith('/core_ctl/task_thres'))
                   Note(
                     l(
@@ -1381,12 +1402,55 @@ class _VectorFieldsState extends State<_VectorFields> {
     final rule = widget.rule;
     final fields = rule.fields;
     final vi = widget.vi;
-    final labels = vi
-        ? ['Tối thiểu', 'Mặc định', 'Tối đa']
-        : ['Minimum', 'Default', 'Maximum'];
+    String label(int i) {
+      if (rule.ordered) {
+        return (vi
+            ? ['Tối thiểu', 'Mặc định', 'Tối đa']
+            : ['Minimum', 'Default', 'Maximum'])[i];
+      }
+      if (rule.path.contains('/core_ctl/busy_')) {
+        return vi ? '${i + 1} nhân hoạt động' : 'Active cores · ${i + 1}';
+      }
+      if (rule.path.endsWith('/load_sync_settings')) {
+        return (vi
+            ? [
+                'Ngưỡng tải',
+                'Bằng hoặc dưới ngưỡng (%)',
+                'Tỷ lệ trên ngưỡng (%)',
+              ]
+            : ['Load threshold', 'At or below (%)', 'Above (%)'])[i];
+      }
+      if (rule.path.endsWith('/sched_lrpb_active_ms')) {
+        return '${vi ? "Cửa sổ" : "Window"} ${['≤8', '12', '≥16'][i]} ms';
+      }
+      if (rule.path.endsWith('_clust')) return vi ? 'Cụm $i' : 'Cluster $i';
+      if (fields.length == 8) return 'CPU $i';
+      if (rule.path.endsWith('/sched_pipeline_rearrange_delay_ms')) {
+        return (vi
+            ? ['Chu kỳ (ms)', 'Số cửa sổ bỏ qua']
+            : ['Interval (ms)', 'Skipped windows'])[i];
+      }
+      if (fields.length == 2) {
+        return vi ? 'Cụm $i ↔ ${i + 1}' : 'Cluster $i ↔ ${i + 1}';
+      }
+      return vi ? 'Cấp ${i + 1}' : 'Level ${i + 1}';
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (rule.path.endsWith('/load_sync_settings'))
+          Note(
+            vi
+                ? 'Chỉ có tác dụng khi đồng bộ tải đang hoạt động và cửa sổ WALT ngắn hơn 16 ms. Từ 16 ms, kernel dùng bảng 60 FPS riêng.'
+                : 'Applies only when load sync is active and the WALT window is shorter than 16 ms. At 16 ms or longer the kernel uses a separate 60 FPS table.',
+          ),
+        if (rule.path.endsWith('/sched_lrpb_active_ms'))
+          Note(
+            vi
+                ? 'Đặt 0 để tắt tăng tốc cho nhóm cửa sổ tương ứng. Mức cuối áp dụng cho mọi cửa sổ từ 16 ms trở lên.'
+                : 'Set 0 to disable boosting for that window group. The last field applies to all windows of 16 ms or longer.',
+          ),
         if (rule.ordered)
           Note(
             vi
@@ -1411,19 +1475,7 @@ class _VectorFieldsState extends State<_VectorFields> {
                   : TextInputType.number,
               decoration: InputDecoration(
                 border: const OutlineInputBorder(),
-                labelText: rule.ordered
-                    ? labels[i]
-                    : fields.length == 8
-                    ? 'CPU $i'
-                    : rule.path.endsWith('/sched_pipeline_rearrange_delay_ms')
-                    ? (vi
-                          ? ['Chu kỳ (ms)', 'Số cửa sổ bỏ qua']
-                          : ['Interval (ms)', 'Skipped windows'])[i]
-                    : fields.length == 2
-                    ? (vi ? 'Cụm $i ↔ ${i + 1}' : 'Cluster $i ↔ ${i + 1}')
-                    : vi
-                    ? 'Cấp ${i + 1}'
-                    : 'Level ${i + 1}',
+                labelText: label(i),
                 helperMaxLines: 3,
                 helperText: spec == 'ratio'
                     ? '1 … 1000 · MAX/1, MAX/2, MAX/4, MAX/5, MAX/10'

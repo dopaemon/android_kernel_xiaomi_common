@@ -67,6 +67,13 @@ trên QEMU. Bộ thử từ chối giá trị cũ sai, giới hạn đảo ngư�
 trần và thời gian ngoài danh sách. Sau khi thử, cả ba giá trị phải khớp
 mức ban đầu. Bài thử không đo tốc độ truyền.
 
+Mốc `QA_WALT_FIXTURE_PASS` chạy ở cuối phiên QEMU. Bộ thử che `/proc`
+và `/sys` bằng tmpfs trong máy khách dùng một lần rồi tạo 17 tệp mô phỏng
+WALT, LPASS và FTS. Mỗi tệp phải qua đọc, ghi, đọc lại và khôi phục.
+Bộ thử cũng kiểm tra dãy thiếu trường, giá trị sai và cặp ngưỡng không
+hợp lệ. Kết quả chỉ xác nhận cách app xử lý dữ liệu. Hiệu ứng trên CPU,
+mic và màn hình cảm ứng cần được kiểm tra riêng trên thiết bị thật.
+
 Phép thử riêng ổ UFS kiểm tra tăng đọc trước từ 128 lên 8.192 KiB và giảm
 về 512 rồi 128 KiB, đồng thời theo dõi ổ còn lại. Trên thiết bị có dữ liệu
 quét cũ, có thể chạy lại bài thử đối chiếu mà không cần kết nối ADB.

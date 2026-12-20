@@ -1,0 +1,70 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Sourced at the very end of the disposable QA guest. Mask both trees
+# with private RAM filesystems, never write to live WALT or FTS attributes.
+[ "$$" = 1 ] && [ -f /qa-init ] && [ -f /qa-walt ] || exit 1
+$b mount -t tmpfs tmpfs /sys
+$b mount -t tmpfs tmpfs /proc
+cpu=/sys/devices/system/cpu
+walt=/proc/sys/walt
+touch=/sys/devices/platform/soc/9c0000.qcom,qupv3_0_geni_se/990000.spi/spi_master/spi4/spi4.0
+$b mkdir -p "$cpu" "$walt" "$touch"
+roundtrip() {
+    $b mkdir -p "${1%/*}"
+    printf '%s\n' "$2" > "$1"
+    explore read "$1" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    explore write "$1" "$3" "$2" >/tmp/qa-dump
+    expect_line "DC_VALUE=$3"
+    test "$($b cat "$1")" = "$3"
+    explore write "$1" "$2" "$3" >/tmp/qa-dump
+    expect_line "DC_VALUE=$2"
+    test "$($b cat "$1")" = "$2"
+    echo "QA_FIXTURE_RESTORED $1"
+}
+invalid_change() {
+    original=$($b cat "$1")
+    if explore write "$1" "$2" "$3" >/tmp/qa-dump; then exit 1; fi
+    expect_line "DC_ERROR=$4"
+    test "$($b cat "$1")" = "$original"
+}
+for id in 0 4 7; do
+    case "$id" in
+        0) up='80 70 60 50'; down='50 40 30 0'; higher='90 80 70 60'; lower='40 30 20 0' ;;
+        4) up='70 80 60'; down='40 30 20'; higher='75 85 65'; lower='30 25 15' ;;
+        7) up='90'; down='50'; higher='95'; lower='30' ;;
+    esac
+    base=$cpu/cpu$id/core_ctl
+    $b mkdir -p "$base"
+    echo "$down " > "$base/busy_down_thres"
+    roundtrip "$base/busy_up_thres" "$up" "$higher"
+    echo "$up " > "$base/busy_up_thres"
+    roundtrip "$base/busy_down_thres" "$down" "$lower"
+    invalid_change "$base/busy_up_thres" "$lower" "$up" cluster_bounds
+    invalid_change "$base/busy_down_thres" "$higher" "$down" cluster_bounds
+    if [ "$id" != 7 ]; then
+        invalid_change "$base/busy_up_thres" 90 "$up" invalid
+        echo '70' > "$base/busy_up_thres"
+        invalid_change "$base/busy_down_thres" "$lower" "$down" cluster_bounds
+    fi
+done
+roundtrip "$walt/sched_idle_enough_clust" '30 30 30' '60 0 12'
+roundtrip "$walt/sched_cluster_util_thres_pct_clust" '40 40 40' '60 50 40'
+roundtrip "$walt/sched_lrpb_active_ms" '7 11 15' '8 0 16'
+invalid_change "$walt/sched_lrpb_active_ms" '9 0 16' '7 11 15' invalid
+for pair in cluster1/cluster2 cluster2/cluster1; do
+    roundtrip "$walt/$pair/load_sync_settings" '0 0 0' '512 70 90'
+    invalid_change "$walt/$pair/load_sync_settings" '512 101 90' '0 0 0' invalid
+done
+full='1000000000 1000000000 1000000000 1000000000 1000000000 1000000000 1000000000 1000000000'
+for tag in coloc util; do
+    path="$walt/sched_${tag}_busy_hyst_cpu_ns"
+    roundtrip "$path" "$full" '0 1 2 3 4 5 6 7'
+    invalid_change "$path" '0 1 2 3 4 5 6 1000000001' "$full" invalid
+    invalid_change "$path" '00 1 2 3 4 5 6 7' "$full" invalid
+done
+roundtrip "$touch/grip_enable" 0 1
+roundtrip "$touch/grip_area" 30 45
+roundtrip /sys/module/lpass_cdc_tx_macro_dlkm/parameters/tx_unmute_delay 40 200
+roundtrip /sys/module/lpass_cdc_va_macro_dlkm/parameters/va_tx_unmute_delay 40 100
+echo QA_WALT_FIXTURE_PASS

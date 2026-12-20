@@ -45,6 +45,7 @@ class Demo extends Console {
   final results = <Dataset, Future<ScanResult>>{};
   Completer<String>? pendingWrite;
   bool stale = false;
+  final readings = <String, String>{};
   @override
   Future<KernelIndex> loadIndex() async => catalog;
   @override
@@ -62,11 +63,12 @@ class Demo extends Console {
 
   @override
   Future<String> readNode(String path, {String? target}) async =>
-      path.endsWith('_time_ms')
-      ? '10000'
-      : path.endsWith('/tcp_rmem')
-      ? '4096 131072 6291456'
-      : '1';
+      readings[path] ??
+      (path.endsWith('_time_ms')
+          ? '10000'
+          : path.endsWith('/tcp_rmem')
+          ? '4096 131072 6291456'
+          : '1');
   @override
   Future<String> changeNode(
     String path,
@@ -907,6 +909,134 @@ void main() {
     expect(find.textContaining('kernel/sched/bore.c'), findsOneWidget);
     expect(c.changes, isEmpty);
   });
+  test(
+    'WALT vectors accept independent zeroes, full precision and strict width',
+    () {
+      ControlRule rule(String name) =>
+          catalog.rules.firstWhere((r) => r.path.endsWith('/$name'));
+      final times = rule('sched_coloc_busy_hyst_cpu_ns');
+      expect(times.accepts(List.filled(8, '1000000000').join(' ')), true);
+      expect(times.accepts('0 2 3 4 5 6 7 8'), true);
+      for (final bad in [
+        '0 0 0 0 0 0 0',
+        '0 0 0 0 0 0 0 1000000001',
+        '00 0 0 0 0 0 0 0',
+        '0  1 2 3 4 5 6 7',
+      ]) {
+        expect(times.accepts(bad), false);
+      }
+      expect(rule('sched_lrpb_active_ms').accepts('8 0 16'), true);
+      expect(rule('sched_lrpb_active_ms').accepts('9 0 16'), false);
+      expect(rule('load_sync_settings').accepts('512 90 80'), true);
+      expect(rule('load_sync_settings').accepts('512 101 90'), false);
+      expect(rule('sched_idle_enough_clust').accepts('60 0 12'), true);
+    },
+  );
+  for (final entry in {
+    '/proc/sys/walt/sched_idle_enough_clust': ('30 30 30', 'Cụm 1', '30 0 30'),
+    '/proc/sys/walt/sched_lrpb_active_ms': (
+      '7 11 15',
+      'Cửa sổ 12 ms',
+      '7 0 15',
+    ),
+    '/sys/devices/system/cpu/cpu4/core_ctl/busy_down_thres': (
+      '40 30 20',
+      '2 nhân hoạt động',
+      '40 0 20',
+    ),
+  }.entries) {
+    testWidgets('preserve the other fields when editing ${entry.key}', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 840);
+      addTearDown(tester.view.reset);
+      final c = Demo()..root = true;
+      addTearDown(c.dispose);
+      c.readings[entry.key] = entry.value.$1;
+      c.results[Dataset.controls] = Future.value(
+        ScanResult(
+          KernelIndex.parseLive((
+            Dataset.controls,
+            '644\t${entry.key}',
+            catalog.rules,
+          )),
+          false,
+        ),
+      );
+      await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value.$2), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('vector-1')), '0');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('apply'));
+      await tester.tap(find.text('apply'));
+      await tester.pumpAndSettle();
+      expect(c.changes, isEmpty);
+      await tester.tap(find.text('apply').last);
+      await tester.pumpAndSettle();
+      expect(c.changes.single, [entry.key, entry.value.$3, entry.value.$1]);
+    });
+  }
+
+  for (final vi in [true, false]) {
+    for (final pipeline in [true, false]) {
+      testWidgets('WALT window guidance vi=$vi pipeline=$pipeline', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 720);
+        addTearDown(tester.view.reset);
+        final c = Demo()
+          ..vi = vi
+          ..root = true;
+        addTearDown(c.dispose);
+        final path = pipeline
+            ? '/proc/sys/walt/sched_lrpb_active_ms'
+            : '/proc/sys/walt/cluster1/cluster2/load_sync_settings';
+        c.readings[path] = pipeline ? '7 11 15' : '0 0 0';
+        c.results[Dataset.controls] = Future.value(
+          ScanResult(
+            KernelIndex.parseLive((
+              Dataset.controls,
+              '644\t$path',
+              catalog.rules,
+            )),
+            false,
+          ),
+        );
+        await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(path));
+        await tester.pumpAndSettle();
+        if (pipeline) {
+          expect(
+            find.textContaining(vi ? '0 để tắt' : '0 to disable'),
+            findsOneWidget,
+          );
+          expect(
+            find.text(vi ? 'Cửa sổ ≤8 ms' : 'Window ≤8 ms'),
+            findsOneWidget,
+          );
+          expect(
+            find.text(vi ? 'Cửa sổ ≥16 ms' : 'Window ≥16 ms'),
+            findsOneWidget,
+          );
+        } else {
+          expect(
+            find.textContaining(vi ? 'ngắn hơn 16 ms' : 'shorter than 16 ms'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('60 FPS'), findsOneWidget);
+        }
+        expect(c.changes, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets(
     'TCP buffer form blocks unordered sizes and confirms all three together',
     (tester) async {

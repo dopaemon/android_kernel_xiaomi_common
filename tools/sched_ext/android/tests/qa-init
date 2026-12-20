@@ -494,6 +494,8 @@ if [ -f "$app/toolkit.sh" ]; then
     off
     test "$(seqno)" = "$before"
     echo QA_BOOT_COMPANION_PASS
+    stage_set walt-fixtures
+    . /qa-walt
 fi
 echo QA_ALL_PASS
 trap - EXIT

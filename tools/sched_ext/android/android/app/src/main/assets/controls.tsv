@@ -501,3 +501,20 @@
 /sys/fs/ext4/@/mb_best_avail_max_trim_order	storage	EXT4 · Maximum trim order	EXT4 · Bậc giảm tối đa khi tìm vùng trống	0:5	-	fs/ext4/sysfs.c:228
 /sys/fs/ext4/@/mb_prefetch	storage	EXT4 · Bitmap groups per prefetch	EXT4 · Số nhóm bitmap mỗi lượt đọc trước	1:256	-	fs/ext4/sysfs.c:248
 /sys/fs/ext4/@/mb_prefetch_limit	storage	EXT4 · Bitmap prefetch I/O limit	EXT4 · Giới hạn yêu cầu đọc trước bitmap	0:1024	-	fs/ext4/sysfs.c:249
+/proc/sys/walt/sched_cluster_util_thres_pct_clust	cpu	WALT · Cluster load ceiling for task packing	WALT · Giới hạn tải để gom tác vụ theo cụm	0:100,0:100,0:100	%	kernel/sched/walt/sysctl.c:1772
+/proc/sys/walt/sched_idle_enough_clust	cpu	WALT · Task packing utilization by cluster	WALT · Ngưỡng gom tác vụ nhẹ theo cụm	0:1024,0:1024,0:1024	-	kernel/sched/walt/sysctl.c:1790
+/proc/sys/walt/sched_lrpb_active_ms	cpu	WALT · Pipeline activity by sampling window	WALT · Thời gian hoạt động để tăng tốc theo cửa sổ	0:8,0:12,0:16	ms	kernel/sched/walt/sysctl.c:1937
+/proc/sys/walt/sched_coloc_busy_hyst_cpu_ns	cpu	WALT · Grouped task busy time per CPU	WALT · Thời gian giữ bận khi gom tác vụ trên mỗi CPU	0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000	ns	kernel/sched/walt/sysctl.c:1490
+/proc/sys/walt/sched_util_busy_hyst_cpu_ns	cpu	WALT · Utilization busy time per CPU	WALT · Thời gian giữ bận theo tải trên mỗi CPU	0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000,0:1000000000	ns	kernel/sched/walt/sysctl.c:1526
+/proc/sys/walt/cluster1/cluster2/load_sync_settings	cpu	WALT · Load sync from cluster 1 to 2	WALT · Đồng bộ tải từ cụm 1 sang cụm 2	0:1024,0:100,0:100	-	kernel/sched/walt/sysctl.c:1117
+/proc/sys/walt/cluster2/cluster1/load_sync_settings	cpu	WALT · Load sync from cluster 2 to 1	WALT · Đồng bộ tải từ cụm 2 sang cụm 1	0:1024,0:100,0:100	-	kernel/sched/walt/sysctl.c:1148
+/sys/devices/system/cpu/cpu0/core_ctl/busy_up_thres	cpu	WALT · Cluster 0 busy thresholds	WALT · Ngưỡng nhận diện CPU bận của cụm 0	0:100,0:100,0:100,0:100	%	kernel/sched/walt/core_ctl.c:609
+/sys/devices/system/cpu/cpu0/core_ctl/busy_down_thres	cpu	WALT · Cluster 0 idle thresholds	WALT · Ngưỡng nhận diện CPU rảnh của cụm 0	0:100,0:100,0:100,0:100	%	kernel/sched/walt/core_ctl.c:610
+/sys/devices/system/cpu/cpu4/core_ctl/busy_up_thres	cpu	WALT · Cluster 1 busy thresholds	WALT · Ngưỡng nhận diện CPU bận của cụm 1	0:100,0:100,0:100	%	kernel/sched/walt/core_ctl.c:609
+/sys/devices/system/cpu/cpu4/core_ctl/busy_down_thres	cpu	WALT · Cluster 1 idle thresholds	WALT · Ngưỡng nhận diện CPU rảnh của cụm 1	0:100,0:100,0:100	%	kernel/sched/walt/core_ctl.c:610
+/sys/devices/system/cpu/cpu7/core_ctl/busy_up_thres	cpu	WALT · Cluster 2 busy thresholds	WALT · Ngưỡng nhận diện CPU bận của cụm 2	0:100	%	kernel/sched/walt/core_ctl.c:609
+/sys/devices/system/cpu/cpu7/core_ctl/busy_down_thres	cpu	WALT · Cluster 2 idle thresholds	WALT · Ngưỡng nhận diện CPU rảnh của cụm 2	0:100	%	kernel/sched/walt/core_ctl.c:610
+/sys/module/lpass_cdc_tx_macro_dlkm/parameters/tx_unmute_delay	input	LPASS TX · Microphone unmute delay	LPASS TX · Độ trễ mở tiếng mic	40:200	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c:54
+/sys/module/lpass_cdc_va_macro_dlkm/parameters/va_tx_unmute_delay	input	LPASS VA · Microphone unmute delay	LPASS VA · Độ trễ mở tiếng mic	40:100	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-va-macro.c:63
+/sys/devices/platform/soc/9c0000.qcom,qupv3_0_geni_se/990000.spi/spi_master/spi4/spi4.0/grip_enable	input	FTS · Edge touch rejection	FTS · Chống chạm nhầm ở mép màn hình	0|1	-	drivers/input/touchscreen/fts_spi/fts.c:2974
+/sys/devices/platform/soc/9c0000.qcom,qupv3_0_geni_se/990000.spi/spi_master/spi4/spi4.0/grip_area	input	FTS · Edge rejection width	FTS · Chiều rộng vùng chống chạm nhầm	1:60	px	drivers/input/touchscreen/fts_spi/fts.c:3002

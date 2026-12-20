@@ -22,7 +22,8 @@ app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Mở app k
 
 | Mục | Chức năng trên thiết bị hỗ trợ |
 | --- | --- |
-| CPU | Governor, xung theo cụm, hispeed, WALT, input boost, CASS và BORE |
+| CPU | Governor, xung theo cụm, hispeed, WALT theo cụm và từng CPU, input boost, CASS và BORE |
+| Thiết bị nhập | Độ trễ mở mic LPASS và vùng chống chạm nhầm FTS trong Tinh chỉnh |
 | GPU | Xung, tải, nhiệt độ, governor, hàng đợi Adreno và DCVS khi có driver hỗ trợ |
 | Màn hình | Tần số tự động, linh hoạt hoặc cố định, ép tần số, độ sáng, chạm hai lần |
 | Pin | Dòng, áp, công suất, sức khỏe pin, sạc ban đêm và tạm dừng sạc |
