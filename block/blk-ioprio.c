@@ -98,7 +98,7 @@ static int ioprio_show_prio_policy(struct seq_file *sf, void *v)
 {
 	struct ioprio_blkcg *blkcg = ioprio_blkcg_from_css(seq_css(sf));
 
-	seq_printf(sf, "%s\n", policy_name[blkcg->prio_policy]);
+	seq_printf(sf, "%s\n", policy_name[READ_ONCE(blkcg->prio_policy)]);
 	return 0;
 }
 
@@ -114,7 +114,7 @@ static ssize_t ioprio_set_prio_policy(struct kernfs_open_file *of, char *buf,
 	ret = sysfs_match_string(policy_name, buf);
 	if (ret < 0)
 		return ret;
-	blkcg->prio_policy = ret;
+	WRITE_ONCE(blkcg->prio_policy, ret);
 	return nbytes;
 }
 
@@ -187,13 +187,18 @@ static struct blkcg_policy ioprio_policy = {
 void blkcg_set_ioprio(struct bio *bio)
 {
 	struct ioprio_blkcg *blkcg = ioprio_blkcg_from_bio(bio);
+	enum prio_policy policy;
 	u16 prio;
 
-	if (!blkcg || blkcg->prio_policy == POLICY_NO_CHANGE)
+	if (!blkcg)
 		return;
 
-	if (blkcg->prio_policy == POLICY_PROMOTE_TO_RT ||
-	    blkcg->prio_policy == POLICY_NONE_TO_RT) {
+	/* A concurrent io.prio.class write must not mix policies in one bio. */
+	policy = READ_ONCE(blkcg->prio_policy);
+	if (policy == POLICY_NO_CHANGE)
+		return;
+
+	if (policy == POLICY_PROMOTE_TO_RT || policy == POLICY_NONE_TO_RT) {
 		/*
 		 * For RT threads, the default priority level is 4 because
 		 * task_nice is 0. By promoting non-RT io-priority to RT-class
@@ -213,8 +218,7 @@ void blkcg_set_ioprio(struct bio *bio)
 	 * If the bio I/O priority equals IOPRIO_CLASS_NONE, the cgroup I/O
 	 * priority is assigned to the bio.
 	 */
-	prio = max_t(u16, bio->bi_ioprio,
-			IOPRIO_PRIO_VALUE(blkcg->prio_policy, 0));
+	prio = max_t(u16, bio->bi_ioprio, IOPRIO_PRIO_VALUE(policy, 0));
 	if (prio > bio->bi_ioprio)
 		bio->bi_ioprio = prio;
 }

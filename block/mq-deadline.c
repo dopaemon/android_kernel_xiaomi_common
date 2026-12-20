@@ -464,11 +464,12 @@ static struct request *__dd_dispatch_request(struct deadline_data *dd,
 	/*
 	 * batches are currently reads XOR writes
 	 */
-	rq = deadline_next_request(dd, per_prio, dd->last_dir);
-	if (rq && dd->batching < dd->fifo_batch) {
-		/* we have a next request and are still entitled to batch */
-		data_dir = rq_data_dir(rq);
-		goto dispatch_request;
+	if (dd->batching < dd->fifo_batch) {
+		rq = deadline_next_request(dd, per_prio, dd->last_dir);
+		if (rq) {
+			data_dir = rq_data_dir(rq);
+			goto dispatch_request;
+		}
 	}
 
 	/*
@@ -509,8 +510,10 @@ dispatch_find_request:
 	/*
 	 * we are not running a batch, find best request for selected data_dir
 	 */
-	next_rq = deadline_next_request(dd, per_prio, data_dir);
-	if (deadline_check_fifo(per_prio, data_dir) || !next_rq) {
+	next_rq = NULL;
+	if (!deadline_check_fifo(per_prio, data_dir))
+		next_rq = deadline_next_request(dd, per_prio, data_dir);
+	if (!next_rq) {
 		/*
 		 * A deadline has expired, the last request was in the other
 		 * direction, or we have run out of higher-sectored requests.
