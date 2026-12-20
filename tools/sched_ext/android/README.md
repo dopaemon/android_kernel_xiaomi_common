@@ -38,14 +38,14 @@ chức năng mở cùng trình duyệt với nhóm tương ứng.
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
 đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có bit ghi**
 lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
-quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 1.802
+quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 1.818
 mục trong ảnh chụp QEMU. Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 **Đổi mục** để chuyển sang module đã build, Kconfig hoặc khai báo mã nguồn.
 
 Chọn **/sys → Lệnh SLUB** trên máy đã cấp root để thu hồi slab trống hoặc
 kiểm tra một cache. Mỗi lệnh cần xác nhận riêng. Kernel có thể từ chối
 kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫn lệnh thuộc
-273 cache. **Chưa hỗ trợ** lọc 3.759 tệp có bit đọc và ghi nhưng chưa có
+273 cache. **Chưa hỗ trợ** lọc 3.743 tệp có bit đọc và ghi nhưng chưa có
 trình chỉnh hay thao tác tương ứng. Chạm một dòng để xem thêm thông tin.
 
 **Ổ lưu trữ.** Chọn Tinh chỉnh rồi tìm `/sys/block/sdb/queue` để chỉ chỉnh

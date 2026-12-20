@@ -452,6 +452,45 @@ void main() {
     },
   );
 
+  test(
+    'workqueue requires per_cpu evidence and EXT4 rejects feature files',
+    () {
+      const queue = '/sys/devices/virtual/workqueue/qcom,cam_virtual_cdm';
+      const valid = [
+        '$queue/affinity_scope',
+        '$queue/max_active',
+        '/sys/fs/ext4/dm-2/mb_stats',
+        '/sys/fs/ext4/sda17/inode_readahead_blks',
+      ];
+      const invalid = [
+        '/sys/fs/ext4/features/mb_stats',
+        '/sys/fs/ext4/a/b/mb_stats',
+        '/sys/devices/virtual/workqueue/unknown/nice',
+        '$queue/cpumask',
+      ];
+      final items = KernelIndex.parseLive((
+        Dataset.sys,
+        [
+          ...valid,
+          ...invalid,
+          '$queue/per_cpu',
+        ].map((name) => '644\t$name').join('\n'),
+        catalog.rules,
+      ));
+      expect(
+        items.where((row) => row.hasEditor).map((row) => row.name),
+        unorderedEquals(valid),
+      );
+      expect(
+        items
+            .singleWhere((row) => row.name.endsWith('/affinity_scope'))
+            .rule!
+            .accepts('default'),
+        true,
+      );
+    },
+  );
+
   test('interface families restrict names and default-only leaves', () {
     final accepted = [
       '/proc/sys/net/ipv4/neigh/default/gc_thresh2',
@@ -591,13 +630,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1802);
+    expect(editable, 1818);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3759,
+      'metadata': 3743,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();

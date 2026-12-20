@@ -88,7 +88,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,791 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,807 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.

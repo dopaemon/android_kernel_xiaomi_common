@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **478 mẫu đường dẫn** thuộc 10 nhóm. Có 324 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 66 mẫu dùng `@` cho tên ổ SCSI, phân vùng EROFS, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **488 mẫu đường dẫn** thuộc 10 nhóm. Có 324 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 76 mẫu dùng `@` cho tên ổ SCSI, phân vùng EROFS hoặc EXT4, hàng đợi công việc, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -10,12 +10,12 @@
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 95 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 106 | EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Lưu trữ | 112 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 113 | IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 19 | Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
-| Hệ thống | 28 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Hệ thống | 32 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
@@ -82,7 +82,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 478 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 488 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -136,6 +136,24 @@ Chu kỳ ngắn có thể tăng tải CPU. Ngưỡng cao có thể tăng nhu c�
 thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng có CPUCP,
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
-Lần quét chỉ đọc qua ADB trên mayfly khớp 417 mẫu trong 478 mẫu của
+Lần quét chỉ đọc qua ADB trên mayfly khớp 427 mẫu trong 488 mẫu của
 danh mục. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
+
+## EXT4 và hàng đợi công việc
+
+Sáu điều khiển EXT4 áp dụng riêng cho từng phân vùng. Chúng gồm số khối
+đọc trước inode, thống kê cấp phát khối và bốn tham số của bộ cấp phát.
+Với hệ thống tệp gắn chỉ đọc, các tham số cấp phát có thể không ảnh hưởng
+đến tải thực tế. Xem [ext4/sysfs.c](../../../fs/ext4/sysfs.c#L209).
+
+Bốn điều khiển workqueue áp dụng cho từng hàng đợi có tệp `per_cpu`.
+`max_active` giới hạn công việc chạy đồng thời. Nếu giá trị hiện tại là 1,
+app chỉ cho xem để tránh thay đổi thứ tự xử lý. Các mục `nice`,
+`affinity_scope` và `affinity_strict` phụ thuộc vào loại hàng đợi.
+`default` kế thừa phạm vi ưu tiên CPU chung của hệ thống. Ví dụ, kernel
+có thể báo `default (cache)`. Xem [workqueue.c](../../../kernel/workqueue.c#L6234).
+
+Đã thử thay đổi rồi khôi phục từng mục trên QEMU bằng BusyBox và mksh.
+Trên mayfly, 54 phân vùng EXT4 và 52 hàng đợi đóng góp 532 đường dẫn
+khớp mười mẫu này trong lần quét chỉ đọc.

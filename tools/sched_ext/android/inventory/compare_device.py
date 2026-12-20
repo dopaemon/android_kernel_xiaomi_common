@@ -87,6 +87,8 @@ def compare(reports):
             token = '@'
             if '/bdi/' in path:
                 expr = r'[0-9]+:[0-9]+'
+            elif path.startswith(('/sys/fs/ext4/', '/sys/devices/virtual/workqueue/')):
+                expr = r'[a-zA-Z0-9_.,:-]+'
             elif path.startswith('/sys/fs/erofs/'):
                 expr = r'[a-zA-Z0-9_.:-]+'
             elif path.startswith('/sys/block/'):
@@ -130,7 +132,11 @@ def compare(reports):
         key = lookup if lookup in rules else next((p for rx, p in patterns if rx.fullmatch(lookup)), None)
         if '/@/' in lookup or '/**/' in lookup or '#' in lookup:
             key = None
-        if lookup.startswith('/sys/fs/erofs/features/'):
+        if lookup.startswith(('/sys/fs/erofs/features/', '/sys/fs/ext4/features/',
+                              '/sys/devices/virtual/workqueue/features/')):
+            key = None
+        if (key and key.startswith('/sys/devices/virtual/workqueue/@/')
+                and 'controls' not in sources and lookup.rsplit('/', 1)[0] + '/per_cpu' not in nodes):
             key = None
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None

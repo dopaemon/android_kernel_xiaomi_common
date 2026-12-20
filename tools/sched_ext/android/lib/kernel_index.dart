@@ -62,6 +62,10 @@ class ControlRule {
     final component = switch (token) {
       '#' => r'[0-9]+',
       '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
+      '@'
+          when path.startsWith('/sys/fs/ext4/') ||
+              path.startsWith('/sys/devices/virtual/workqueue/') =>
+        r'[a-zA-Z0-9_.,:-]+',
       '@' when path.startsWith('/sys/fs/erofs/') => r'[a-zA-Z0-9_.:-]+',
       '@' when path.startsWith('/sys/block/') => r'sd[a-z]+',
       '@' when path.contains('/bdi/') => r'[0-9]+:[0-9]+',
@@ -77,7 +81,10 @@ class ControlRule {
       return false;
     }
     if (path.contains('/conf/@/') && node.contains('/conf/all/')) return false;
-    if (path.startsWith('/sys/fs/erofs/') && node.contains('/features/')) {
+    if ((path.startsWith('/sys/fs/erofs/') ||
+            path.startsWith('/sys/fs/ext4/') ||
+            path.startsWith('/sys/devices/virtual/workqueue/')) &&
+        node.contains('/features/')) {
       return false;
     }
     return pattern.hasMatch(node);
@@ -310,8 +317,14 @@ class KernelIndex {
           .add(rule);
     }
     final deviceParents = <String>{};
+    final workqueues = <String>{};
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
       for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('/per_cpu')) {
+          workqueues.add(
+            line.substring(line.indexOf('\t') + 1, line.length - 8),
+          );
+        }
         if (line.endsWith('/uevent')) {
           deviceParents.add(
             line.substring(line.indexOf('\t') + 1, line.length - 7),
@@ -373,6 +386,12 @@ class KernelIndex {
           !deviceParents.contains(
             node.substring(0, node.lastIndexOf('/power/')),
           )) {
+        rule = null;
+      }
+      if (dataset != Dataset.controls &&
+          rule != null &&
+          rule.path.startsWith('/sys/devices/virtual/workqueue/@/') &&
+          !workqueues.contains(node.substring(0, node.lastIndexOf('/')))) {
         rule = null;
       }
       // The kernel creates autosuspend attributes even on devices whose

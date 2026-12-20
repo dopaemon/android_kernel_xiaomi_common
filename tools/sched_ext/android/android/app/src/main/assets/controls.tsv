@@ -476,3 +476,13 @@
 /sys/devices/system/cpu/bus_dcvs/L3/soc:qcom,memlat:l3:prime/ipm_ceil	memory	L3 Prime · Instructions per cache miss	L3 Prime · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
 /sys/devices/system/cpu/bus_dcvs/DDRQOS/soc:qcom,memlat:ddrqos:gold/ipm_ceil	memory	DDRQOS Gold · Instructions per cache miss	DDRQOS Gold · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
 /sys/devices/system/cpu/bus_dcvs/DDRQOS/soc:qcom,memlat:ddrqos:prime-latfloor/ipm_ceil	memory	DDRQOS Prime Latfloor · Instructions per cache miss	DDRQOS Prime Latfloor · Ngưỡng số lệnh trên mỗi lần trượt bộ nhớ đệm	50:800	-	drivers/soc/qcom/dcvs/memlat.c:672
+/sys/fs/ext4/@/inode_readahead_blks	storage	EXT4 · Inode read-ahead in blocks	EXT4 · Số khối đọc trước khi tra inode	0|4|8|16|32|64|128|256	-	fs/ext4/sysfs.c:209
+/sys/fs/ext4/@/mb_stats	storage	EXT4 · Allocation statistics	EXT4 · Thống kê cấp phát khối	0|1	-	fs/ext4/sysfs.c:214
+/sys/fs/ext4/@/mb_max_to_scan	storage	EXT4 · Maximum allocation candidates	EXT4 · Số vùng trống tối đa cần xét	64:512	-	fs/ext4/sysfs.c:215
+/sys/fs/ext4/@/mb_min_to_scan	storage	EXT4 · Minimum allocation candidates	EXT4 · Số vùng trống tối thiểu cần xét	1:48	-	fs/ext4/sysfs.c:216
+/sys/fs/ext4/@/mb_order2_req	storage	EXT4 · Minimum order for aligned allocation	EXT4 · Bậc tối thiểu để cấp phát căn hàng	1:8	-	fs/ext4/sysfs.c:217
+/sys/fs/ext4/@/mb_stream_req	storage	EXT4 · Stream allocation threshold in blocks	EXT4 · Ngưỡng cấp phát theo luồng tính bằng khối	4:128	-	fs/ext4/sysfs.c:218
+/sys/devices/virtual/workqueue/@/nice	system	Workqueue · Worker priority	Workqueue · Độ ưu tiên luồng xử lý	-20:19	-	kernel/workqueue.c:6307
+/sys/devices/virtual/workqueue/@/affinity_scope	system	Workqueue · CPU affinity scope	Workqueue · Phạm vi ưu tiên CPU	default|cpu|smt|cache|numa|system	-	kernel/workqueue.c:6309
+/sys/devices/virtual/workqueue/@/affinity_strict	system	Workqueue · Strict CPU affinity	Workqueue · Giới hạn chặt nhóm CPU	0|1	-	kernel/workqueue.c:6310
+/sys/devices/virtual/workqueue/@/max_active	system	Workqueue · Active work limit	Workqueue · Giới hạn tác vụ đồng thời	2:512	-	kernel/workqueue.c:6121

@@ -141,6 +141,15 @@ class ComparisonTests(unittest.TestCase):
             ('/sys/fs/erofs/dm-3/drop_caches', '200'))])
         self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 1, 'write-only': 1})
 
+    def test_ext4_workqueue_bounds(self):
+        queue = '/sys/devices/virtual/workqueue/qcom,cam_virtual_cdm'
+        rows = [(queue + '/per_cpu', '444'), (queue + '/nice', '644'),
+                ('/sys/fs/ext4/sda17/mb_min_to_scan', '644'),
+                ('/sys/fs/ext4/features/mb_min_to_scan', '644'),
+                ('/sys/devices/virtual/workqueue/other/nice', '644')]
+        summary, _ = compare([sample('sys', *rows)])
+        self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2, 'no-write-bit': 1})
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

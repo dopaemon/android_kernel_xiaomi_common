@@ -1032,6 +1032,11 @@ class _NodeState extends State<_NodeSheet> {
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
           )
+        : rule.path.startsWith('/sys/devices/virtual/workqueue/')
+        ? l(
+            'Chỉ áp dụng cho hàng đợi đã chọn. Giới hạn quá thấp có thể làm chậm công việc nền.',
+            'Only the selected queue changes. Low limits can delay background work.',
+          )
         : rule.path.endsWith('/queue/scheduler')
         ? l(
             'Chỉ đổi ổ đang chọn. Việc đổi bộ lập lịch có thể đặt lại tham số I/O của ổ.',

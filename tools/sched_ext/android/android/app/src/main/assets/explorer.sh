@@ -22,6 +22,18 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
+        /sys/devices/virtual/workqueue/*/nice|/sys/devices/virtual/workqueue/*/max_active|\
+        /sys/devices/virtual/workqueue/*/affinity_scope|/sys/devices/virtual/workqueue/*/affinity_strict|/sys/fs/ext4/*/*)
+            parent=${1%/*}
+            instance=${parent##*/}
+            case "$instance" in ''|.|..|features|*[!a-zA-Z0-9_.,:-]*) return 1 ;; esac
+            case "${parent%/*}" in
+                /sys/devices/virtual/workqueue) [ -f "$parent/per_cpu" ] || return 1 ;;
+                /sys/fs/ext4) ;;
+                *) return 1 ;;
+            esac
+            [ ! -L "$parent" ] || return 1
+            template="${parent%/*}/@/${1##*/}" ;;
         /sys/fs/erofs/*/sync_decompress|/sys/fs/erofs/*/dir_ra_bytes)
             instance=${1#/sys/fs/erofs/}
             instance=${instance%/*}
@@ -87,6 +99,7 @@ registry_paths() {
                     [ "$template" = "$key" ] && emit_path "$item"
                 done
                 continue ;;
+            /sys/fs/ext4/@/*|/sys/devices/virtual/workqueue/@/*|\
             /sys/fs/erofs/@/*|/proc/sys/net/ipv[46]/conf/@/*|/proc/sys/net/ipv[46]/neigh/@/*|/sys/devices/virtual/net/@/*)
                 for item in "${key%%@*}"*"${key#*@}"; do
                     [ -f "$item" ] && in_scope "$item" && family "$item" || continue
@@ -263,6 +276,7 @@ authorize() {
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
         /proc/sys/net/ipv[46]/neigh/default/interval_probe_time_ms) ;;
         /proc/sys/net/ipv[46]/conf/*|/proc/sys/net/ipv[46]/neigh/*|/sys/devices/virtual/net/*/*|\
+        /sys/fs/ext4/*|/sys/devices/virtual/workqueue/*/*|\
         /sys/fs/erofs/*|/sys/block/sd*/queue/*|/sys/kernel/slab/*|/sys/devices/virtual/bdi/*)
             family "$1" || fail invalid ;;
     esac
@@ -385,6 +399,10 @@ current() {
     case "$path" in
         /sys/devices/system/cpu/cpu*/power/pm_qos_resume_latency_us)
             [ "$value" != 'n/a' ] || { fail unavailable; } ;;
+    esac
+    case "$path" in
+        /sys/devices/virtual/workqueue/*/affinity_scope)
+            case "$value" in 'default ('*')') value=default ;; esac ;;
     esac
     if [ "$path" = /proc/oplus_scheduler/sched_assist/sched_assist_enabled ]; then
         case "$value" in enabled=*) value=${value#enabled=} ;; *) fail invalid ;; esac
