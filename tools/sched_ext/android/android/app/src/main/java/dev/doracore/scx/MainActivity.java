@@ -56,7 +56,9 @@ public final class MainActivity extends FlutterActivity {
         switch (call.method) {
             case "read" -> background(reply, () -> Readings.read(this));
             case "run" -> background(reply, () -> runCommand(call));
-            case "dictionary" -> background(reply, this::dictionary);
+            case "dictionary" -> background(reply, () -> assetText("toolkit.json"));
+            case "registry" -> background(reply, () -> assetText("controls.tsv"));
+            case "explore" -> background(reply, () -> runCommand(call));
             case "prefs" ->
                     background(
                             reply,
@@ -82,7 +84,7 @@ public final class MainActivity extends FlutterActivity {
                             });
             case "exportBoot" -> exportBoot(reply);
             case "browse" -> {
-                if (browse(call.arguments())) reply.success(null);
+                if (browse(call.arguments())) reply.success(true);
                 else reply.error("browse", "Unable to open link", null);
             }
             default -> reply.notImplemented();
@@ -109,11 +111,13 @@ public final class MainActivity extends FlutterActivity {
     }
 
     private Map<String, Object> runCommand(MethodCall call) {
-        boolean scx = call.argument("scx");
+        boolean scx = Boolean.TRUE.equals(call.argument("scx"));
         List<String> args = call.argument("args");
         if (args == null || args.isEmpty()) throw new IllegalArgumentException("Missing command");
         Control.Result result =
-                Control.run(getApplicationContext(), scx, args.toArray(new String[0]));
+                call.method.equals("explore")
+                        ? Control.explore(getApplicationContext(), args.toArray(new String[0]))
+                        : Control.run(getApplicationContext(), scx, args.toArray(new String[0]));
         Map<String, Object> response = new HashMap<>();
         response.put("data", result.data);
         response.put("error", result.error);
@@ -127,8 +131,8 @@ public final class MainActivity extends FlutterActivity {
         while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
     }
 
-    private String dictionary() throws IOException {
-        try (InputStream input = getAssets().open("toolkit.json")) {
+    private String assetText(String name) throws IOException {
+        try (InputStream input = getAssets().open(name)) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             copy(input, bytes);
             return bytes.toString(StandardCharsets.UTF_8.name());

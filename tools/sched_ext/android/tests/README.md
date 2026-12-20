@@ -32,3 +32,8 @@ Bộ thử chạy hai script khởi động với dịch vụ Android giả lậ
 `relock` để kiểm tra khôi phục tần số. Chưa thử sự kiện inotify của Android.
 Cần thử riêng giao diện, quyền root Android, khởi động lại và thao tác ghi
 trên điện thoại thật.
+
+Bản 4.0 còn trích `explorer.sh` và `controls.tsv` từ APK. Trước khi mô phỏng
+phần cứng, bộ thử quét sáu nhóm dữ liệu trên kernel khách. Nó thử ghi một
+giá trị BORE hợp lệ, đọc lại và khôi phục giá trị cũ. Các trường hợp giá trị
+ngoài giới hạn, giá trị đã thay đổi và đường dẫn ngoài danh mục phải bị từ chối.

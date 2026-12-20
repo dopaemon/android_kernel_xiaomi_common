@@ -2,12 +2,11 @@
 
 Giao diện Flutter có hai chế độ sáng và tối, hỗ trợ tiếng Việt và tiếng Anh.
 Mở **Tùy chỉnh** bằng nút bánh răng để đổi ngôn ngữ và giao diện.
-Bản 3.0.0 giữ mã gói `dev.doracore.scx`. Có thể cài đè bản SCX 1.0 hoặc
-Toolkit 2.2.0 nếu các APK dùng cùng khóa ký.
+Bản 4.0.0 giữ mã gói `dev.doracore.scx`. Có thể cài đè bản SCX 1.0 hoặc
+Toolkit 2.2.0 và 3.0.0 nếu các APK dùng cùng khóa ký.
 
 Màn hình **Tổng quan** cập nhật RAM đang dùng, mức pin và nhiệt độ pin khi
-app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Chữ Game Turbo là tên
-giao diện. Mở app không tự thay đổi xung nhịp hay bộ lập lịch.
+app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Mở app không tự thay đổi xung nhịp hay bộ lập lịch.
 
 ## Cài đặt
 
@@ -29,6 +28,30 @@ giao diện. Mở app không tự thay đổi xung nhịp hay bộ lập lịch.
 | Pin | Dòng, áp, công suất, sức khỏe pin, sạc ban đêm và tạm dừng sạc |
 | Hệ thống | I/O, TCP, VM, MGLRU, ZRAM, OOM protection, IRQ và SBalance |
 | Thông tin thiết bị | ROM, kernel, KernelSU, SUSFS, SELinux, xuất ZIP và xóa cấu hình |
+
+## Khám phá kernel
+
+Mở **Tổng quan → Khám phá kernel**. Chạm **Đổi mục** để chọn nguồn, sau đó
+tìm theo tên hoặc đường dẫn. **Tinh chỉnh nâng cao** ở cuối các trang
+chức năng mở cùng trình duyệt với nhóm tương ứng.
+
+- **Chưa kết nối** có thể xem [quy tắc chỉnh](inventory-controls.md),
+  cấu hình mayfly và module đã build, cùng [chỉ mục mã nguồn](inventory/README.md).
+  Kconfig của bản tham chiếu không xác định trạng thái điện thoại hiện tại.
+- **Đã kết nối** có thể quét các file trên sysfs, sysctl, thư mục proc của
+  hãng, module đang nạp và cấu hình kernel hiện tại nếu có. Nhấn nút làm mới
+  để quét lại sau khi đổi governor hoặc nạp module. Cờ ghi là quyền của file.
+  Một driver vẫn có thể từ chối yêu cầu ghi.
+- **Tinh chỉnh** liệt kê các đường dẫn có quy tắc. Chạm một mục để đọc giá trị.
+  App so sánh với giá trị ban đầu trước khi ghi, đòi hỏi xác nhận rồi đọc lại.
+  Một dịch vụ khác vẫn có thể thay đổi giá trị giữa hai lần đọc. Những thay
+  đổi nâng cao không được module Boot lưu lại. Các thiết lập của màn hình
+  chính vẫn dùng cơ chế lưu cấu hình Toolkit.
+- **Giới hạn** của mỗi lần quét là 250.000 dòng hoặc 32 MiB. App báo khi
+  kết quả bị cắt. Trình quét không đi theo liên kết thư mục, không duyệt
+  debugfs, tracefs hoặc BPF và không đọc hàng loạt giá trị của thiết bị.
+  File thiếu quy tắc chỉ hiện thông tin. Các giao diện ioctl, netlink và
+  hành động một lần không phải công tắc sysfs.
 
 ## BORE và SCX
 

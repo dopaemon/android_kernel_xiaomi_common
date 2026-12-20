@@ -1,0 +1,213 @@
+/proc/sys/kernel/sched_burst_inherit_type	cpu	BORE burst inheritance	BORE · Kế thừa thời gian chạy	0|1|2	-	kernel/sched/bore.c:480
+/proc/sys/kernel/sched_burst_smoothness	cpu	BORE burst smoothing	BORE · Làm mượt thời gian chạy	0|1|2|3	-	kernel/sched/bore.c:489
+/proc/sys/kernel/sched_burst_penalty_offset	cpu	BORE penalty offset	BORE · Độ lệch mức phạt	0:63	-	kernel/sched/bore.c:498
+/proc/sys/kernel/sched_burst_penalty_scale	cpu	BORE penalty scale	BORE · Hệ số phạt	0:4095	-	kernel/sched/bore.c:507
+/proc/sys/kernel/sched_burst_cache_lifetime	cpu	BORE burst cache lifetime	BORE · Thời gian lưu lịch sử	1000000:500000000	ns	kernel/sched/bore.c:516
+/proc/sys/kernel/sched_burst_protect_slice_lv	cpu	BORE time slice protection	BORE · Mức bảo vệ lát thời gian	0|1|2|3	-	kernel/sched/bore.c:523
+/proc/sys/kernel/sched_credit_cap_us	cpu	BORE credit cap	BORE · Giới hạn tín dụng	0:100000	us	kernel/sched/bore.c:532
+/proc/sys/walt/sched_window_stats_policy	cpu	WALT load history policy	WALT · Cách tính tải từ lịch sử	0|1|2|3	-	kernel/sched/walt/sysctl.c:1361
+/proc/sys/walt/sched_conservative_pl	cpu	WALT conservative load prediction	WALT · Dự báo tải thận trọng	0|1	-	kernel/sched/walt/sysctl.c:1393
+/proc/sys/walt/sched_many_wakeup_threshold	cpu	WALT wakeup count threshold	WALT · Ngưỡng số lần đánh thức	2:1000	-	kernel/sched/walt/sysctl.c:1402
+/proc/sys/walt/sched_walt_rotate_big_tasks	cpu	WALT rotate heavy tasks	WALT · Luân chuyển tác vụ nặng	0|1	-	kernel/sched/walt/sysctl.c:1411
+/proc/sys/walt/sched_min_task_util_for_boost	cpu	Minimum load for boost	Tải tối thiểu để tăng tốc	0:1000	-	kernel/sched/walt/sysctl.c:1420
+/proc/sys/walt/sched_min_task_util_for_uclamp	cpu	Minimum load for uclamp	Tải tối thiểu cho uclamp	0:1000	-	kernel/sched/walt/sysctl.c:1429
+/proc/sys/walt/sched_min_task_util_for_colocation	cpu	Minimum load for task colocation	Tải tối thiểu để gom tác vụ	0:1000	-	kernel/sched/walt/sysctl.c:1438
+/proc/sys/walt/sched_coloc_downmigrate_ns	cpu	Colocation migration delay	Độ trễ chuyển nhóm xuống cụm nhỏ	0:500000000	ns	kernel/sched/walt/sysctl.c:1447
+/proc/sys/walt/sched_task_unfilter_period	cpu	Task unfilter interval	Khoảng thời gian bỏ lọc tác vụ	1:200000000	ns	kernel/sched/walt/sysctl.c:1454
+/proc/sys/walt/sched_busy_hyst_ns	cpu	Busy CPU hysteresis	Thời gian giữ trạng thái CPU bận	0:500000000	ns	kernel/sched/walt/sysctl.c:1472
+/proc/sys/walt/sched_coloc_busy_hyst_max_ms	cpu	Maximum colocation hysteresis	Giới hạn thời gian giữ nhóm tác vụ	0:10000	ms	kernel/sched/walt/sysctl.c:1499
+/proc/sys/walt/walt_rtg_cfs_boost_prio	cpu	WALT group priority threshold	WALT · Ngưỡng ưu tiên nhóm tác vụ	99:119	-	kernel/sched/walt/sysctl.c:1579
+/proc/sys/walt/walt_low_latency_task_threshold	cpu	Low latency task threshold	Ngưỡng tác vụ có độ trễ thấp	0:1000	-	kernel/sched/walt/sysctl.c:1588
+/proc/sys/walt/sched_force_lb_enable	cpu	Force load balancing	Buộc cân bằng tải	0|1	-	kernel/sched/walt/sysctl.c:1597
+/proc/sys/walt/sched_sync_hint_enable	cpu	Synchronous wakeup hints	Gợi ý đánh thức đồng bộ	0|1	-	kernel/sched/walt/sysctl.c:1606
+/proc/sys/walt/sched_skip_sp_newly_idle_lb	cpu	Skip balancing on newly idle prime core	Bỏ qua cân bằng khi nhân lớn nhất vừa rảnh	0|1	-	kernel/sched/walt/sysctl.c:1624
+/proc/sys/walt/sched_hyst_min_coloc_ns	cpu	Minimum colocation hysteresis	Thời gian tối thiểu giữ nhóm tác vụ	0:500000000	ns	kernel/sched/walt/sysctl.c:1633
+/proc/sys/walt/sched_asymcap_boost	cpu	Asymmetric capacity boost	Tăng tốc trên cụm khác hiệu năng	0|1	-	kernel/sched/walt/sysctl.c:1754
+/proc/sys/walt/sched_ed_boost	cpu	WALT early detection boost	WALT · Tăng tốc khi phát hiện tải sớm	0:100	%	kernel/sched/walt/sysctl.c:1808
+/proc/sys/walt/sched_em_inflate_pct	cpu	WALT energy model scaling	WALT · Hệ số mô hình năng lượng	100:200	%	kernel/sched/walt/sysctl.c:1817
+/proc/sys/walt/sched_em_inflate_thres	cpu	Energy model scaling threshold	Ngưỡng điều chỉnh mô hình năng lượng	0:1024	-	kernel/sched/walt/sysctl.c:1826
+/proc/sys/walt/sched_pipeline_util_thres	cpu	Pipeline utilization threshold	Ngưỡng tải chuỗi tác vụ	0:1024	-	kernel/sched/walt/sysctl.c:1910
+/proc/sys/walt/sched_pipeline_busy_boost_pct	cpu	Busy pipeline boost	Tăng tốc khi chuỗi tác vụ bận	0:100	%	kernel/sched/walt/sysctl.c:1928
+/proc/sys/walt/sched_pipeline_special_task_util_thres	cpu	Special pipeline task load	Ngưỡng tải tác vụ đặc biệt	0:1024	-	kernel/sched/walt/sysctl.c:1961
+/proc/sys/walt/sched_pipeline_non_special_task_util_thres	cpu	Regular pipeline task load	Ngưỡng tải tác vụ thông thường	0:1024	-	kernel/sched/walt/sysctl.c:1970
+/proc/sys/walt/sched_force_frequent_yielder	cpu	Frequent yield handling	Xử lý tác vụ thường xuyên nhường CPU	0|1	-	kernel/sched/walt/sysctl.c:2015
+/proc/sys/kernel/sched_child_runs_first	cpu	Schedule child first after fork	Ưu tiên tiến trình con sau khi tạo	0|1	-	kernel/sched/fair.c:204
+/proc/sys/kernel/sched_pelt_multiplier	cpu	PELT response multiplier	Hệ số phản hồi PELT	1|2|4	-	kernel/sched/pelt.c:522
+/proc/sys/kernel/sched_energy_aware	cpu	Energy-aware scheduling	Lập lịch theo mức tiêu thụ năng lượng	0|1	-	kernel/sched/topology.c:250
+/sys/devices/system/cpu/cpufreq/policy#/walt/up_rate_limit_us	cpu	WALT upshift interval	WALT · Khoảng cách giữa lần tăng xung	0:100000	us	kernel/sched/walt/cpufreq_walt.c:787
+/sys/devices/system/cpu/cpufreq/policy#/walt/down_rate_limit_us	cpu	WALT downshift interval	WALT · Khoảng cách giữa lần hạ xung	0:100000	us	kernel/sched/walt/cpufreq_walt.c:788
+/sys/devices/system/cpu/cpufreq/policy#/walt/hispeed_load	cpu	WALT high-speed load	WALT · Ngưỡng tải để tăng xung	1:100	%	kernel/sched/walt/cpufreq_walt.c:1261
+/sys/devices/system/cpu/cpufreq/policy#/walt/pl	cpu	WALT predicted load	WALT · Dự báo tải	0|1	-	kernel/sched/walt/cpufreq_walt.c:1265
+/sys/devices/system/cpu/cpufreq/policy#/walt/boost	cpu	WALT load boost	WALT · Hệ số tăng tải	-30:100	%	kernel/sched/walt/cpufreq_walt.c:1266
+/sys/devices/system/cpu/cpufreq/policy#/schedutil/rate_limit_us	cpu	Schedutil update interval	Schedutil · Chu kỳ điều chỉnh xung	0:100000	us	kernel/sched/cpufreq_schedutil.c:617
+/sys/devices/system/cpu/cpufreq/policy#/conservative/sampling_down_factor	cpu	Conservative downshift factor	Conservative · Hệ số trì hoãn hạ xung	1:10	-	drivers/cpufreq/cpufreq_conservative.c:244
+/sys/devices/system/cpu/cpufreq/policy#/conservative/up_threshold	cpu	Conservative upshift threshold	Conservative · Ngưỡng tăng xung	51:100	%	drivers/cpufreq/cpufreq_conservative.c:245
+/sys/devices/system/cpu/cpufreq/policy#/conservative/ignore_nice_load	cpu	Conservative ignore low-priority load	Conservative · Bỏ qua tải ưu tiên thấp	0|1	-	drivers/cpufreq/cpufreq_conservative.c:246
+/sys/devices/system/cpu/cpufreq/policy#/conservative/down_threshold	cpu	Conservative downshift threshold	Conservative · Ngưỡng hạ xung	1:50	%	drivers/cpufreq/cpufreq_conservative.c:247
+/sys/devices/system/cpu/cpufreq/policy#/conservative/freq_step	cpu	Conservative frequency step	Conservative · Bước thay đổi xung	1:100	%	drivers/cpufreq/cpufreq_conservative.c:248
+/sys/devices/system/cpu/cpu#/core_ctl/offline_delay_ms	cpu	Core control offline delay	Thời gian chờ trước khi nghỉ nhân	10:1000	ms	kernel/sched/walt/core_ctl.c:608
+/sys/class/kgsl/kgsl-3d0/idle_timer	gpu	Adreno idle timeout	Adreno · Thời gian chờ khi rảnh	1:250	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/kgsl_pwrctrl.c:1100
+/sys/class/kgsl/kgsl-3d0/bus_split	gpu	Adreno separate bus control	Adreno · Điều khiển bus riêng	0|1	-	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/kgsl_pwrctrl.c:1114
+/sys/class/kgsl/kgsl-3d0/devfreq/mod_percent	gpu	Adreno TZ load multiplier	Adreno TZ · Hệ số tải GPU	50:150	%	drivers/devfreq/governor_msm_adreno_tz.c:155
+/proc/game_opt/task_boost/target_fps	game	Oplus heavy task target FPS	Oplus · FPS mục tiêu cho tác vụ nặng	30|45|60|90|120|144|165	-	drivers/soc/oplus/game_opt/task_boost/boost_proc.c:161
+/proc/game_opt/task_boost/htb_enable	game	Oplus heavy task boost	Oplus · Tăng tốc tác vụ nặng	0|1	-	drivers/soc/oplus/game_opt/task_boost/boost_proc.c:165
+/proc/game_opt/early_detect/target_fps	game	Oplus early detection target FPS	Oplus · FPS mục tiêu để phát hiện trễ	30|45|60|90|120|144|165	-	drivers/soc/oplus/game_opt/early_detect.c:840
+/proc/game_opt/early_detect/ed_enable	game	Oplus early frame delay detection	Oplus · Phát hiện sớm khung hình trễ	0|1	-	drivers/soc/oplus/game_opt/early_detect.c:841
+/proc/game_opt/multi_task/multi_task_util_enable	game	Oplus multi-task load tracking	Oplus · Theo dõi tải nhiều tác vụ	0|1	-	drivers/soc/oplus/game_opt/multi_task_util.c:554
+/proc/game_opt/task_boost/htb_strategy	game	Oplus heavy task timing strategy	Oplus · Cách tính thời gian tác vụ nặng	0|1	-	drivers/soc/oplus/game_opt/task_boost/boost_proc.c:163
+/proc/game_opt/task_boost/ct_enable	game	Oplus critical task boost	Oplus · Tăng tốc tác vụ quan trọng	0|1	-	drivers/soc/oplus/game_opt/critical_task_boost.c:727
+/proc/sys/vm/page-cluster	memory	Swap read-ahead order	Bậc đọc trước của bộ nhớ hoán đổi	0:5	-	kernel/sysctl.c:2095
+/proc/sys/vm/dirtytime_expire_seconds	memory	Lazy timestamp writeback interval	Chu kỳ ghi mốc thời gian tệp	60:86400	s	kernel/sysctl.c:2104
+/proc/sys/vm/page_lock_unfairness	memory	Page lock unfairness limit	Giới hạn số lần vượt hàng đợi khóa trang	0:20	-	kernel/sysctl.c:2141
+/proc/sys/vm/stat_interval	memory	VM statistics interval	Chu kỳ cập nhật thống kê bộ nhớ	1:60	s	kernel/sysctl.c:2198
+/proc/sys/vm/dirty_writeback_centisecs	memory	Writeback wake interval	Chu kỳ đánh thức luồng ghi dữ liệu	100:3000	cs	mm/page-writeback.c:2298
+/proc/sys/vm/dirty_expire_centisecs	memory	Dirty page expiry	Tuổi trang chờ ghi tối đa	500:12000	cs	mm/page-writeback.c:2305
+/proc/sys/vm/compaction_proactiveness	memory	Proactive memory compaction	Mức chủ động gom bộ nhớ	0:80	-	mm/compaction.c:3329
+/proc/sys/vm/extfrag_threshold	memory	External fragmentation threshold	Ngưỡng phân mảnh ngoài	0:1000	-	mm/compaction.c:3338
+/proc/sys/vm/compact_unevictable_allowed	memory	Move unevictable pages during compaction	Di chuyển trang không thể thu hồi khi gom bộ nhớ	0|1	-	mm/compaction.c:3347
+/proc/sys/vm/watermark_boost_factor	memory	Watermark boost factor	Hệ số tăng ngưỡng bộ nhớ trống	0:20000	-	mm/page_alloc.c:6805
+/proc/sys/vm/watermark_scale_factor	memory	Watermark spacing	Khoảng cách giữa các ngưỡng bộ nhớ trống	1:200	-	mm/page_alloc.c:6813
+/sys/kernel/mm/transparent_hugepage/shrink_underused	memory	Split underused huge pages	Tách trang lớn ít sử dụng	0|1	-	mm/huge_memory.c:474
+/sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs	memory	THP scan pause	THP · Khoảng nghỉ giữa các lần quét	1000:60000	ms	mm/khugepaged.c:159
+/sys/kernel/mm/transparent_hugepage/khugepaged/alloc_sleep_millisecs	memory	THP allocation retry delay	THP · Thời gian chờ cấp phát lại	1000:120000	ms	mm/khugepaged.c:186
+/sys/kernel/mm/transparent_hugepage/khugepaged/pages_to_scan	memory	THP pages per scan	THP · Số trang mỗi lần quét	512:16384	-	mm/khugepaged.c:210
+/sys/kernel/mm/transparent_hugepage/khugepaged/defrag	memory	THP background defragmentation	THP · Chống phân mảnh nền	0|1	-	mm/khugepaged.c:244
+/sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none	memory	THP empty PTE limit	THP · Giới hạn mục bảng trang trống	0:511	-	mm/khugepaged.c:276
+/sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_swap	memory	THP swapped PTE limit	THP · Giới hạn mục bảng trang đã hoán đổi	0:511	-	mm/khugepaged.c:302
+/sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_shared	memory	THP shared PTE limit	THP · Giới hạn mục bảng trang dùng chung	0:511	-	mm/khugepaged.c:328
+/sys/kernel/mm/uksm/max_cpu_percentage	memory	UKSM CPU budget	UKSM · Giới hạn sử dụng CPU	1:30	%	mm/uksm.c:5129
+/sys/kernel/mm/uksm/run	memory	UKSM duplicate page merging	UKSM · Gộp trang trùng lặp	0|1	-	mm/uksm.c:5244
+/sys/kernel/mm/uksm/abundant_threshold	memory	UKSM abundant page threshold	UKSM · Ngưỡng trang trùng lặp	0:99	-	mm/uksm.c:5267
+/sys/kernel/mm/uksm/thrash_threshold	memory	UKSM thrashing threshold	UKSM · Ngưỡng gộp và tách liên tục	0:99	-	mm/uksm.c:5290
+/sys/module/uxmem_opt/parameters/enable	memory	Oplus foreground memory optimization	Oplus · Tối ưu bộ nhớ ứng dụng đang dùng	Y|N	-	mm/oplus_mm/uxmem_opt.c:75
+/sys/module/dynamic_readahead/parameters/enable	memory	Oplus dynamic read-ahead	Oplus · Đọc trước theo tải bộ nhớ	Y|N	-	mm/oplus_mm/dynamic_readahead.c:22
+/sys/module/dynamic_readahead/parameters/background_ra_pages	memory	Background read-ahead pages	Số trang đọc trước cho tác vụ nền	0:128	-	mm/oplus_mm/dynamic_readahead.c:25
+/sys/module/proactive_compact/parameters/compaction_proactiveness	memory	Oplus proactive compaction	Oplus · Mức chủ động gom bộ nhớ	0:80	-	mm/oplus_mm/proactive_compact.c:195
+/sys/block/zram#/queue/nomerges	memory	zram request merge policy	zram · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/kernel/mm/transparent_hugepage/use_zero_page	memory	THP shared zero page	THP · Dùng chung trang trống	0|1	-	mm/huge_memory.c:445
+/sys/kernel/mm/transparent_hugepage/hugepages-#kB/enabled	memory	Anonymous THP policy by page size	THP · Chính sách theo kích thước trang ẩn danh	always|inherit|madvise|never	-	mm/huge_memory.c:561
+/sys/kernel/mm/transparent_hugepage/defrag	memory	THP defragmentation policy	THP · Chính sách chống phân mảnh	always|defer|defer+madvise|madvise|never	-	mm/huge_memory.c:431
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/sample_ms	memory	DDR bandwidth sample interval	DDR · Chu kỳ lấy mẫu băng thông	1:50	ms	drivers/soc/qcom/dcvs/bwmon.c:329
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/window_ms	memory	DDR bandwidth monitor window	DDR · Khoảng đo băng thông	50:250	ms	drivers/soc/qcom/dcvs/bwmon.c:335
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/guard_band_mbps	memory	DDR bandwidth margin	DDR · Băng thông dự phòng	0:1000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:338
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/decay_rate	memory	DDR bandwidth decay rate	DDR · Tốc độ giảm băng thông	1:100	%	drivers/soc/qcom/dcvs/bwmon.c:341
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/io_percent	memory	DDR I/O utilization target	DDR · Mức sử dụng I/O mục tiêu	5:100	%	drivers/soc/qcom/dcvs/bwmon.c:344
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/bw_step	memory	DDR bandwidth step	DDR · Bước điều chỉnh băng thông	50:1000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:352
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/up_scale	memory	DDR upward scaling	DDR · Hệ số tăng băng thông	0:200	%	drivers/soc/qcom/dcvs/bwmon.c:355
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/up_thres	memory	DDR bandwidth increase threshold	DDR · Ngưỡng tăng băng thông	1:100	%	drivers/soc/qcom/dcvs/bwmon.c:358
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/down_thres	memory	DDR bandwidth decrease threshold	DDR · Ngưỡng giảm băng thông	0:90	%	drivers/soc/qcom/dcvs/bwmon.c:361
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/down_count	memory	DDR samples before reduction	DDR · Số mẫu trước khi giảm	1:30	-	drivers/soc/qcom/dcvs/bwmon.c:364
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/hist_memory	memory	DDR history length	DDR · Độ dài lịch sử tải	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:367
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/hyst_trigger_count	memory	DDR hysteresis trigger count	DDR · Số lần kích hoạt giữ tải	1:30	-	drivers/soc/qcom/dcvs/bwmon.c:370
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/hyst_length	memory	DDR hysteresis duration	DDR · Số chu kỳ giữ tải	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:373
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/idle_length	memory	DDR idle duration	DDR · Số chu kỳ nhàn rỗi	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:376
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/idle_mbps	memory	DDR idle bandwidth threshold	DDR · Ngưỡng băng thông khi rảnh	0:2000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:379
+/sys/devices/system/cpu/bus_dcvs/DDR/19091000.qcom,bwmon-ddr/ab_scale	memory	DDR average bandwidth scale	DDR · Hệ số băng thông trung bình	25:150	%	drivers/soc/qcom/dcvs/bwmon.c:382
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/sample_ms	memory	LLCC bandwidth sample interval	LLCC · Chu kỳ lấy mẫu băng thông	1:50	ms	drivers/soc/qcom/dcvs/bwmon.c:329
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/window_ms	memory	LLCC bandwidth monitor window	LLCC · Khoảng đo băng thông	50:250	ms	drivers/soc/qcom/dcvs/bwmon.c:335
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/guard_band_mbps	memory	LLCC bandwidth margin	LLCC · Băng thông dự phòng	0:1000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:338
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/decay_rate	memory	LLCC bandwidth decay rate	LLCC · Tốc độ giảm băng thông	1:100	%	drivers/soc/qcom/dcvs/bwmon.c:341
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/io_percent	memory	LLCC I/O utilization target	LLCC · Mức sử dụng I/O mục tiêu	5:100	%	drivers/soc/qcom/dcvs/bwmon.c:344
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/bw_step	memory	LLCC bandwidth step	LLCC · Bước điều chỉnh băng thông	50:1000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:352
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/up_scale	memory	LLCC upward scaling	LLCC · Hệ số tăng băng thông	0:200	%	drivers/soc/qcom/dcvs/bwmon.c:355
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/up_thres	memory	LLCC bandwidth increase threshold	LLCC · Ngưỡng tăng băng thông	1:100	%	drivers/soc/qcom/dcvs/bwmon.c:358
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/down_thres	memory	LLCC bandwidth decrease threshold	LLCC · Ngưỡng giảm băng thông	0:90	%	drivers/soc/qcom/dcvs/bwmon.c:361
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/down_count	memory	LLCC samples before reduction	LLCC · Số mẫu trước khi giảm	1:30	-	drivers/soc/qcom/dcvs/bwmon.c:364
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/hist_memory	memory	LLCC history length	LLCC · Độ dài lịch sử tải	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:367
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/hyst_trigger_count	memory	LLCC hysteresis trigger count	LLCC · Số lần kích hoạt giữ tải	1:30	-	drivers/soc/qcom/dcvs/bwmon.c:370
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/hyst_length	memory	LLCC hysteresis duration	LLCC · Số chu kỳ giữ tải	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:373
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/idle_length	memory	LLCC idle duration	LLCC · Số chu kỳ nhàn rỗi	0:60	-	drivers/soc/qcom/dcvs/bwmon.c:376
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/idle_mbps	memory	LLCC idle bandwidth threshold	LLCC · Ngưỡng băng thông khi rảnh	0:2000	MB/s	drivers/soc/qcom/dcvs/bwmon.c:379
+/sys/devices/system/cpu/bus_dcvs/LLCC/190b6400.qcom,bwmon-llcc/ab_scale	memory	LLCC average bandwidth scale	LLCC · Hệ số băng thông trung bình	25:150	%	drivers/soc/qcom/dcvs/bwmon.c:382
+/proc/oplus_io_priority/enable	storage	Oplus foreground I/O priority	Oplus · Ưu tiên I/O cho ứng dụng đang dùng	0|1	-	drivers/soc/oplus/storage/oplus_io_priority.c:313
+/proc/ufs_feature/fastdiscard_en	storage	Oplus UFS fast discard	Oplus · Thu hồi khối UFS nhanh	0|1	-	drivers/soc/oplus/storage/oplus_ufs_fastdiscard.c:95
+/sys/block/sda/queue/nomerges	storage	sda request merge policy	sda · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/block/sda/queue/rq_affinity	storage	sda completion CPU affinity	sda · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
+/sys/block/sda/queue/iosched/read_expire	storage	sda deadline read expiry	sda · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
+/sys/block/sda/queue/iosched/write_expire	storage	sda deadline write expiry	sda · Thời hạn ghi	100|200|500|1000|2000|2500|3000|5000	ms	block/mq-deadline.c:1041
+/sys/block/sda/queue/iosched/writes_starved	storage	sda read batches before writes	sda · Số lượt đọc trước khi ghi	0:8	-	block/mq-deadline.c:1042
+/sys/block/sda/queue/iosched/front_merges	storage	sda front merges	sda · Gộp yêu cầu ở đầu	0|1	-	block/mq-deadline.c:1043
+/sys/block/sda/queue/iosched/fifo_batch	storage	sda deadline FIFO batch size	sda · Số yêu cầu mỗi đợt FIFO	1:64	-	block/mq-deadline.c:1045
+/sys/block/sda/queue/iosched/bq_refill_below_ratio	storage	sda ADIOS refill threshold	sda · Ngưỡng bổ sung hàng đợi ADIOS	0:100	%	block/adios.c:1914
+/sys/block/sda/queue/iosched/back_seek_max	storage	sda BFQ backward seek limit	sda · Giới hạn tìm lùi BFQ	0:65536	KiB	block/bfq-iosched.c:7633
+/sys/block/sda/queue/iosched/back_seek_penalty	storage	sda BFQ backward seek penalty	sda · Hệ số phạt tìm lùi BFQ	1:16	-	block/bfq-iosched.c:7634
+/sys/block/sda/queue/iosched/slice_idle_us	storage	sda BFQ idle slice	sda · Khoảng chờ BFQ	0:32000	us	block/bfq-iosched.c:7636
+/sys/block/sda/queue/iosched/read_lat_nsec	storage	sda Kyber read latency target	sda · Mục tiêu độ trễ đọc Kyber	100000:10000000	ns	block/kyber-iosched.c:893
+/sys/block/sda/queue/iosched/write_lat_nsec	storage	sda Kyber write latency target	sda · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
+/sys/block/mmcblk#/queue/nomerges	storage	mmcblk request merge policy	mmcblk · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/block/mmcblk#/queue/rq_affinity	storage	mmcblk completion CPU affinity	mmcblk · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
+/sys/block/mmcblk#/queue/iosched/read_expire	storage	mmcblk deadline read expiry	mmcblk · Thời hạn đọc	40|100|200|300|400|500|1000	ms	block/mq-deadline.c:1040
+/sys/block/mmcblk#/queue/iosched/write_expire	storage	mmcblk deadline write expiry	mmcblk · Thời hạn ghi	100|200|500|1000|2000|2500|3000|5000	ms	block/mq-deadline.c:1041
+/sys/block/mmcblk#/queue/iosched/writes_starved	storage	mmcblk read batches before writes	mmcblk · Số lượt đọc trước khi ghi	0:8	-	block/mq-deadline.c:1042
+/sys/block/mmcblk#/queue/iosched/front_merges	storage	mmcblk front merges	mmcblk · Gộp yêu cầu ở đầu	0|1	-	block/mq-deadline.c:1043
+/sys/block/mmcblk#/queue/iosched/fifo_batch	storage	mmcblk deadline FIFO batch size	mmcblk · Số yêu cầu mỗi đợt FIFO	1:64	-	block/mq-deadline.c:1045
+/sys/block/mmcblk#/queue/iosched/bq_refill_below_ratio	storage	mmcblk ADIOS refill threshold	mmcblk · Ngưỡng bổ sung hàng đợi ADIOS	0:100	%	block/adios.c:1914
+/sys/block/mmcblk#/queue/iosched/back_seek_max	storage	mmcblk BFQ backward seek limit	mmcblk · Giới hạn tìm lùi BFQ	0:65536	KiB	block/bfq-iosched.c:7633
+/sys/block/mmcblk#/queue/iosched/back_seek_penalty	storage	mmcblk BFQ backward seek penalty	mmcblk · Hệ số phạt tìm lùi BFQ	1:16	-	block/bfq-iosched.c:7634
+/sys/block/mmcblk#/queue/iosched/slice_idle_us	storage	mmcblk BFQ idle slice	mmcblk · Khoảng chờ BFQ	0:32000	us	block/bfq-iosched.c:7636
+/sys/block/mmcblk#/queue/iosched/read_lat_nsec	storage	mmcblk Kyber read latency target	mmcblk · Mục tiêu độ trễ đọc Kyber	100000:10000000	ns	block/kyber-iosched.c:893
+/sys/block/mmcblk#/queue/iosched/write_lat_nsec	storage	mmcblk Kyber write latency target	mmcblk · Mục tiêu độ trễ ghi Kyber	100000:30000000	ns	block/kyber-iosched.c:894
+/sys/block/dm-#/queue/nomerges	storage	dm- request merge policy	dm- · Chính sách gộp yêu cầu	0|1|2	-	block/blk-sysfs.c:520
+/sys/block/dm-#/queue/rq_affinity	storage	dm- completion CPU affinity	dm- · CPU xử lý khi hoàn tất I/O	0|1|2	-	block/blk-sysfs.c:521
+/sys/fs/f2fs/dm-#/readdir_ra	storage	F2FS directory read-ahead	F2FS · Đọc trước thư mục	0|1	-	fs/f2fs/sysfs.c:1220
+/sys/fs/f2fs/dm-#/seq_file_ra_mul	storage	F2FS sequential read-ahead factor	F2FS · Hệ số đọc trước tuần tự	2:32	-	fs/f2fs/sysfs.c:1225
+/proc/sys/net/core/wmem_max	network	Maximum send buffer	Bộ đệm gửi tối đa	65536:16777216	B	net/core/sysctl_net_core.c:381
+/proc/sys/net/core/rmem_max	network	Maximum receive buffer	Bộ đệm nhận tối đa	65536:16777216	B	net/core/sysctl_net_core.c:389
+/proc/sys/net/core/dev_weight	network	NAPI packet weight	Trọng số xử lý gói NAPI	16:256	-	net/core/sysctl_net_core.c:421
+/proc/sys/net/core/dev_weight_rx_bias	network	Receive processing weight	Trọng số xử lý khi nhận	1:4	-	net/core/sysctl_net_core.c:429
+/proc/sys/net/core/dev_weight_tx_bias	network	Transmit processing weight	Trọng số xử lý khi gửi	1:4	-	net/core/sysctl_net_core.c:437
+/proc/sys/net/core/netdev_max_backlog	network	Receive queue capacity	Sức chứa hàng đợi nhận	256:8192	-	net/core/sysctl_net_core.c:445
+/proc/sys/net/core/busy_poll	network	Socket busy polling	Thời gian thăm dò socket	0:100	us	net/core/sysctl_net_core.c:564
+/proc/sys/net/core/busy_read	network	Socket busy read	Thời gian chờ đọc socket	0:100	us	net/core/sysctl_net_core.c:572
+/proc/sys/net/core/netdev_budget	network	NAPI packet budget	Số gói tối đa mỗi lượt NAPI	64:1024	-	net/core/sysctl_net_core.c:589
+/proc/sys/net/core/netdev_budget_usecs	network	NAPI time budget	Thời gian tối đa mỗi lượt NAPI	8000:20000	us	net/core/sysctl_net_core.c:612
+/proc/sys/net/core/gro_normal_batch	network	GRO batch size	Số gói mỗi đợt GRO	1:64	-	net/core/sysctl_net_core.c:645
+/proc/sys/net/ipv4/tcp_ecn	network	TCP explicit congestion notification	TCP · Thông báo tắc nghẽn rõ ràng	0|1|2	-	net/ipv4/sysctl_net_ipv4.c:674
+/proc/sys/net/ipv4/tcp_ecn_fallback	network	TCP ECN fallback	TCP · Dự phòng khi ECN thất bại	0|1	-	net/ipv4/sysctl_net_ipv4.c:683
+/proc/sys/net/ipv4/tcp_mtu_probing	network	TCP path MTU discovery probing	TCP · Dò MTU trên đường truyền	0|1|2	-	net/ipv4/sysctl_net_ipv4.c:816
+/proc/sys/net/ipv4/tcp_reordering	network	TCP packet reordering threshold	TCP · Ngưỡng gói đến sai thứ tự	3:32	-	net/ipv4/sysctl_net_ipv4.c:968
+/proc/sys/net/ipv4/tcp_sack	network	TCP selective acknowledgment	TCP · Xác nhận có chọn lọc	0|1	-	net/ipv4/sysctl_net_ipv4.c:1103
+/proc/sys/net/ipv4/tcp_window_scaling	network	TCP window scaling	TCP · Mở rộng cửa sổ truyền	0|1	-	net/ipv4/sysctl_net_ipv4.c:1110
+/proc/sys/net/ipv4/tcp_thin_linear_timeouts	network	Linear timeout for thin TCP streams	TCP · Thời gian chờ tuyến tính cho luồng thưa	0|1	-	net/ipv4/sysctl_net_ipv4.c:1140
+/proc/sys/net/ipv4/tcp_slow_start_after_idle	network	TCP slow start after idle	TCP · Khởi động chậm sau khi rảnh	0|1	-	net/ipv4/sysctl_net_ipv4.c:1147
+/proc/sys/net/ipv4/tcp_dsack	network	TCP duplicate selective acknowledgment	TCP · Xác nhận gói trùng lặp	0|1	-	net/ipv4/sysctl_net_ipv4.c:1197
+/proc/sys/net/ipv4/tcp_no_metrics_save	network	Skip saving TCP route metrics	TCP · Bỏ lưu chỉ số đường truyền	0|1	-	net/ipv4/sysctl_net_ipv4.c:1229
+/proc/sys/net/ipv4/tcp_no_ssthresh_metrics_save	network	Skip saving TCP slow start threshold	TCP · Bỏ lưu ngưỡng khởi động chậm	0|1	-	net/ipv4/sysctl_net_ipv4.c:1236
+/proc/sys/net/ipv4/tcp_moderate_rcvbuf	network	TCP receive buffer autotuning	TCP · Tự điều chỉnh bộ đệm nhận	0|1	-	net/ipv4/sysctl_net_ipv4.c:1245
+/proc/sys/net/ipv4/tcp_limit_output_bytes	network	TCP queued output limit	TCP · Giới hạn dữ liệu chờ gửi	65536:4194304	B	net/ipv4/sysctl_net_ipv4.c:1266
+/proc/sys/net/ipv4/tcp_autocorking	network	TCP small write coalescing	TCP · Gộp các lần ghi nhỏ	0|1	-	net/ipv4/sysctl_net_ipv4.c:1305
+/proc/sys/net/ipv4/tcp_pacing_ss_ratio	network	TCP slow start pacing	TCP · Nhịp gửi khi khởi động chậm	100:300	%	net/ipv4/sysctl_net_ipv4.c:1321
+/proc/sys/net/ipv4/tcp_pacing_ca_ratio	network	TCP congestion avoidance pacing	TCP · Nhịp gửi khi tránh tắc nghẽn	100:200	%	net/ipv4/sysctl_net_ipv4.c:1330
+/proc/sys/net/ipv4/tcp_comp_sack_delay_ns	network	TCP SACK batching delay	TCP · Độ trễ gộp SACK	0:5000000	ns	net/ipv4/sysctl_net_ipv4.c:1355
+/proc/sys/net/ipv4/tcp_comp_sack_slack_ns	network	TCP SACK timer slack	TCP · Dung sai bộ hẹn giờ SACK	0:500000	ns	net/ipv4/sysctl_net_ipv4.c:1362
+/proc/sys/net/ipv4/tcp_comp_sack_nr	network	TCP SACK compression limit	TCP · Giới hạn gộp SACK	0:256	-	net/ipv4/sysctl_net_ipv4.c:1369
+/sys/module/tcp_cubic/parameters/fast_convergence	network	CUBIC fast convergence	CUBIC · Hội tụ nhanh	0|1	-	net/ipv4/tcp_cubic.c:65
+/sys/module/tcp_cubic/parameters/tcp_friendliness	network	CUBIC TCP fairness	CUBIC · Chia sẻ băng thông công bằng	0|1	-	net/ipv4/tcp_cubic.c:73
+/sys/module/tcp_cubic/parameters/hystart	network	CUBIC hybrid slow start	CUBIC · Khởi động chậm kết hợp	0|1	-	net/ipv4/tcp_cubic.c:75
+/sys/module/tcp_cubic/parameters/hystart_detect	network	CUBIC HyStart detection	CUBIC · Cơ chế phát hiện HyStart	1|2|3	-	net/ipv4/tcp_cubic.c:77
+/sys/module/tcp_cubic/parameters/hystart_low_window	network	CUBIC HyStart window threshold	CUBIC · Ngưỡng cửa sổ HyStart	4:64	-	net/ipv4/tcp_cubic.c:80
+/sys/module/tcp_cubic/parameters/hystart_ack_delta_us	network	CUBIC HyStart ACK spacing	CUBIC · Khoảng cách giữa ACK	100:10000	us	net/ipv4/tcp_cubic.c:82
+/sys/module/tcp_htcp/parameters/use_rtt_scaling	network	H-TCP round trip scaling	H-TCP · Điều chỉnh theo độ trễ khứ hồi	0|1	-	net/ipv4/tcp_htcp.c:19
+/sys/module/tcp_htcp/parameters/use_bandwidth_switch	network	H-TCP bandwidth switching	H-TCP · Chuyển chế độ băng thông	0|1	-	net/ipv4/tcp_htcp.c:23
+/sys/module/tcp_bic/parameters/fast_convergence	network	BIC fast convergence	BIC · Hội tụ nhanh	0|1	-	net/ipv4/tcp_bic.c:46
+/sys/module/tcp_bic/parameters/low_window	network	BIC low window threshold	BIC · Ngưỡng cửa sổ nhỏ	4:64	-	net/ipv4/tcp_bic.c:50
+/sys/class/drm/sde-crtc-#/fps_periodicity_ms	display	SDE FPS measurement interval	SDE · Chu kỳ đo FPS	100:5000	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/display-drivers/msm/sde/sde_crtc.c:581
+/sys/class/qcom-battery/charge_control_en	battery	Charge threshold control	Điều khiển ngưỡng sạc	0|1	-	drivers/power/supply/qti_battery_charger.c:2236
+/sys/devices/virtual/touch/touch_dev/gesture_single_tap_enabled	input	Xiaomi single tap gesture	Xiaomi · Cử chỉ chạm một lần	0|1	-	drivers/input/touchscreen/xiaomi/xiaomi_touch.c:292
+/sys/devices/virtual/touch/touch_dev/bump_sample_rate	input	Xiaomi high touch sample rate	Xiaomi · Tăng tần số lấy mẫu cảm ứng	0|1	-	drivers/input/touchscreen/xiaomi/xiaomi_touch.c:437
+/sys/module/workqueue/parameters/cpu_intensive_thresh_us	system	CPU-intensive work threshold	Ngưỡng xác định tác vụ dùng nhiều CPU	1000:100000	us	kernel/workqueue.c:370
+/sys/power/pm_async	system	Asynchronous device suspend	Chuyển thiết bị sang trạng thái ngủ bất đồng bộ	0|1	-	kernel/power/main.c:222
+/sys/module/usbcore/parameters/autosuspend	system	Default USB autosuspend delay	Độ trễ ngủ mặc định của thiết bị USB	1:60	s	drivers/usb/core/usb.c:68
+/sys/class/thermal/power_save/powersave_mode	system	Xiaomi power saving hint	Xiaomi · Gợi ý tiết kiệm pin	-1|0|1	-	drivers/thermal/mi_thermal_interface.c:815
+/sys/class/thermal/power_save/power_level	system	Xiaomi power level hint	Xiaomi · Gợi ý mức năng lượng	-1|0|1	-	drivers/thermal/mi_thermal_interface.c:816
+/sys/class/thermal/thermal_message/balance_mode	system	Xiaomi balanced mode hint	Xiaomi · Gợi ý chế độ cân bằng	0|1	-	drivers/thermal/mi_thermal_interface.c:367
+/sys/module/mutex/parameters/mutex_opt_spin_time_threshold	system	Oplus mutex spin limit	Oplus · Giới hạn chờ khóa mutex	10000:100000	ns	kernel/locking/oplus_locking/mutex.c:174
+/sys/module/mutex/parameters/mutex_ux_opt_spin_time_threshold	system	Oplus UX mutex spin limit	Oplus · Giới hạn chờ khóa mutex cho UX	10000:150000	ns	kernel/locking/oplus_locking/mutex.c:175
+/sys/module/rwsem/parameters/rwsem_opt_spin_time_threshold	system	Oplus read-write lock spin limit	Oplus · Giới hạn chờ khóa đọc ghi	5000:60000	ns	kernel/locking/oplus_locking/rwsem.c:249
+/sys/module/rwsem/parameters/rwsem_ux_opt_spin_time_threshold	system	Oplus UX read-write lock spin limit	Oplus · Giới hạn chờ khóa đọc ghi cho UX	5000:80000	ns	kernel/locking/oplus_locking/rwsem.c:250
+/sys/module/binder_sched/parameters/binder_ux_enable	system	Oplus asynchronous Binder UX priority	Oplus · Ưu tiên UX cho Binder bất đồng bộ	0|1	-	drivers/android/oplus_binder/binder_sched.c:2555
+/sys/module/binder_sched/parameters/binder_async_insert_queue	system	Oplus asynchronous Binder queue insertion	Oplus · Chèn vào hàng đợi Binder bất đồng bộ	0|1	-	drivers/android/oplus_binder/binder_sched.c:2556
+/sys/module/binder_sched/parameters/binder_sync_insert_queue	system	Oplus synchronous Binder queue insertion	Oplus · Chèn vào hàng đợi Binder đồng bộ	0|1	-	drivers/android/oplus_binder/binder_sched.c:2557
+/sys/module/binder_sched/parameters/binder_set_last_async_ux	system	Oplus previous asynchronous Binder UX hint	Oplus · Gợi ý UX cho lần gọi Binder bất đồng bộ trước	0|1	-	drivers/android/oplus_binder/binder_sched.c:2558
+/sys/module/binder_sched/parameters/binder_set_async_ux_after_pending	system	Oplus Binder UX after pending work	Oplus · Ưu tiên UX sau khi xử lý hàng đợi Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2559
+/sys/module/binder_sched/parameters/binder_allow_accumulate_ux	system	Oplus cumulative Binder UX priority	Oplus · Cộng dồn ưu tiên UX của Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2560

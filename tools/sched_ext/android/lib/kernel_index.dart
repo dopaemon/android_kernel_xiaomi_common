@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Source declarations and build evidence never imply a node exists on a phone.
+enum Dataset {
+  controls,
+  sys,
+  sysctl,
+  proc,
+  modules,
+  config,
+  built,
+  packaged,
+  source;
+
+  bool get live => index <= config.index;
+  bool get paths =>
+      this == sys || this == sysctl || this == proc || this == controls;
+  String label(bool vi) => switch (this) {
+    controls => vi ? 'Tinh chỉnh' : 'Controls',
+    sys => '/sys',
+    sysctl => '/proc/sys',
+    proc => vi ? 'Hãng' : 'Vendor',
+    modules => vi ? 'Module đang chạy' : 'Loaded modules',
+    config => vi ? 'Cấu hình máy' : 'Device config',
+    built => 'Kconfig',
+    packaged => vi ? 'Module đã build' : 'Built modules',
+    source => vi ? 'Khai báo' : 'Declarations',
+  };
+}
+
+class ControlRule {
+  ControlRule(List<String> fields)
+    : path = fields[0],
+      group = fields[1],
+      en = fields[2],
+      vi = fields[3],
+      spec = fields[4],
+      unit = fields[5] == '-' ? '' : fields[5],
+      source = fields[6];
+  final String path, group, en, vi, spec, unit, source;
+  late final RegExp pattern = RegExp(
+    '^${path.split('#').map(RegExp.escape).join(r'[0-9]+')}\$',
+  );
+  bool matches(String node) =>
+      path == node || (path.contains('#') && pattern.hasMatch(node));
+  bool get numeric => spec.contains(':');
+  bool accepts(String value) {
+    if (!numeric) return spec.split('|').contains(value);
+    if (!RegExp(r'^(0|-?[1-9][0-9]*)$').hasMatch(value)) return false;
+    final number = int.tryParse(value);
+    final limits = spec.split(':');
+    return number != null &&
+        number >= int.parse(limits.first) &&
+        number <= int.parse(limits.last);
+  }
+
+  String name(bool vietnamese) => vietnamese ? vi : en;
+}
+
+class EntryData {
+  const EntryData(
+    this.name,
+    this.detail,
+    this.tag, {
+    this.rule,
+    this.writable = false,
+  });
+  final String name, detail, tag;
+  final ControlRule? rule;
+  final bool writable;
+  bool contains(String needle) =>
+      needle.isEmpty ||
+      name.toLowerCase().contains(needle) ||
+      detail.toLowerCase().contains(needle) ||
+      tag.toLowerCase().contains(needle) ||
+      (rule != null &&
+          ('${rule!.vi} ${rule!.en} ${rule!.group} ${rule!.path}')
+              .toLowerCase()
+              .contains(needle));
+}
+
+class KernelIndex {
+  KernelIndex(this.revision, this.rules, this.datasets);
+  final String revision;
+  final List<ControlRule> rules;
+  final Map<Dataset, List<EntryData>> datasets;
+
+  static Future<KernelIndex> load(String registry) async {
+    final raw = await rootBundle.loadString('assets/kernel.json');
+    return compute(decode, (raw, registry));
+  }
+
+  static KernelIndex decode((String, String) input) {
+    final catalog = jsonDecode(input.$1) as Map<String, dynamic>;
+    final rules = <ControlRule>[];
+    for (final line in const LineSplitter().convert(input.$2)) {
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final f = line.split('\t');
+      if (f.length != 7 || !f.first.startsWith('/')) {
+        throw const FormatException('Invalid control registry');
+      }
+      rules.add(ControlRule(f));
+    }
+    final config = catalog['config'] as Map<String, dynamic>;
+    final modules = catalog['modules'] as List;
+    final declarations = catalog['interfaces'] as List;
+    return KernelIndex(catalog['revision'], rules, {
+      Dataset.built: [
+        for (final e in config.entries) EntryData(e.key, '', e.value),
+      ],
+      Dataset.packaged: [
+        for (final path in modules) EntryData(path.split('/').last, path, 'ko'),
+      ],
+      Dataset.source: [
+        for (final r in declarations)
+          EntryData(r[2], r[0], r[1] + (r[3] == '' ? '' : ' · ${r[3]}')),
+      ],
+    });
+  }
+
+  List<EntryData> get templates => [
+    for (final r in rules) EntryData(r.path, r.source, r.group, rule: r),
+  ];
+
+  static List<EntryData> parseLive((Dataset, String, List<ControlRule>) input) {
+    final (dataset, raw, rules) = input;
+    final list = <EntryData>[];
+    final exact = {
+      for (final rule in rules)
+        if (!rule.path.contains('#')) rule.path: rule,
+    };
+    final dynamicRules = <String, List<ControlRule>>{};
+    for (final rule in rules.where((r) => r.path.contains('#'))) {
+      final key = rule.path.split('/').last;
+      dynamicRules
+          .putIfAbsent(key.contains('#') ? '*' : key, () => [])
+          .add(rule);
+    }
+    for (final line in const LineSplitter().convert(raw)) {
+      if (dataset == Dataset.config) {
+        final i = line.indexOf('=');
+        if (i > 0 && line.startsWith('CONFIG_')) {
+          list.add(EntryData(line.substring(0, i), '', line.substring(i + 1)));
+        }
+        continue;
+      }
+      final f = line.split('\t');
+      if (dataset == Dataset.modules) {
+        if (f.length == 3) list.add(EntryData(f[0], '${f[1]} B', '× ${f[2]}'));
+        continue;
+      }
+      if (f.length != 2 || !f[1].startsWith('/')) continue;
+      final mode = int.tryParse(f.first, radix: 8);
+      if (mode == null) continue;
+      final node = f.last;
+      final name = node.substring(node.lastIndexOf('/') + 1);
+      ControlRule? rule = exact[node];
+      if (rule == null) {
+        for (final possible in [dynamicRules[name], dynamicRules['*']]) {
+          if (possible == null) continue;
+          for (final candidate in possible) {
+            if (candidate.matches(node)) {
+              rule = candidate;
+              break;
+            }
+          }
+          if (rule != null) break;
+        }
+      }
+      list.add(
+        EntryData(node, name, f.first, rule: rule, writable: mode & 0x92 != 0),
+      );
+    }
+    list.sort((a, b) => a.name.compareTo(b.name));
+    return list;
+  }
+}
+
+class ScanResult {
+  const ScanResult(this.items, this.partial);
+  final List<EntryData> items;
+  final bool partial;
+}
+
+class ExploreFailure implements Exception {
+  const ExploreFailure(this.code);
+  final String code;
+  @override
+  String toString() => code;
+}

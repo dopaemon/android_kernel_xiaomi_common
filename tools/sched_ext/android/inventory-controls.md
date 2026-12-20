@@ -1,0 +1,39 @@
+# Danh mục tinh chỉnh DoraCore
+
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **213 mẫu đường dẫn** thuộc 10 nhóm. Có 181 đường dẫn cố định và 32 mẫu chứa một dấu `#` đại diện cho một hoặc nhiều chữ số. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+
+Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
+
+| Nhóm | Mẫu | Phạm vi |
+| --- | ---: | --- |
+| CPU | 48 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
+| GPU | 3 | Bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
+| Trò chơi | 7 | Oplus Game Opt, ngưỡng FPS và tăng tốc tác vụ nặng |
+| Bộ nhớ | 63 | DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
+| Lưu trữ | 32 | UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Mạng | 40 | Bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Màn hình | 1 | Chu kỳ đo FPS của SDE |
+| Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
+| Cảm ứng | 2 | Xiaomi, chạm một lần và tăng tần số lấy mẫu |
+| Hệ thống | 16 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+
+## Cách đọc và hoàn tác
+
+Tệp UTF-8 dùng tab, không có dòng tiêu đề. Bảy cột lần lượt là đường dẫn, nhóm, nhãn tiếng Anh, nhãn tiếng Việt, quy tắc giá trị, đơn vị và vị trí khai báo trong mã nguồn. Dấu `-` ở cột đơn vị nghĩa là không kèm đơn vị. Khoảng `min:max` gồm cả hai đầu. Các giá trị cách nhau bằng `|` là lựa chọn riêng biệt và phân biệt chữ hoa, chữ thường. Giới hạn trong app có thể hẹp hơn giới hạn của driver.
+
+Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển kiểm tra lại giá trị cũ ngay trước khi ghi và đối chiếu kết quả sau khi ghi. Với THP, lựa chọn hiện hành nằm trong ngoặc vuông. Nếu giá trị cũ nằm ngoài quy tắc hoặc đã thay đổi, hãy đọc lại trước khi tiếp tục. Muốn hoàn tác, chọn lại giá trị đã ghi nhận. Nếu dịch vụ hệ thống đang quản lý cùng một nút, giá trị có thể đổi lại. Các thay đổi ở đây không được lưu vào cấu hình khởi động của Toolkit.
+
+## Giới hạn theo driver
+
+- **CPU.** Mayfly bật `CONFIG_SCHED_BORE=y` và `CONFIG_SCHED_WALT=m`. Các nút WALT phụ thuộc vào module. Mã 4 của chính sách cửa sổ tải bị loại vì [walt.h](../../../kernel/sched/walt/walt.h#L458) định nghĩa nó là trạng thái không hợp lệ.
+- **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh chính sách gộp yêu cầu I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
+- **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
+- **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
+- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
+
+## Đối chiếu các điều khiển theo nhà sản xuất
+
+- **Qualcomm DCVS.** Hai nút Waipio được khai báo tại [waipio.dtsi](../../../arch/arm64/boot/dts/vendor/qcom/waipio.dtsi#L2956). Tên thiết bị gồm địa chỉ và tên nút theo [of_device_make_bus_id](../../../drivers/of/device.c#L336). Driver [DCVS](../../../drivers/soc/qcom/dcvs/dcvs.c#L711) tạo nhóm dưới CPU và [BWMON](../../../drivers/soc/qcom/dcvs/bwmon.c#L2219) tạo thư mục theo tên thiết bị. Có 16 tham số cho DDR và 16 cho LLCC. Không đặt xung hay điện áp trực tiếp. Khoảng lấy mẫu phải nhỏ hơn hoặc bằng cửa sổ đo. Nếu cần hoàn tác cả hai, hãy khôi phục khoảng lấy mẫu trước khi thu nhỏ cửa sổ.
+- **Xiaomi.** Các nút `power_save` và `balance_mode` lưu giá trị gợi ý cho phần mềm quản lý điện năng. Driver không định nghĩa hiệu ứng riêng cho từng ROM. Giá trị ban đầu của hai mục `power_save` là `-1`. Không điều chỉnh giới hạn sáng theo nhiệt độ, giả lập nhiệt độ hay ép HBM.
+- **Oplus.** Các giới hạn chờ khóa mutex và rwsem dùng nano giây. Tham số Binder nằm trong module `binder_sched`. Nút `sched_assist_enabled` trả về chuỗi có tiền tố nên không có trong danh mục. Tại [early_detect.c](../../../drivers/soc/oplus/game_opt/early_detect.c#L315), ghi 0 vào FPS mục tiêu không khôi phục độ dài khung hình, nên app chỉ cho đổi khi giá trị hiện hành là một mức FPS hợp lệ.
+- **Rung và cảm ứng.** Không ghi vào [primitive_duration](../../../drivers/input/misc/qcom-hv-haptics.c#L6096) vì driver nhận mã hiệu ứng nhưng trả về thời lượng. Các nút chạy hiệu ứng, hiệu chuẩn, tăng điện áp, giá trị gain thô và mặt nạ cử chỉ nhiều trường đều bị loại. Giữ hai điều khiển Xiaomi có giá trị 0 hoặc 1.

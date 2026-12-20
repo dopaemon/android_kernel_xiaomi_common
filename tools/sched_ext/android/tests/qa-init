@@ -205,6 +205,42 @@ if [ -f "$app/toolkit.sh" ]; then
         esac
         echo "QA_DUMP_PASS $section"
     done
+    # Use the booted kernel before replacing device directories with fixtures.
+    stage_set kernel-explorer
+    explore() { /bin/sh -s -- "$@" < "$app/explorer.sh"; }
+    for group in sys sysctl proc modules config controls; do
+        explore scan "$group" > /tmp/qa-dump
+        expect_line DC_STATUS=ok
+        echo "QA_SCAN $group $(( $($b wc -l < /tmp/qa-dump) - 1 ))"
+        case "$group" in
+            config) expect_line CONFIG_SCHED_BORE=y ;;
+            sys) $b grep -q '/sys/kernel/sched_ext/state$' /tmp/qa-dump ;;
+            sysctl|controls) $b grep -q '/proc/sys/kernel/sched_burst_smoothness$' /tmp/qa-dump ;;
+        esac
+    done
+    node=/proc/sys/kernel/sched_burst_smoothness
+    saved=$($b cat "$node")
+    alternate=1
+    if [ "$saved" = 1 ]; then alternate=2; fi
+    explore read "$node" > /tmp/qa-dump
+    expect_line "DC_VALUE=$saved"
+    if explore write "$node" 4 "$saved" > /tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    if explore write "$node" "$alternate" "$alternate" > /tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=stale
+    if explore read /proc/self/status > /tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    test "$($b cat "$node")" = "$saved"
+    explore write "$node" "$alternate" "$saved" > /tmp/qa-dump
+    expect_line "DC_VALUE=$alternate"
+    test "$($b cat "$node")" = "$alternate"
+    explore write "$node" "$saved" "$alternate" > /tmp/qa-dump
+    expect_line "DC_VALUE=$saved"
+    test "$($b cat "$node")" = "$saved"
+    off
+    test "$(seqno)" = "$before"
+    echo QA_EXPLORER_PASS
+
     # Overlay synthetic Android hardware only in this disposable guest.
     stage_set simulated-hardware
     gpu=/tmp/class/kgsl/kgsl-3d0

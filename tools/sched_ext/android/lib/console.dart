@@ -4,6 +4,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'kernel_index.dart';
+import 'package:flutter/foundation.dart';
 
 typedef _Result = ({Map<String, String> data, String error, String output});
 
@@ -346,6 +348,84 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
       await _readLocal();
       if (!_disposed) await _readRoot();
     }, exclusive: true);
+  }
+
+  Future<void> whenIdle() async {
+    while (!_disposed && busy) {
+      await _queue;
+    }
+  }
+
+  Future<KernelIndex>? _index;
+
+  Future<KernelIndex> loadIndex() => _index ??= _loadIndex();
+  Future<KernelIndex> _loadIndex() async {
+    try {
+      final registry = await _channel.invokeMethod<String>('registry');
+      if (registry == null) throw const ExploreFailure('registry');
+      return await KernelIndex.load(registry);
+    } catch (_) {
+      _index = null;
+      rethrow;
+    }
+  }
+
+  Future<_Result> _explore(List<String> args) async {
+    if (!root || _disposed) throw const ExploreFailure('root');
+    if (busy) throw const ExploreFailure('busy');
+    _Result? result;
+    await _enqueue(() async {
+      if (!root) return;
+      final reply = await _channel.invokeMapMethod<String, dynamic>('explore', {
+        'args': args,
+      });
+      final raw = reply?['data'] as Map?;
+      final r = (
+        data: Map<String, String>.from(raw ?? const {}),
+        output: reply?['output'] as String? ?? '',
+        error: reply?['error'] as String? ?? 'incomplete',
+      );
+      result = r;
+      if (['root', 'kernel', 'NOT_DORACORE'].contains(r.error)) _disconnect(r);
+    }, exclusive: true);
+    final r = result;
+    if (r == null || _disposed) throw const ExploreFailure('incomplete');
+    if (r.error.isNotEmpty) throw ExploreFailure(r.error);
+    return r;
+  }
+
+  Future<ScanResult> scan(Dataset source) async {
+    if (!source.live) throw ArgumentError.value(source);
+    final index = await loadIndex();
+    final r = await _explore(['scan', source.name]);
+    final status = r.data['DC_STATUS'];
+    if (status != 'ok' && status != 'truncated') {
+      throw const ExploreFailure('incomplete');
+    }
+    final rows = await compute(KernelIndex.parseLive, (
+      source,
+      r.output,
+      index.rules,
+    ));
+    return ScanResult(rows, status == 'truncated');
+  }
+
+  Future<String> readNode(String path) async {
+    final r = await _explore(['read', path]);
+    return r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
+  }
+
+  Future<String> changeNode(String path, String value, String previous) async {
+    final rules = (await loadIndex()).rules;
+    if (!rules.any(
+      (rule) =>
+          rule.matches(path) && rule.accepts(value) && rule.accepts(previous),
+    )) {
+      throw const ExploreFailure('invalid');
+    }
+    final r = await _explore(['write', path, value, previous]);
+    if (r.data['DC_VALUE'] != value) throw const ExploreFailure('verify');
+    return value;
   }
 
   Future<void> toggleLanguage() {

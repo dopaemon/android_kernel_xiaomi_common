@@ -1,7 +1,7 @@
 name: doracore_toolkit
 description: Android console for DoraCore kernel controls and sched_ext.
 publish_to: none
-version: 3.0.0+3
+version: 4.0.0+4
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
@@ -16,6 +16,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/drake.webp
+    - assets/kernel.json
     - assets/fonts/exo2-OFL.txt
     - assets/fonts/tomorrow-OFL.txt
   fonts:

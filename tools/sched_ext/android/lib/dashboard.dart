@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'console.dart';
 import 'parts.dart';
+import 'explorer.dart';
 
 class Dashboard extends StatelessWidget {
   const Dashboard(this.c, this.go, {super.key});
@@ -35,7 +36,7 @@ class Dashboard extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: () => go('info'),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(3, 14, 3, 9),
+            padding: const EdgeInsets.fromLTRB(3, 12, 3, 8),
             child: Row(
               children: [
                 Icon(LucideIcons.smartphone, size: 16, color: context.dim),
@@ -59,6 +60,64 @@ class Dashboard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Icon(LucideIcons.chevronRight, size: 16, color: context.dim),
               ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Material(
+          color: context.paper,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(17),
+            side: BorderSide(color: context.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: const Key('explore'),
+            onTap: () => openExplorer(context, c),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: context.accent.withValues(alpha: .10),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      LucideIcons.folderSearch,
+                      color: context.accent,
+                      size: 23,
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.l('Khám phá kernel', 'Kernel explorer'),
+                          style: strong(17, weight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '/sys   ·   /proc/sys   ·   Kconfig',
+                          style: strong(
+                            12,
+                            color: context.dim,
+                            weight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    LucideIcons.arrowUpRight,
+                    size: 20,
+                    color: context.accent,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -94,7 +153,7 @@ class Dashboard extends StatelessWidget {
             borderRadius: BorderRadius.circular(18),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 12),
             child: Row(
               children: [
                 _Gauge(
@@ -239,7 +298,7 @@ class _Hero extends StatelessWidget {
       final scale = (width / 374).clamp(.8, 1.25);
       return Container(
         key: const Key('hero'),
-        height: 218 * scale,
+        height: 202 * scale,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
@@ -264,7 +323,7 @@ class _Hero extends StatelessWidget {
               child: Image.asset(
                 'assets/drake.webp',
                 fit: BoxFit.cover,
-                alignment: const Alignment(-.36, 0),
+                alignment: const Alignment(-.64, 0),
                 excludeFromSemantics: true,
               ),
             ),
@@ -292,8 +351,8 @@ class _Hero extends StatelessWidget {
             ),
             Positioned(
               left: 18 * scale,
-              top: 20 * scale,
-              bottom: 18 * scale,
+              top: 16 * scale,
+              bottom: 14 * scale,
               right: width * .38,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,7 +360,7 @@ class _Hero extends StatelessWidget {
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      'TOOLKIT   /   V3.0',
+                      'TOOLKIT   /   V4.0',
                       style: speed(
                         10 * scale,
                         const Color(0xffc9cdd1),
@@ -319,10 +378,10 @@ class _Hero extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'GAME',
+                            'DORA',
                             textScaler: TextScaler.noScaling,
                             style: speed(
-                              42 * scale,
+                              38 * scale,
                               Colors.white,
                               italic: true,
                               height: 1,
@@ -330,10 +389,10 @@ class _Hero extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'TURBO',
+                            'CORE',
                             textScaler: TextScaler.noScaling,
                             style: speed(
-                              42 * scale,
+                              38 * scale,
                               lime,
                               italic: true,
                               height: .99,

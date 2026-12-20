@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'console.dart';
 import 'dashboard.dart';
+import 'explorer.dart';
 import 'parts.dart';
 import 'tuning.dart';
 
@@ -186,7 +187,7 @@ class _ShellState extends State<_Shell> {
               if (c.root) ...savedSettings(context, c),
               Center(
                 child: Text(
-                  'DORACORE  /  3.0.0',
+                  'DORACORE  /  4.0.0',
                   style: speed(11, context.dim, spacing: 1.25),
                 ),
               ),
@@ -276,7 +277,7 @@ class _ShellState extends State<_Shell> {
     };
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: context.dark ? const Color(0xff101217) : Colors.white,
+        color: context.dark ? const Color(0xff111419) : Colors.white,
         border: Border(top: BorderSide(color: context.line)),
       ),
       child: Row(
@@ -392,6 +393,27 @@ class _ShellState extends State<_Shell> {
                                   Scheduler(c)
                                 else
                                   tuningPage(context, c, go),
+                                if (!home && c.page != 'info')
+                                  Panel(
+                                    children: [
+                                      Entry(
+                                        c.l(
+                                          'Tinh chỉnh nâng cao',
+                                          'Advanced controls',
+                                        ),
+                                        icon: LucideIcons.folderSearch,
+                                        onTap: () => openExplorer(
+                                          context,
+                                          c,
+                                          group: switch (c.page) {
+                                            'scx' => 'cpu',
+                                            'system' => null,
+                                            _ => c.page,
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                               ],
                             ),
                           ),

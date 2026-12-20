@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import 'dart:async' show Completer;
+import 'dart:io';
+import 'package:doracore_toolkit/main.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:doracore_toolkit/console.dart';
+import 'package:doracore_toolkit/explorer.dart';
+import 'package:doracore_toolkit/kernel_index.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final catalog = KernelIndex.decode((
+  File('assets/kernel.json').readAsStringSync(),
+  File('android/app/src/main/assets/controls.tsv').readAsStringSync(),
+));
+
+class ChannelConsole extends Console {
+  @override
+  Future<KernelIndex> loadIndex() async => catalog;
+  @override
+  Future<ScanResult> scan(Dataset source) async => ScanResult(
+    KernelIndex.parseLive((
+      source,
+      '644\t/proc/sys/kernel/sched_burst_smoothness',
+      catalog.rules,
+    )),
+    false,
+  );
+}
+
+class Demo extends Console {
+  final changes = <List<String>>[];
+  final results = <Dataset, Future<ScanResult>>{};
+  Completer<String>? pendingWrite;
+  bool stale = false;
+  @override
+  Future<KernelIndex> loadIndex() async => catalog;
+  @override
+  Future<ScanResult> scan(Dataset source) async {
+    if (results.containsKey(source)) return results[source]!;
+    return ScanResult(
+      KernelIndex.parseLive((
+        source,
+        '644\t/proc/sys/kernel/sched_burst_smoothness\n444\t/sys/kernel/example',
+        catalog.rules,
+      )),
+      false,
+    );
+  }
+
+  @override
+  Future<String> readNode(String path) async => '1';
+  @override
+  Future<String> changeNode(String path, String value, String previous) async {
+    changes.add([path, value, previous]);
+    if (pendingWrite != null) return pendingWrite!.future;
+    if (stale) throw const ExploreFailure('stale');
+    return value;
+  }
+
+  @override
+  String t(String key) => key;
+}
+
+void main() {
+  test('build evidence and supported templates remain distinct', () {
+    expect(
+      catalog.datasets[Dataset.packaged]!.map((e) => e.name),
+      contains('sched-walt.ko'),
+    );
+    expect(
+      catalog.datasets[Dataset.built]!
+          .where((e) => e.name == 'CONFIG_SCHED_BORE')
+          .single
+          .tag,
+      'y',
+    );
+    expect(catalog.datasets[Dataset.source]!.length, greaterThan(10000));
+    expect(catalog.templates.every((e) => !e.writable), true);
+    expect(
+      catalog.rules.map((r) => r.path).toSet().length,
+      catalog.rules.length,
+    );
+    for (final rule in catalog.rules) {
+      expect(rule.path.contains('..'), false);
+      expect(rule.path.split('#').length, lessThanOrEqualTo(2));
+      expect(rule.matches(rule.path.replaceAll('#', '12')), true);
+      expect(rule.matches('${rule.path}x'), false);
+      if (rule.numeric) {
+        final bounds = rule.spec.split(':').map(int.parse).toList();
+        for (final n in bounds) {
+          expect(rule.accepts(n.toString()), true);
+        }
+        expect(rule.accepts((bounds.last + 1).toString()), false);
+        expect(rule.accepts((bounds.first - 1).toString()), false);
+        expect(rule.accepts('00'), false);
+        expect(rule.accepts('-0'), false);
+      } else {
+        for (final v in rule.spec.split('|')) {
+          expect(rule.accepts(v), true);
+        }
+      }
+      expect(rule.accepts(''), false);
+    }
+  });
+
+  test('write permission alone never grants an editor', () {
+    final rows = KernelIndex.parseLive((
+      Dataset.sys,
+      '644\t/sys/devices/system/cpu/cpufreq/policy12/walt/pl\n666\t/sys/devices/system/cpu/cpufreq/policy1a/walt/pl\n444\t/sys/kernel/mm/uksm/run',
+      catalog.rules,
+    ));
+    expect(rows.where((e) => e.writable).length, 2);
+    expect(
+      rows.where((e) => e.rule != null && e.writable).single.name,
+      contains('policy12/'),
+    );
+    expect(
+      KernelIndex.parseLive((
+        Dataset.modules,
+        'module1\t250\t3',
+        catalog.rules,
+      )).single.name,
+      'module1',
+    );
+    expect(
+      KernelIndex.parseLive((
+        Dataset.config,
+        'CONFIG_A=y',
+        catalog.rules,
+      )).single.tag,
+      'y',
+    );
+  });
+
+  Future<Demo> mount(WidgetTester tester, {bool connected = false}) async {
+    final c = Demo()..root = connected;
+    await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+    await tester.pumpAndSettle();
+    addTearDown(c.dispose);
+    return c;
+  }
+
+  testWidgets('search templates on narrow screen without su', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final c = await mount(tester);
+    await tester.enterText(find.byType(TextField), 'sched_burst_smoothness');
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    expect(find.text('1 / ${catalog.rules.length}'), findsOneWidget);
+    await tester.tap(find.textContaining('Làm mượt').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('kernel/sched/bore.c'), findsOneWidget);
+    expect(c.changes, isEmpty);
+  });
+  testWidgets('requires confirmation, compares old value and reports drift', (
+    tester,
+  ) async {
+    final c = await mount(tester, connected: true);
+    c.stale = true;
+    await tester.tap(find.textContaining('Làm mượt').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('apply'));
+    await tester.pumpAndSettle();
+    expect(c.changes, isEmpty);
+    await tester.tap(find.text('apply').last);
+    await tester.pumpAndSettle();
+    expect(c.changes.single, [
+      '/proc/sys/kernel/sched_burst_smoothness',
+      '2',
+      '1',
+    ]);
+    expect(find.textContaining('Giá trị đã thay đổi'), findsOneWidget);
+  });
+  testWidgets(
+    'opening live editor under Toolkit schedules native read after build',
+    (tester) async {
+      const channel = MethodChannel('dev.doracore.scx/control');
+      final c = ChannelConsole();
+      final bridge =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final dictionary = File(
+        'android/app/src/main/assets/toolkit.json',
+      ).readAsStringSync();
+      bridge.setMockMethodCallHandler(channel, (call) async {
+        return switch (call.method) {
+          'dictionary' => dictionary,
+          'prefs' => {'vi': true, 'dark': true},
+          'read' => {'info.mem': '4096 1024'},
+          'explore' => {
+            'error': '',
+            'output': '',
+            'data': {'DC_STATUS': 'ok', 'DC_VALUE': '1'},
+          },
+          _ => null,
+        };
+      });
+      addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(Toolkit(console: c));
+      await tester.pumpAndSettle();
+      c.root = true;
+      await tester.tap(find.byKey(const Key('explore')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Làm mượt').first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Hiện tại  ·  1'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final fail in [true, false]) {
+    for (final late in [true, false]) {
+      testWidgets('write feedback after back, failed=$fail disposed=$late', (
+        tester,
+      ) async {
+        final c = await mount(tester, connected: true);
+        final pending = c.pendingWrite = Completer<String>();
+        final messages = <String>[];
+        c.feedback = (title, message) => messages.add(message);
+        await tester.tap(find.textContaining('Làm mượt').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('2'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('apply').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(c.changes, hasLength(1));
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        if (late) await tester.pumpAndSettle();
+        if (fail) {
+          pending.completeError(const ExploreFailure('stale'));
+        } else {
+          pending.complete('2');
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(KernelExplorer), findsOneWidget);
+        expect(messages.single, contains(fail ? 'Giá trị đã thay đổi' : '· 2'));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+  for (final viaStatic in [false, true]) {
+    testWidgets('latest live choice wins via offline=$viaStatic', (
+      tester,
+    ) async {
+      final c = await mount(tester, connected: true);
+      final old = Completer<ScanResult>();
+      c.results[Dataset.sys] = old.future;
+      c.results[Dataset.sysctl] = Future.value(
+        const ScanResult([EntryData('/proc/sys/new', 'new', '644')], false),
+      );
+      await tester.tap(find.byKey(const Key('tab-sys')));
+      await tester.pump();
+      if (viaStatic) {
+        await tester.tap(find.byKey(const Key('tab-built')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const Key('tab-sysctl')));
+      await tester.pump();
+      old.complete(
+        const ScanResult([EntryData('/sys/stale', 'stale', '644')], false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/proc/sys/new'), findsOneWidget);
+      expect(find.text('/sys/stale'), findsNothing);
+    });
+  }
+}

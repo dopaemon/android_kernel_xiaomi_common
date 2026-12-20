@@ -75,6 +75,12 @@ def make_initrd(args, work):
         add('scx_simple', EXEC, scheduler)
         add(f'{APP}/root.sh', EXEC, asset('assets/root.sh'))
         if not args.scx_only:
+            registry = asset('assets/controls.tsv')
+            if b'DC_REGISTRY' in registry:
+                raise ValueError('reserved registry delimiter')
+            script = (b"registry() { cat <<'DC_REGISTRY'\n" + registry
+                      + b"\nDC_REGISTRY\n}\n" + asset('assets/explorer.sh'))
+            add(f'{APP}/explorer.sh', EXEC, script)
             toolkit = asset('assets/toolkit.sh')
             add(f'{APP}/toolkit.sh', EXEC, toolkit)
             add('qa-boot', stat.S_IFDIR | 0o755)
@@ -111,7 +117,7 @@ def boot(args, initrd):
     expected = ['QA_BORE_DEFAULT_PASS', 'QA_MODE_PASS vtime', 'QA_MODE_PASS partial',
                 'QA_MODE_PASS fifo', 'QA_SWITCH_PASS', 'QA_FOREIGN_PASS', 'QA_ALL_PASS']
     if not args.scx_only:
-        expected.extend(('QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
+        expected.extend(('QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
                          'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
         expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
     if (process.returncode or any(item not in result for item in expected)
