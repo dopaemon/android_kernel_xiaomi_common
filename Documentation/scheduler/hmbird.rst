@@ -1,0 +1,133 @@
+.. SPDX-License-Identifier: GPL-2.0-only
+
+HMBIRD on Android 6.6
+=====================
+
+The Mayfly kernel implements a native scheduling policy on its sched_ext
+backport. It uses the ten latency levels, periodic and ordinary work classes,
+1 ms base slice and control names from the published Oplus HMBIRD interfaces.
+The queue policy, Android profile lookup, panel tracking and frequency
+estimator are local implementations. This port works without a ColorOS
+service. The proprietary Fengchi userspace protocol is outside its scope.
+
+Quick start on LineageOS
+------------------------
+
+Build with CONFIG_SCHED_HMBIRD. The policy starts disabled. Boot uses the
+normal scheduler, cpufreq policies and thermal limits. Use an administrative
+shell with the required SELinux permissions. Writes require CAP_SYS_ADMIN.
+The following commands assume tools/sched_ext/hmbird.sh has been copied
+to /data/local/tmp and the game process is already running::
+
+    cd /data/local/tmp
+    sh hmbird.sh status
+    sh hmbird.sh session com.example.game
+
+Use an exact process name or its thread group ID (TGID). Multiple matches
+require a numeric TGID. The session command runs in the foreground. It starts
+the full policy and sends a heartbeat every two seconds. When the process
+exits or the shell receives Ctrl-C, the script stops the policy. If the
+controller disappears, the kernel checks for a ten-second heartbeat timeout
+on the SCX watchdog interval (2.5 seconds). Use a single controller.
+
+For interactive tuning without a session controller::
+
+    sh hmbird.sh on
+    sh hmbird.sh game com.example.game
+    sh hmbird.sh fps 90
+    sh hmbird.sh fps auto
+    sh hmbird.sh status
+    sh hmbird.sh off
+
+The raw controls also work without installing anything::
+
+    cd /proc/hmbird_sched
+    echo 0 > partial_ctrl
+    echo 1 > scx_enable
+    cat /sys/kernel/sched_ext/root/ops
+    cat hmbird_stats
+    echo 0 > scx_enable
+
+A successful start shows hmbird in root/ops. To test only tasks explicitly
+using SCHED_EXT, use "sh hmbird.sh partial" from the disabled state.
+A switch of mode while running returns EBUSY. An existing BPF policy
+also causes EBUSY. Stopping HMBIRD leaves other policies alone. SysRq-S
+remains an emergency exit for the currently active SCX scheduler, including
+BPF policies. A stalled runnable task triggers SCX's five-second watchdog.
+
+Controls under /proc/hmbird_sched
+----------------------------------
+
+scx_enable and partial_ctrl
+    Write 1 or 0 to start or stop, or to select partial or full mode,
+    respectively. The full policy handles normal, batch, idle and SCHED_EXT
+    tasks. Real-time and deadline scheduling retain their kernel classes.
+    The SCX backport's cgroup limitations also apply in full mode.
+
+game_pid
+    Write a process leader's positive TGID in the writer's PID namespace,
+    or 0 to clear. A held PID reference prevents priority inheritance by
+    an unrelated process reusing that number. Reads return 0 after exit.
+    Use "game 0" to drop the reference. It is independent of the older
+    /proc/game_opt telemetry interface.
+
+slim_walt/frame_per_sec and slim_walt/follow_panel
+    The primary Qualcomm panel sends the committed refresh rate on a mode
+    change or unblank. Early, secondary and out-of-range events are ignored.
+    Until a valid event arrives the default target is 120 Hz. A manual
+    30 through 240 Hz write selects a fixed target. Set follow_panel to 1
+    to resume automatic tracking. This input adjusts the scheduling window.
+    The panel refresh mode and application rendering rate are unchanged.
+
+misfit_ds
+    Percentage of effective CPU capacity considered sufficient for placement,
+    from 1 through 100, default 90. Placement respects affinity, CPU hotplug,
+    vendor CPU halts, available capacity and utilization clamps.
+
+scx_shadow_tick_enable
+    With CONFIG_SCHED_HRTICK, 1 enables one-shot slice timers on contended
+    CPUs. Write 0 to use the ordinary scheduler tick.
+
+slim_freq_gov/scx_gov_ctrl
+    Set to 1 to include recent SCX activity in schedutil and WALT governor
+    estimates. The current governor remains selected. Set to 0 to remove
+    this input.
+
+heartbeat_enable and heartbeat
+    Optional, disabled at each exit. Arm by writing 1 to heartbeat_enable
+    after starting HMBIRD. Any unsigned decimal value written to heartbeat
+    refreshes the deadline. Disarm with 0 in heartbeat_enable. Monitoring
+    for stalled tasks remains active independently.
+
+hmbird_stats
+    Read the mode, effective FPS, last SCX exit kind, heartbeat timeout,
+    per-CPU capacity and recent utilization. For each level, queued counts
+    all enqueue decisions and served counts shared-queue dispatches.
+    Local dispatches are reported separately. Counts restart on enable.
+
+Scheduling and testing
+----------------------
+
+Android cpuset profiles take precedence over CPU-cgroup profiles. The
+classifier walks up to four levels for nested uid and pid groups. Moving
+groups selects a new ID. In-place renames can take up to a quarter second
+to propagate. The policy also recognizes Oplus UX and render-thread hints.
+
+Levels 0 to 4 serve display, game, top-app, UX and explicit SCX work. Levels
+5 to 9 serve foreground, kernel, system-background, ordinary and background
+work. Per-level FIFO queues use frame-scaled aging targets. A four-dispatch
+burst limit makes room for eligible non-periodic work. Targets are soft
+scheduling preferences, with no real-time latency guarantee.
+
+The selftest requires CONFIG_SCHED_DEBUG and a free sched_ext instance.
+Run it only on an isolated test system, since it changes the system policy::
+
+    make -C tools/testing/selftests/sched hmbird
+    HMBIRD_TEST=1 tools/testing/selftests/sched/hmbird
+
+Public interface references for the OnePlus 13 Android 16 release are
+include/linux/sched/hmbird.h in OnePlusOSS/android_kernel_common_oneplus_sm8750
+at e1b346b6b4f4096eb342ae3684838a942fd6f6c4 and
+vendor/oplus/kernel/cpu/sched_ext/main.c in
+OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750 at
+d50b305f7da9e14715a25120a4ac7b1a4b8b97c3.

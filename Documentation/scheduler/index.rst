@@ -20,6 +20,7 @@ Scheduler
     sched-rt-group
     sched-stats
     sched-ext
+    hmbird
     sched-debug
 
     text_files
