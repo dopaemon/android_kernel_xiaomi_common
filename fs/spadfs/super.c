@@ -1720,6 +1720,7 @@ __cold static void __exit spadfs_exit(void)
 module_init(spadfs_init)
 module_exit(spadfs_exit)
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3,9,0)
 MODULE_ALIAS_FS(__stringify(SPADFS_NAME));
