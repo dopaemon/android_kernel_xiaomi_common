@@ -62,4 +62,13 @@ config OPLUS_FEATURE_PROACTIVE_COMPACT
 	  Exposes /proc/oplus_mem/fragmentation_index external fragmentation
 	  scoring for userspace memory managers.
 
+config OPLUS_FEATURE_ZRAM_OPT
+	bool "Oplus file-cache-aware swappiness controls"
+	depends on OPLUS_MM_OPT && SWAP && MEMCG
+	help
+	  Provide separate global kswapd and direct reclaim swappiness tiers
+	  under /proc/oplus_mem. Keep the configured VM and cgroup policies
+	  until an administrator selects a threshold. Thresholds refer to
+	  the active and inactive file LRU lists, in MiB.
+
 endmenu

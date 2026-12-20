@@ -983,6 +983,28 @@ If the number of anonymous pages on the current node is below
 vm.anon_min_ratio, then only file pages can be reclaimed with
 any vm.swappiness value.
 
+With CONFIG_OPLUS_FEATURE_ZRAM_OPT, administrators can tune global
+reclaim through /proc/oplus_mem. The default policy follows vm.swappiness.
+The following example uses a background value of 100 and a direct
+reclaim value of 40. It raises the background value to 130 above
+1024 MiB of file LRU pages and to 150 above 2048 MiB. Direct reclaim
+uses 60 above 1024 MiB::
+
+    cd /proc/oplus_mem
+    echo vm_swappiness=100 > swappiness_para
+    echo direct_swappiness=40 > swappiness_para
+    echo '150 2048 130 1024' > dynamic_swappiness
+    echo '60 1024' > dynamic_direct_swappiness
+    cat swappiness_para
+    echo reset > swappiness_para
+
+Each pair contains a value from 0 to 200 and the minimum active plus
+inactive file memory in MiB. The first matching pair wins. A threshold
+of zero disables that pair. The reset command drops all overrides.
+Explicit proactive reclaim requests, targeted memcg reclaim and non-root
+cgroup-v1 policies keep their original settings. A base swappiness of
+zero takes precedence over all overrides.
+
 
 unprivileged_userfaultfd
 ========================

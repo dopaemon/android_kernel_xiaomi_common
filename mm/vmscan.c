@@ -66,6 +66,7 @@
 #include <linux/sched/sysctl.h>
 
 #include "internal.h"
+#include "oplus_mm/zram_opt.h"
 #include "swap.h"
 
 #define CREATE_TRACE_POINTS
@@ -512,9 +513,19 @@ static bool writeback_throttling_sane(struct scan_control *sc)
 
 static int sc_swappiness(struct scan_control *sc, struct mem_cgroup *memcg)
 {
+	int value;
+
 	if (sc->proactive && sc->proactive_swappiness)
 		return *sc->proactive_swappiness;
-	return mem_cgroup_swappiness(memcg);
+	value = mem_cgroup_swappiness(memcg);
+#ifdef CONFIG_OPLUS_FEATURE_ZRAM_OPT
+	/* Leave memcg reclaim and explicit cgroup-v1 policies alone. */
+	if (value && !sc->proactive && !cgroup_reclaim(sc) &&
+	    (mem_cgroup_disabled() || cgroup_subsys_on_dfl(memory_cgrp_subsys) ||
+	     mem_cgroup_is_root(memcg)))
+		return oplus_reclaim_swappiness(value);
+#endif
+	return value;
 }
 #else
 static int prealloc_memcg_shrinker(struct shrinker *shrinker)
