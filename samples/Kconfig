@@ -295,6 +295,8 @@ config SAMPLE_KMEMLEAK
           Build a sample program which have explicitly leaks memory to test
           kmemleak
 
+source "samples/damon/Kconfig"
+
 source "samples/rust/Kconfig"
 
 endif # SAMPLES

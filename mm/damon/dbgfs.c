@@ -19,6 +19,12 @@ static struct damon_ctx **dbgfs_ctxs;
 static int dbgfs_nr_ctxs;
 static struct dentry **dbgfs_dirs;
 static DEFINE_MUTEX(damon_dbgfs_lock);
+/*
+ * damon_start() now validates the configuration before taking kdamond_lock.
+ * Serialize it with writes to individual contexts.  These writes cannot use
+ * damon_dbgfs_lock, as debugfs_remove() waits for active file operations.
+ */
+static DEFINE_MUTEX(dbgfs_config_lock);
 
 static void damon_dbgfs_warn_deprecation(void)
 {
@@ -75,7 +81,7 @@ static ssize_t dbgfs_attrs_write(struct file *file,
 		const char __user *buf, size_t count, loff_t *ppos)
 {
 	struct damon_ctx *ctx = file->private_data;
-	struct damon_attrs attrs;
+	struct damon_attrs attrs = {};
 	char *kbuf;
 	ssize_t ret;
 
@@ -92,6 +98,7 @@ static ssize_t dbgfs_attrs_write(struct file *file,
 		goto out;
 	}
 
+	mutex_lock(&dbgfs_config_lock);
 	mutex_lock(&ctx->kdamond_lock);
 	if (ctx->kdamond) {
 		ret = -EBUSY;
@@ -103,6 +110,7 @@ static ssize_t dbgfs_attrs_write(struct file *file,
 		ret = count;
 unlock_out:
 	mutex_unlock(&ctx->kdamond_lock);
+	mutex_unlock(&dbgfs_config_lock);
 out:
 	kfree(kbuf);
 	return ret;
@@ -195,7 +203,7 @@ static void free_schemes_arr(struct damos **schemes, ssize_t nr_schemes)
 	ssize_t i;
 
 	for (i = 0; i < nr_schemes; i++)
-		kfree(schemes[i]);
+		damon_destroy_scheme(schemes[i]);
 	kfree(schemes);
 }
 
@@ -279,7 +287,7 @@ static struct damos **str_to_schemes(const char *str, ssize_t len,
 
 		pos += parsed;
 		scheme = damon_new_scheme(&pattern, action, 0, &quota,
-				&wmarks);
+				&wmarks, NUMA_NO_NODE);
 		if (!scheme)
 			goto fail;
 
@@ -310,6 +318,7 @@ static ssize_t dbgfs_schemes_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
+	mutex_lock(&dbgfs_config_lock);
 	mutex_lock(&ctx->kdamond_lock);
 	if (ctx->kdamond) {
 		ret = -EBUSY;
@@ -322,6 +331,7 @@ static ssize_t dbgfs_schemes_write(struct file *file, const char __user *buf,
 
 unlock_out:
 	mutex_unlock(&ctx->kdamond_lock);
+	mutex_unlock(&dbgfs_config_lock);
 	free_schemes_arr(schemes, nr_schemes);
 out:
 	kfree(kbuf);
@@ -462,19 +472,16 @@ static int dbgfs_set_targets(struct damon_ctx *ctx, ssize_t nr_targets,
 	ssize_t i;
 	struct damon_target *t, *next;
 
-	damon_for_each_target_safe(t, next, ctx) {
-		if (damon_target_has_pid(ctx))
-			put_pid(t->pid);
-		damon_destroy_target(t);
-	}
+	damon_for_each_target_safe(t, next, ctx)
+		damon_destroy_target(t, ctx);
 
 	for (i = 0; i < nr_targets; i++) {
 		t = damon_new_target();
 		if (!t) {
 			damon_for_each_target_safe(t, next, ctx)
-				damon_destroy_target(t);
+				damon_destroy_target(t, ctx);
 			if (damon_target_has_pid(ctx))
-				dbgfs_put_pids(pids, nr_targets);
+				dbgfs_put_pids(pids + i, nr_targets - i);
 			return -ENOMEM;
 		}
 		if (damon_target_has_pid(ctx))
@@ -512,6 +519,7 @@ static ssize_t dbgfs_target_ids_write(struct file *file,
 		}
 	}
 
+	mutex_lock(&dbgfs_config_lock);
 	mutex_lock(&ctx->kdamond_lock);
 	if (ctx->kdamond) {
 		if (id_is_pid)
@@ -532,8 +540,11 @@ static ssize_t dbgfs_target_ids_write(struct file *file,
 		ret = damon_select_ops(ctx, DAMON_OPS_VADDR);
 	else
 		ret = damon_select_ops(ctx, DAMON_OPS_PADDR);
-	if (ret)
+	if (ret) {
+		if (id_is_pid)
+			dbgfs_put_pids(target_pids, nr_targets);
 		goto unlock_out;
+	}
 
 	ret = dbgfs_set_targets(ctx, nr_targets, target_pids);
 	if (!ret)
@@ -541,6 +552,7 @@ static ssize_t dbgfs_target_ids_write(struct file *file,
 
 unlock_out:
 	mutex_unlock(&ctx->kdamond_lock);
+	mutex_unlock(&dbgfs_config_lock);
 	kfree(target_pids);
 out:
 	kfree(kbuf);
@@ -676,6 +688,7 @@ static ssize_t dbgfs_init_regions_write(struct file *file,
 	if (IS_ERR(kbuf))
 		return PTR_ERR(kbuf);
 
+	mutex_lock(&dbgfs_config_lock);
 	mutex_lock(&ctx->kdamond_lock);
 	if (ctx->kdamond) {
 		ret = -EBUSY;
@@ -688,6 +701,7 @@ static ssize_t dbgfs_init_regions_write(struct file *file,
 
 unlock_out:
 	mutex_unlock(&ctx->kdamond_lock);
+	mutex_unlock(&dbgfs_config_lock);
 	kfree(kbuf);
 	return ret;
 }
@@ -768,21 +782,6 @@ static void dbgfs_fill_ctx_dir(struct dentry *dir, struct damon_ctx *ctx)
 		debugfs_create_file(file_names[i], 0600, dir, ctx, fops[i]);
 }
 
-static void dbgfs_before_terminate(struct damon_ctx *ctx)
-{
-	struct damon_target *t, *next;
-
-	if (!damon_target_has_pid(ctx))
-		return;
-
-	mutex_lock(&ctx->kdamond_lock);
-	damon_for_each_target_safe(t, next, ctx) {
-		put_pid(t->pid);
-		damon_destroy_target(t);
-	}
-	mutex_unlock(&ctx->kdamond_lock);
-}
-
 static struct damon_ctx *dbgfs_new_ctx(void)
 {
 	struct damon_ctx *ctx;
@@ -796,7 +795,6 @@ static struct damon_ctx *dbgfs_new_ctx(void)
 		damon_destroy_ctx(ctx);
 		return NULL;
 	}
-	ctx->callback.before_terminate = dbgfs_before_terminate;
 	return ctx;
 }
 
@@ -1009,6 +1007,46 @@ static ssize_t dbgfs_monitor_on_read(struct file *file,
 	return simple_read_from_buffer(buf, count, ppos, monitor_on_buf, len);
 }
 
+static int dbgfs_start(void)
+{
+	int i;
+
+	guard(mutex)(&dbgfs_config_lock);
+	if (damon_nr_running_ctxs())
+		return -EBUSY;
+	for (i = 0; i < dbgfs_nr_ctxs; i++) {
+		if (list_empty(&dbgfs_ctxs[i]->adaptive_targets))
+			return -EINVAL;
+	}
+	return damon_start(dbgfs_ctxs, dbgfs_nr_ctxs, true);
+}
+
+static int dbgfs_stop(void)
+{
+	int i, err = -EPERM;
+
+	guard(mutex)(&dbgfs_config_lock);
+	for (i = 0; i < dbgfs_nr_ctxs; i++) {
+		struct damon_ctx *ctx = dbgfs_ctxs[i];
+
+		if (!damon_is_running(ctx))
+			continue;
+		if (err == -EPERM)
+			err = 0;
+		damon_stop(&ctx, 1);
+		/*
+		 * The core now removes every target at exit.  The debugfs
+		 * interface keeps the physical target, without its regions.
+		 */
+		if (!damon_target_has_pid(ctx)) {
+			guard(mutex)(&ctx->kdamond_lock);
+			if (dbgfs_set_targets(ctx, 1, NULL))
+				err = -ENOMEM;
+		}
+	}
+	return err;
+}
+
 static ssize_t dbgfs_monitor_on_write(struct file *file,
 		const char __user *buf, size_t count, loff_t *ppos)
 {
@@ -1026,22 +1064,12 @@ static ssize_t dbgfs_monitor_on_write(struct file *file,
 	}
 
 	mutex_lock(&damon_dbgfs_lock);
-	if (!strncmp(kbuf, "on", count)) {
-		int i;
-
-		for (i = 0; i < dbgfs_nr_ctxs; i++) {
-			if (damon_targets_empty(dbgfs_ctxs[i])) {
-				kfree(kbuf);
-				mutex_unlock(&damon_dbgfs_lock);
-				return -EINVAL;
-			}
-		}
-		ret = damon_start(dbgfs_ctxs, dbgfs_nr_ctxs, true);
-	} else if (!strncmp(kbuf, "off", count)) {
-		ret = damon_stop(dbgfs_ctxs, dbgfs_nr_ctxs);
-	} else {
+	if (!strncmp(kbuf, "on", count))
+		ret = dbgfs_start();
+	else if (!strncmp(kbuf, "off", count))
+		ret = dbgfs_stop();
+	else
 		ret = -EINVAL;
-	}
 	mutex_unlock(&damon_dbgfs_lock);
 
 	if (!ret)

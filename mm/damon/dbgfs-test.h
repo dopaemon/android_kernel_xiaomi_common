@@ -91,6 +91,23 @@ static void damon_dbgfs_test_set_targets(struct kunit *test)
 	dbgfs_destroy_ctx(ctx);
 }
 
+static void damon_dbgfs_test_schemes(struct kunit *test)
+{
+	const char *input = "1 2 3 4 5 6 5 0 0 0 1 2 3 1 100 3 2 1";
+	struct damos **schemes;
+	ssize_t nr_schemes;
+
+	schemes = str_to_schemes(input, strlen(input), &nr_schemes);
+	KUNIT_ASSERT_NOT_NULL(test, schemes);
+	KUNIT_EXPECT_EQ(test, nr_schemes, (ssize_t)1);
+	if (nr_schemes == 1) {
+		KUNIT_EXPECT_EQ(test, schemes[0]->action, DAMOS_STAT);
+		KUNIT_EXPECT_EQ(test, schemes[0]->target_nid, NUMA_NO_NODE);
+		KUNIT_EXPECT_TRUE(test, list_empty(&schemes[0]->quota.goals));
+	}
+	free_schemes_arr(schemes, nr_schemes);
+}
+
 static void damon_dbgfs_test_set_init_regions(struct kunit *test)
 {
 	struct damon_ctx *ctx = damon_new_ctx();
@@ -148,6 +165,7 @@ static void damon_dbgfs_test_set_init_regions(struct kunit *test)
 static struct kunit_case damon_test_cases[] = {
 	KUNIT_CASE(damon_dbgfs_test_str_to_ints),
 	KUNIT_CASE(damon_dbgfs_test_set_targets),
+	KUNIT_CASE(damon_dbgfs_test_schemes),
 	KUNIT_CASE(damon_dbgfs_test_set_init_regions),
 	{},
 };
