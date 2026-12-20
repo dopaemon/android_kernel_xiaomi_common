@@ -36,6 +36,7 @@
 
 #include "../kselftest.h"
 #include "synctest.h"
+#include "sw_sync.h"
 
 static int run_test(int (*test)(void), char *name)
 {
@@ -67,7 +68,7 @@ static void sync_api_supported(void)
 	struct stat sbuf;
 	int ret;
 
-	ret = stat("/sys/kernel/debug/sync/sw_sync", &sbuf);
+	ret = stat(sw_sync_timeline_path(), &sbuf);
 	if (!ret)
 		return;
 
@@ -77,8 +78,8 @@ static void sync_api_supported(void)
 	if (errno == EACCES)
 		ksft_exit_skip("Run Sync test as root.\n");
 
-	ksft_exit_fail_msg("stat failed on /sys/kernel/debug/sync/sw_sync: %s",
-				strerror(errno));
+	ksft_exit_fail_msg("stat failed on %s: %s", sw_sync_timeline_path(),
+			   strerror(errno));
 }
 
 int main(void)

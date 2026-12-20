@@ -37,6 +37,7 @@
 #include <sys/types.h>
 
 #include "sync.h"
+#include <stdlib.h>
 #include "sw_sync.h"
 
 #include <linux/sync_file.h>
@@ -163,9 +164,16 @@ int sync_fence_count_with_status(int fd, int status)
 	return count;
 }
 
+const char *sw_sync_timeline_path(void)
+{
+	const char *path = getenv("SW_SYNC_PATH");
+
+	return path && *path ? path : "/sys/kernel/debug/sync/sw_sync";
+}
+
 int sw_sync_timeline_create(void)
 {
-	return open("/sys/kernel/debug/sync/sw_sync", O_RDWR);
+	return open(sw_sync_timeline_path(), O_RDWR);
 }
 
 int sw_sync_timeline_inc(int fd, unsigned int count)

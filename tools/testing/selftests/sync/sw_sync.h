@@ -34,6 +34,7 @@
  * production kernels
  */
 
+const char *sw_sync_timeline_path(void);
 int sw_sync_timeline_create(void);
 int sw_sync_timeline_is_valid(int fd);
 int sw_sync_timeline_inc(int fd, unsigned int count);
