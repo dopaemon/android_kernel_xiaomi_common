@@ -32,61 +32,41 @@ static DEFINE_RAW_SPINLOCK(g_lock);
 atomic_t have_valid_game_pid = ATOMIC_INIT(0);
 atomic_t need_cnt_ui_assist = ATOMIC_INIT(0);
 
-static ssize_t game_pid_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+static ssize_t game_pid_proc_write(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
 {
-	char page[32] = {0};
+	struct task_struct *leader = NULL, *old;
+	unsigned long flags;
 	int ret, pid;
-	struct task_struct *leader = NULL;
 
-	ret = simple_write_to_buffer(page, sizeof(page) - 1, ppos, buf, count);
-	if (ret <= 0)
+	if (!count || count > 16)
+		return -EINVAL;
+	ret = kstrtoint_from_user(buf, count, 10, &pid);
+	if (ret)
 		return ret;
 
-	ret = sscanf(page, "%d", &pid);
-	if (ret != 1)
-		return -EINVAL;
-
-	atomic_set(&have_valid_game_pid, 0);
-
-	raw_spin_lock(&g_lock);
-
-	if (game_leader) {
-		put_task_struct(game_leader);
-		game_leader = NULL;
-		game_pid = -1;
+	if (pid > 0) {
+		leader = find_get_task_by_vpid(pid);
+		if (!leader)
+			return -ESRCH;
+		if (!thread_group_leader(leader) || (leader->flags & PF_KTHREAD)) {
+			put_task_struct(leader);
+			return -EINVAL;
+		}
 	}
 
-	ui_assist_num = 0;
-
-	/* release */
-	if (pid <= 0) {
-		ret = count;
-		goto unlock;
-	}
-
-	/* acquire */
-	rcu_read_lock();
-	leader = find_task_by_vpid(pid);
-	if (!leader || leader->pid != leader->tgid) { /* must be process id */
-		rcu_read_unlock();
-		ret = -EINVAL;
-		goto unlock;
-	} else {
-		get_task_struct(leader);
-		rcu_read_unlock();
-	}
-
+	raw_spin_lock_irqsave(&g_lock, flags);
+	old = game_leader;
 	game_leader = leader;
-	game_pid = pid;
-	window_start = ktime_get_raw_ns();
-	atomic_set(&have_valid_game_pid, 1);
-
-	ret = count;
-
-unlock:
+	WRITE_ONCE(game_pid, leader ? leader->tgid : -1);
+	ui_assist_num = 0;
 	child_num = 0;
-	raw_spin_unlock(&g_lock);
-	return ret;
+	window_start = ktime_get_raw_ns();
+	atomic_set(&have_valid_game_pid, !!leader);
+	raw_spin_unlock_irqrestore(&g_lock, flags);
+	if (old)
+		put_task_struct(old);
+	return count;
 }
 
 static ssize_t game_pid_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
@@ -176,7 +156,7 @@ void ui_assist_threads_wake_stat(struct task_struct *task)
 	 * if not available, skip.
 	 */
 	if (raw_spin_trylock(&g_lock)) {
-		if (!threads_satify_rule(task))
+		if (!threads_satify_rule(task) || task->group_leader != game_leader)
 			goto unlock;
 
 		/* assist wakeup ui */
@@ -351,19 +331,6 @@ static int cmp_task_sum_exec_scale(const void *a, const void *b)
 		return 0;
 }
 
-static inline int cal_util(u64 sum_exec_scale, u64 window_size)
-{
-	int util;
-
-	if (unlikely(window_size <= 0))
-		return 0;
-
-	util = sum_exec_scale / (window_size >> 10);
-	if (util > 1024)
-		util = 1024;
-
-	return util;
-}
 
 bool get_task_name(pid_t pid, struct task_struct *in_task, char *name)
 {
@@ -373,7 +340,7 @@ bool get_task_name(pid_t pid, struct task_struct *in_task, char *name)
 	rcu_read_lock();
 	task = find_task_by_vpid(pid);
 	if (task && (task == in_task)) {
-		strncpy(name, task->comm, TASK_COMM_LEN);
+		strscpy(name, task->comm, TASK_COMM_LEN);
 		ret = true;
 	}
 	rcu_read_unlock();
@@ -422,7 +389,7 @@ static int heavy_task_info_show(struct seq_file *m, void *v)
 
 	num = 0;
 	for (i = 0; i < result_num; i++) {
-		util = cal_util(results[i].sum_exec_scale, window_size);
+		util = game_runtime_util(results[i].sum_exec_scale, window_size);
 		if (util <= 0)
 			break;
 		if (get_task_name(results[i].pid, results[i].task, task_name)) {
@@ -509,7 +476,7 @@ static inline void update_task_runtime(struct task_struct *task, u64 runtime)
 	if (atomic_read(&have_valid_game_pid) == 0)
 		return;
 
-	if (task->tgid != game_pid)
+	if (task->tgid != READ_ONCE(game_pid))
 		return;
 
 	/*
@@ -517,7 +484,7 @@ static inline void update_task_runtime(struct task_struct *task, u64 runtime)
 	 * if not available, skip.
 	 */
 	if (raw_spin_trylock(&g_lock)) {
-		if (task->tgid != game_pid)
+		if (task->group_leader != game_leader)
 			goto unlock;
 
 		exec_scale = scale_exec_time(runtime, rq);

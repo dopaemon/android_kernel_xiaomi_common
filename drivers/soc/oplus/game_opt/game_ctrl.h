@@ -70,6 +70,15 @@ bool rt_info_top_k(int k, pid_t *pid);
 
 /*----------------------------- task util start -----------------------------*/
 
+static inline unsigned int game_runtime_util(u64 runtime, u64 window)
+{
+	if (!window)
+		return 0;
+	if (runtime >= window)
+		return SCHED_CAPACITY_SCALE;
+	return mul_u64_u64_div_u64(runtime, SCHED_CAPACITY_SCALE, window);
+}
+
 unsigned int get_cur_freq(unsigned int cpu);
 unsigned int get_max_freq(unsigned int cpu);
 

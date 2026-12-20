@@ -355,19 +355,6 @@ static int cmp_task_sum_exec_scale(const void *a, const void *b)
 		return 0;
 }
 
-static inline int cal_util(u64 sum_exec_scale, u64 window_size)
-{
-	int util;
-
-	if (unlikely(window_size <= 0))
-		return 0;
-
-	util = sum_exec_scale / (window_size >> 10);
-	if (util > 1024)
-		util = 1024;
-
-	return util;
-}
 
 static int heavy_task_info_show(struct seq_file *m, void *v)
 {
@@ -412,7 +399,7 @@ static int heavy_task_info_show(struct seq_file *m, void *v)
 
 		num = 0;
 		for (j = 0; j < result_num; j++) {
-			util = cal_util(results[j].sum_exec_scale, window_size);
+			util = game_runtime_util(results[j].sum_exec_scale, window_size);
 			if (util <= 0) {
 				break;
 			}
