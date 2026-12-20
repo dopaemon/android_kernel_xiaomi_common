@@ -9,8 +9,19 @@ config DAMON
 	  access frequency of each memory region. The information can be useful
 	  for performance-centric DRAM level memory management.
 
-	  See https://damonitor.github.io/doc/html/latest-damon/index.html for
+	  See https://www.kernel.org/doc/html/latest/mm/damon/index.html for
 	  more information.
+
+config DAMON_DEBUG_SANITY
+	bool "Check sanity of DAMON code"
+	depends on DAMON
+	help
+	  This enables additional DAMON debugging-purpose sanity checks in
+	  DAMON code.  This can be useful for finding bugs, but impose
+	  additional overhead.  This is therefore recommended to be enabled on
+	  only development and test setups.
+
+	  If unsure, say N.
 
 config DAMON_KUNIT_TEST
 	bool "Test for damon" if !KUNIT_ALL_TESTS
@@ -59,6 +70,18 @@ config DAMON_SYSFS
 	  This builds the sysfs interface for DAMON.  The user space can use
 	  the interface for arbitrary data access monitoring.
 
+config DAMON_SYSFS_KUNIT_TEST
+	bool "Test for damon sysfs interface" if !KUNIT_ALL_TESTS
+	depends on DAMON_SYSFS && KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  This builds the DAMON sysfs interface Kunit test suite.
+
+	  For more information on KUnit and unit tests in general, please refer
+	  to the KUnit documentation.
+
+	  If unsure, say N.
+
 config DAMON_DBGFS
 	bool "DAMON debugfs interface (DEPRECATED!)"
 	depends on DAMON_VADDR && DAMON_PADDR && DEBUG_FS
@@ -103,5 +126,24 @@ config DAMON_LRU_SORT
 	  This builds the DAMON-based LRU-lists sorting subsystem.  It tries to
 	  protect frequently accessed (hot) pages while rarely accessed (cold)
 	  pages reclaimed first under memory pressure.
+
+config DAMON_STAT
+	bool "Build DAMON access statistics (DAMON_STAT)"
+	depends on DAMON_PADDR
+	help
+	  Monitor physical memory to estimate memory bandwidth and idle
+	  time percentiles.  Results are available in the damon_stat module
+	  parameters under sysfs.  See Documentation/admin-guide/mm/damon/stat.rst
+	  for details.
+
+config DAMON_STAT_ENABLED_DEFAULT
+	bool "Enable DAMON_STAT by default"
+	depends on DAMON_STAT
+	default DAMON_STAT
+	help
+	  Start monitoring physical memory at boot.  The monitoring thread
+	  runs until disabled and cannot run alongside DAMON_RECLAIM or
+	  DAMON_LRU_SORT.  Use the damon_stat.enabled parameter to change
+	  this setting at boot or runtime.
 
 endmenu
