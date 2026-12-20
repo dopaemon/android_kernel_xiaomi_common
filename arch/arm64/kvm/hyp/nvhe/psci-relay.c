@@ -25,6 +25,7 @@ void __noreturn __host_enter(struct kvm_cpu_context *host_ctxt);
 /* Config options set by the host. */
 struct kvm_host_psci_config __ro_after_init kvm_host_psci_config;
 
+#ifdef CONFIG_MODULES
 static void (*pkvm_psci_notifier)(enum pkvm_psci_notification, struct user_pt_regs *);
 static void pkvm_psci_notify(enum pkvm_psci_notification notif, struct kvm_cpu_context *host_ctxt)
 {
@@ -41,6 +42,9 @@ int __pkvm_register_psci_notifier(void (*cb)(enum pkvm_psci_notification, struct
 	 */
 	return cmpxchg_release(&pkvm_psci_notifier, NULL, cb) ? -EBUSY : 0;
 }
+#else
+#define pkvm_psci_notify(notif, host_ctxt)	do { } while (0)
+#endif
 
 #define INVALID_CPU_ID	UINT_MAX
 

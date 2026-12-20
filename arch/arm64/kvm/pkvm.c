@@ -701,7 +701,6 @@ int pkvm_vm_ioctl_enable_cap(struct kvm *kvm, struct kvm_enable_cap *cap)
 	return 0;
 }
 
-#ifdef CONFIG_MODULES
 static char early_pkvm_modules[COMMAND_LINE_SIZE] __initdata;
 
 static int __init early_pkvm_modules_cfg(char *arg)
@@ -719,6 +718,7 @@ static int __init early_pkvm_modules_cfg(char *arg)
 }
 early_param("kvm-arm.protected_modules", early_pkvm_modules_cfg);
 
+#ifdef CONFIG_MODULES
 static void free_modprobe_argv(struct subprocess_info *info)
 {
 	kfree(info->argv);
@@ -1051,6 +1051,12 @@ int __pkvm_register_el2_call(unsigned long hfn_hyp_va)
 	return kvm_call_hyp_nvhe(__pkvm_register_hcall, hfn_hyp_va);
 }
 EXPORT_SYMBOL(__pkvm_register_el2_call);
+#else
+int __init pkvm_load_early_modules(void)
+{
+	/* Never silently ignore a requested protection module. */
+	return early_pkvm_modules[0] ? -EOPNOTSUPP : 0;
+}
 #endif /* CONFIG_MODULES */
 
 int __pkvm_topup_hyp_alloc_mgt_mc(unsigned long id, struct kvm_hyp_memcache *mc)
