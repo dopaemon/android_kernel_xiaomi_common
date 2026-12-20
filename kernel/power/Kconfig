@@ -351,7 +351,11 @@ config ENERGY_MODEL
 
 	  If in doubt, say N.
 
-config	BOEFFLA_WL_BLOCKER
-		bool "Boeffla generic wakelock blocker driver"
-		depends on PM
-		default y
+config BOEFFLA_WL_BLOCKER
+	bool "Boeffla generic wakelock blocker driver"
+	depends on PM_SLEEP
+	default y
+	help
+	  Provide a configurable list of wakeup sources to ignore. The
+	  wakeup source implementation is built only with system sleep
+	  support. Leave the list empty to keep normal wakeup handling.
