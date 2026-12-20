@@ -51,9 +51,10 @@ class NodeReading {
     this.globalMask,
     this.orderedQueue = false,
     this.wakeCount,
+    this.confAll,
     this.pin,
   });
-  final String? wakeCount, pin;
+  final String? wakeCount, pin, confAll;
   final int? globalMask;
   final bool orderedQueue;
   final String? diskSeq, active;
@@ -396,6 +397,13 @@ class EntryData {
       : null;
   String? get editorGroup =>
       rule?.group ?? (hasEditor ? editorFor(controlPath) : null);
+
+  String? get interfaceName {
+    if (rule?.path.contains('/conf/@/') != true || name == rule!.path) {
+      return null;
+    }
+    return name.split('/').reversed.elementAt(1);
+  }
 
   String? get queueLabel {
     if (rule?.path.contains('/net/@/queues/') != true || name == rule!.path) {

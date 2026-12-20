@@ -474,6 +474,7 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
         orderedQueue: ordered,
         wakeCount: count,
         pin: pin,
+        confAll: r.data['DC_CONF_ALL'],
       );
     }
     final global = int.tryParse(r.data['DC_GLOBAL_MASK'] ?? '', radix: 16);

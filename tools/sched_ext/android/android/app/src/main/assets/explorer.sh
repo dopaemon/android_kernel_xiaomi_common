@@ -4,7 +4,16 @@
 export LC_ALL=C
 umask 077
 TAB=$(printf '\t')
-fail() { printf 'DC_ERROR=%s\n' "$1"; exit 1; }
+conf_written=
+fail() {
+    # An error after a successful write cannot establish that nothing changed.
+    if [ "$conf_written" = 1 ]; then
+        echo DC_ERROR=conf_unverified
+    else
+        printf 'DC_ERROR=%s\n' "$1"
+    fi
+    exit 1
+}
 
 # Never use an inventory entry, a mode bit, or a caller-supplied pattern as
 # authorization. Value rules and the two one-shot SLUB operations are separate.
@@ -671,6 +680,26 @@ control() {
             dir=${path%/*}
             net_dir=/sys/class/net/${dir##*/} ;;
     esac
+    # These interface settings are combined with a read-only view of
+    # conf/all. Require the value displayed at confirmation to remain valid.
+    all_file= conf_pin=
+    case "$path" in
+        /proc/sys/net/ipv4/conf/*/arp_notify|/proc/sys/net/ipv4/conf/*/arp_evict_nocarrier|/proc/sys/net/ipv4/conf/*/force_igmp_version|\
+        /proc/sys/net/ipv6/conf/*/ndisc_notify|/proc/sys/net/ipv6/conf/*/ndisc_evict_nocarrier|/proc/sys/net/ipv6/conf/*/force_mld_version)
+            all_file="${path%/*/*}/all/${path##*/}"
+            all_value=$(cat "$all_file") || fail unavailable
+            valid "$all_value" || fail unavailable
+            # The default pseudo-interface has no ifindex.
+            scope=default
+            if [ -n "$net_dir" ]; then
+                scope=$(cat "$net_dir/ifindex") || fail changed_target
+                net_identity "$scope"
+            fi
+            conf_pin="conf=$scope:$all_value"
+            if [ "$1" = write ]; then
+                [ "$#" = 5 ] && [ "$5" = "$conf_pin" ] || fail changed_target
+            fi ;;
+    esac
     power_pin= mask_pin=
     if [ -z "$net_dir$disk_dir" ]; then
         case "$path" in
@@ -683,7 +712,9 @@ control() {
     fi
     if [ -n "$net_dir" ]; then
         [ "$path" = "$2" ] || fail changed_target
-        if [ "$1" = write ]; then
+        if [ -n "$conf_pin" ]; then
+            pinned=$scope
+        elif [ "$1" = write ]; then
             case "$5" in ifindex=*) pinned=${5#ifindex=} ;; *) fail changed_target ;; esac
         else
             pinned=$(cat "$net_dir/ifindex") || fail changed_target
@@ -695,7 +726,7 @@ control() {
             write:5)
                 case "$path" in
                     /sys/devices/virtual/workqueue/*/cpumask) ;; # verified by check_mask
-                    *) [ -n "$disk_dir$power_pin" ] || [ "$path" = "$5" ] || fail changed_target ;;
+                    *) [ -n "$disk_dir$power_pin$conf_pin" ] || [ "$path" = "$5" ] || fail changed_target ;;
                 esac ;;
             write:4) [ "$path" = "$2" ] || fail changed_target ;;
         esac
@@ -797,6 +828,9 @@ control() {
         if [ -n "$mask_pin" ]; then
             [ "$(cat /sys/devices/virtual/workqueue/cpumask)" = "$global_mask" ] || fail mask_changed
         fi
+        if [ -n "$conf_pin" ]; then
+            [ "$(cat "$all_file")" = "$all_value" ] || fail changed_target
+        fi
         [ -z "$net_dir" ] || net_identity "$pinned"
         if ! printf '%s\n' "$3" > "$path"; then
             if [ "$spec" = mask32 ]; then
@@ -806,6 +840,7 @@ control() {
             fi
             fail write
         fi
+        if [ -n "$conf_pin" ]; then conf_written=1; fi
     fi
     current
     case "$path" in
@@ -841,6 +876,11 @@ control() {
     if [ -n "$power_pin" ]; then
         [ "$(power_identity)" = "$power_pin" ] || fail changed_target
         echo "DC_PIN=$power_pin"
+    fi
+    if [ -n "$conf_pin" ]; then
+        [ "$(cat "$all_file")" = "$all_value" ] || fail changed_target
+        echo "DC_CONF_ALL=$all_value"
+        echo "DC_PIN=$conf_pin"
     fi
     echo "DC_VALUE=$value"
     if [ "$1" = write ] && [ "$value" != "$3" ]; then fail verify; fi

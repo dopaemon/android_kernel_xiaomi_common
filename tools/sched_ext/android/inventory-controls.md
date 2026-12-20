@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **588 mẫu đường dẫn** thuộc 10 nhóm. Có 347 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 100 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **604 mẫu đường dẫn** thuộc 10 nhóm. Có 352 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 111 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -11,7 +11,7 @@
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 170 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 129 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Mạng | 145 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 3 | Nguồn đánh thức, độ trễ tắt âm thanh và công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 23 | FTS, LPASS, Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 588 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 604 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,8 +142,8 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 588 mẫu cho thấy 484 mẫu có đường dẫn tương ứng.
-100 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 604 mẫu cho thấy 500 mẫu có đường dẫn tương ứng.
+116 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
@@ -287,3 +287,34 @@ chỉnh tương ứng theo mili giây. `unres_qlen` mở `unres_qlen_bytes`.
 Các liên kết này cần mục đích có quyền đọc và ghi trong cùng lần quét,
 đúng giao diện và phiên bản IP. App giữ đường dẫn gốc trong JSON và chỉ
 đọc hoặc ghi mục đích. Xem [neighbour.c](../../../net/core/neighbour.c#L3751).
+
+## Khám phá mạng và nhóm multicast
+
+Trong **Tinh chỉnh**, tìm tên giao diện hoặc tham số. Mỗi mục dưới
+`conf` áp dụng cho một giao diện cụ thể hoặc `default`. Với IPv4,
+giá trị mặc định có thể ảnh hưởng nhiều giao diện còn kế thừa. IPv6
+sao chép mặc định cho giao diện mới. Thay đổi này không ghi vào `conf/all`.
+
+- **ARP và NDP** có thể thông báo khi kết nối hoạt động trở lại hoặc
+  địa chỉ phần cứng thay đổi. Thông báo được bật nếu một trong hai
+  thiết lập chung và riêng bật. Xóa bộ nhớ đệm khi mất kết nối cần cả
+  hai cùng bật. Giữ thông tin cũ có thể gây lỗi khi chuyển mạng.
+- **IGMP và MLD** hỗ trợ lựa chọn phiên bản. IGMP ưu tiên v1, rồi v2,
+  tùy thuộc cả truy vấn gần đây. Giá trị 3 tương đương tự động. MLD
+  ưu tiên phiên bản bắt buộc tại `conf/all`. Ép MLDv2 bỏ qua truy vấn v1.
+  Xem [igmp.c](../../../net/ipv4/igmp.c#L122) và [mcast.c](../../../net/ipv6/mcast.c#L1269).
+- **IPv6** cho phép đặt 1–3 lần kiểm tra trùng địa chỉ, thời gian thăm
+  dò 60–300 giây và độ trễ tìm bộ định tuyến 0–3 giây. Số lần yêu cầu
+  có thể đặt −1 để tiếp tục thử hoặc chọn 3–6 lần. Mức 0 tắt cơ chế
+  tìm kiếm nên không nằm trong danh mục. Tùy chọn `force_tllao` yêu cầu
+  gửi kèm địa chỉ phần cứng khi liên kết hỗ trợ.
+- **Giới hạn multicast** từ 1 đến 256 cho số nhóm mỗi socket và số
+  nguồn mỗi bộ lọc. QRV từ 1 đến 7. Đây là giới hạn của app. QRV
+  lớn hơn có thể tăng lưu lượng và bộ định tuyến có thể thay đổi hệ
+  số theo giao diện. Hai tham số MLD bên ngoài `conf` dùng chung toàn hệ
+  thống.
+
+Với sáu mục chịu ảnh hưởng của `conf/all`, bản xem trước hiển thị giá
+trị chung và lựa chọn mới. Nếu giá trị chung hoặc chỉ số giao diện thay
+đổi trước khi ghi, app yêu cầu quét lại. Các bước kiểm tra không khóa
+thiết bị và không ngăn dịch vụ ROM ghi đè sau đó.

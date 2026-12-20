@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'console.dart';
 import 'kernel_index.dart';
 import 'parts.dart';
+import 'network_settings.dart';
 
 Future<void> openExplorer(
   BuildContext context,
@@ -754,6 +755,8 @@ class _ExplorerState extends State<KernelExplorer> {
                           ? '${row.powerDevice} · ${rule!.name(c.vi)}'
                           : row.diskName != null
                           ? '${row.diskName} · ${rule!.name(c.vi)}'
+                          : row.interfaceName != null
+                          ? '${row.interfaceName} · ${rule!.name(c.vi)}'
                           : row.queueLabel != null
                           ? '${row.queueLabel} · ${rule!.name(c.vi)}'
                           : rule?.name(c.vi) ??
@@ -1214,6 +1217,10 @@ String problem(Console c, String code) {
       'Kiểm tra số nhân trong cụm. Ngưỡng phải lớn hơn hoặc bằng số nhân.',
       'Check the cluster size. The threshold must be at least the number of CPUs.',
     ),
+    'conf_unverified' => l(
+      'Giá trị mới có thể đã được áp dụng. Không xác minh được cấu hình sau khi ghi. Hãy quét lại trước khi chỉnh tiếp.',
+      'The change may have applied. Verification failed after writing. Rescan before editing again.',
+    ),
     'changed_target' => l(
       'Thiết bị đã thay đổi. Quét lại rồi chọn đúng thiết bị.',
       'Device changed. Rescan and select the device again.',
@@ -1262,7 +1269,15 @@ class _NodeState extends State<_NodeSheet> {
   String l(String vi, String en) => c.l(vi, en);
   NodeReading? reading;
   String? get before => reading?.value;
-  String display(String value) => rule.mask ? '0x$value' : value;
+  NetworkSetting get network => NetworkSetting(widget.row.controlPath, c.vi);
+  String display(String value) {
+    if (rule.mask) return '0x$value';
+    if (network.scoped && network.hasLabels && rule.accepts(value)) {
+      return network.label(value);
+    }
+    return value;
+  }
+
   bool get scheduler => rule.path.endsWith('/queue/scheduler');
   bool get depthLocked =>
       rule.path.endsWith('/queue/nr_requests') && reading?.active != 'none';
@@ -1311,6 +1326,15 @@ class _NodeState extends State<_NodeSheet> {
         widget.row.controlPath,
         target: widget.row.target,
       );
+      if (network.combined) {
+        final scope = network.isDefault ? 'default' : value.ifindex;
+        if (scope == null ||
+            value.confAll == null ||
+            !rule.accepts(value.confAll!) ||
+            value.pin != 'conf=$scope:${value.confAll}') {
+          throw const ExploreFailure('incomplete');
+        }
+      }
       if (mounted) {
         reading = value;
         input.text = rule.workMask && rule.accepts(value.value)
@@ -1472,11 +1496,17 @@ class _NodeState extends State<_NodeSheet> {
             'This can affect battery use or device suspend.',
           )
         : '';
+    final guidance = [
+      if (network.combined)
+        'conf/all · ${network.label(reading!.confAll!)}. ${network.policy(reading!.confAll!)}',
+      if (network.help case final String text) text,
+      if (note.isNotEmpty) note,
+    ].join('\n\n');
     final accepted = await confirm(
       context,
       c,
       rule.name(c.vi),
-      '${widget.row.displayPath}\n\n${display(old)} → ${display(next)} ${rule.unit}\n\n$note ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
+      '${widget.row.displayPath}\n\n${display(old)} → ${display(next)} ${rule.unit}\n\n$guidance ${l("Áp dụng ngay cho phiên này. Không lưu khi khởi động.", "Apply now for this session only. Not restored on boot.")}',
     );
     if (!mounted || !accepted || ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -1513,7 +1543,10 @@ class _NodeState extends State<_NodeSheet> {
       setState(() {
         reading = null;
         loading = false;
-        changedTarget = e.toString() == 'changed_target';
+        changedTarget = const {
+          'changed_target',
+          'conf_unverified',
+        }.contains(e.toString());
         error = message;
       });
     } finally {
@@ -1565,6 +1598,13 @@ class _NodeState extends State<_NodeSheet> {
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
+              if (network.combined)
+                NetworkPolicyCard(
+                  setting: network,
+                  all: reading!.confAll!,
+                  selection: input.text,
+                ),
+              if (network.help case final String text) Note(text),
               if (widget.row.neighborPeer != null) ...[
                 if (widget.row.name.contains('/neigh/default/'))
                   Note(
@@ -1742,7 +1782,7 @@ class _NodeState extends State<_NodeSheet> {
                     children: [
                       for (final v in rule.spec.split('|'))
                         ChoiceChip(
-                          label: Text(v),
+                          label: Text(display(v)),
                           selected: input.text == v,
                           onSelected: (_) => setState(() => input.text = v),
                         ),

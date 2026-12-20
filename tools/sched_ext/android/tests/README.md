@@ -105,3 +105,11 @@ hàng đợi tuần tự. Không đưa máy vào trạng thái ngủ trong các 
 không cho đọc. Bộ thử kiểm tra độ trễ và chính sách nguồn trước và sau
 khi quét. `QA_DELAY_FIXTURES_PASS` kiểm tra giới hạn, tên có khoảng trắng,
 tệp mất sau khi quét, giá trị không hợp lệ và trường hợp thiếu uevent.
+
+Mốc `QA_NET_CONF_PASS` cần `CONFIG_IPV6_ROUTER_PREF=y` để có tệp
+`router_probe_interval`. `QA_CONF_VERIFY_PASS` dùng tmpfs để mô phỏng
+giao diện tên `conf` và thay đổi chính sách chung sau khi đã ghi.
+Bộ thử mạng kiểm tra 11 mục trên giao diện dummy và 5 mục
+multicast trong máy khách. Bộ thử so sánh giá trị cũ và mới, khôi phục
+từng mục, từ chối địa chỉ `conf/all` và kiểm tra trường hợp dữ liệu
+xác nhận đã cũ. Không phát lưu lượng hoặc thử kết nối ra mạng.

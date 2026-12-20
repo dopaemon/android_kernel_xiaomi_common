@@ -130,6 +130,15 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(summary['matched_templates'], 0)
         self.assertTrue(all(not r[4] for r in rows))
 
+    def test_conf_policy_rejects_all(self):
+        for family, leaf in [('ipv4', 'arp_evict_nocarrier'), ('ipv4', 'force_igmp_version'),
+                             ('ipv6', 'ndisc_notify'), ('ipv6', 'force_mld_version'),
+                             ('ipv6', 'dad_transmits'), ('ipv6', 'router_solicitations')]:
+            paths = [(f'/proc/sys/net/{family}/conf/{scope}/{leaf}', '644')
+                     for scope in ['default', 'wlan0', 'all', 'lo/sub']]
+            summary, _ = compare([sample('sysctl', *paths)])
+            self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2})
+
     def test_conf_timers_exclude_all_but_include_default(self):
         summary, _ = compare([sample('sysctl',
             ('/proc/sys/net/ipv6/conf/default/router_solicitation_interval', '644'),

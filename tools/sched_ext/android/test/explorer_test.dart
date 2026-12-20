@@ -1318,6 +1318,182 @@ void main() {
       });
     }
   }
+  test('network settings limit the scope and keep valid defaults', () {
+    for (final names in {
+      'ipv4': ['arp_notify', 'arp_evict_nocarrier', 'force_igmp_version'],
+      'ipv6': [
+        'force_mld_version',
+        'ndisc_notify',
+        'ndisc_evict_nocarrier',
+        'force_tllao',
+        'router_solicitation_delay',
+        'router_solicitations',
+        'router_probe_interval',
+        'dad_transmits',
+      ],
+    }.entries) {
+      for (final leaf in names.value) {
+        final base = '/proc/sys/net/${names.key}/conf';
+        final rule = catalog.rules.singleWhere(
+          (r) => r.matches('$base/default/$leaf'),
+        );
+        expect(rule.matches('$base/all/$leaf'), isFalse);
+        expect(rule.matches('$base/lo/$leaf'), isTrue);
+        expect(rule.matches('$base/lo/extra/$leaf'), isFalse);
+        expect(rule.matches('$base/very_long_interface_name/$leaf'), isFalse);
+        if (leaf == 'router_solicitations') {
+          expect(rule.accepts('-1'), isTrue);
+          expect(rule.accepts('0'), isFalse);
+        }
+        if (leaf == 'router_probe_interval') {
+          expect(rule.accepts('59'), isFalse);
+        }
+        if (leaf == 'dad_transmits') expect(rule.accepts('0'), isFalse);
+      }
+    }
+  });
+
+  for (final vi in [true, false]) {
+    for (final defaults in [true, false]) {
+      testWidgets(
+        'shared policy survives confirmation vi=$vi defaults=$defaults',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(320, 690);
+          addTearDown(tester.view.reset);
+          const channel = MethodChannel('dev.doracore.scx/control');
+          final scope = defaults ? 'default' : 'wlan0';
+          final leaf = defaults ? 'ndisc_evict_nocarrier' : 'force_mld_version';
+          final path = '/proc/sys/net/ipv6/conf/$scope/$leaf';
+          final c = ChannelConsole()
+            ..root = true
+            ..vi = vi
+            ..fixture = '644\t$path';
+          addTearDown(c.dispose);
+          final calls = <List<String>>[];
+          final pin = 'conf=${defaults ? "default" : "17"}:1';
+          final bridge =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          bridge.setMockMethodCallHandler(channel, (call) async {
+            final args = List<String>.from(call.arguments['args'] as List);
+            calls.add(args);
+            if (args.first == 'write') {
+              return {
+                'error': defaults ? 'changed_target' : 'conf_unverified',
+                'data': {},
+              };
+            }
+            return {
+              'error': '',
+              'data': {
+                'DC_STATUS': 'ok',
+                'DC_VALUE': defaults ? '1' : '0',
+                'DC_CONF_ALL': '1',
+                'DC_PIN': pin,
+                if (!defaults) 'DC_IFINDEX': '17',
+              },
+            };
+          });
+          addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+          await tester.pumpWidget(
+            MaterialApp(theme: toolkitTheme(vi), home: KernelExplorer(c)),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(path));
+          await tester.pumpAndSettle();
+          expect(find.text('conf/all'), findsOneWidget);
+          expect(
+            find.textContaining(
+              defaults
+                  ? (vi ? 'cả hai' : 'both settings')
+                  : (vi ? 'được ưu tiên' : 'takes precedence'),
+            ),
+            findsOneWidget,
+          );
+          final choice = find
+              .text(defaults ? (vi ? 'Tắt' : 'Off') : 'MLDv2')
+              .last;
+          await tester.ensureVisible(choice);
+          await tester.pumpAndSettle();
+          await tester.tap(choice);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('apply'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('apply'));
+          await tester.pumpAndSettle();
+          expect(calls, [
+            ['read', path],
+          ]);
+          expect(find.textContaining('conf/all ·'), findsOneWidget);
+          final submit = find.text('apply').last;
+          await tester.ensureVisible(submit);
+          await tester.pumpAndSettle();
+          await tester.tap(submit);
+          await tester.pumpAndSettle();
+          expect(calls.last, [
+            'write',
+            path,
+            defaults ? '0' : '2',
+            defaults ? '1' : '0',
+            pin,
+          ]);
+          expect(find.text(vi ? 'Quét lại' : 'Rescan'), findsOneWidget);
+          expect(
+            find.textContaining(
+              vi ? 'có thể đã được áp dụng' : 'may have applied',
+            ),
+            defaults ? findsNothing : findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'a combined policy with no verified global value cannot be edited',
+    (tester) async {
+      const path = '/proc/sys/net/ipv4/conf/eth0/arp_notify';
+      final c = await openNode(tester, path, '0', true);
+      expect(find.text('apply'), findsNothing);
+      expect(find.text('Đọc lại'), findsOneWidget);
+      expect(c.changes, isEmpty);
+    },
+  );
+  testWidgets('unrecognized MLD version stays numeric and read only', (
+    tester,
+  ) async {
+    const channel = MethodChannel('dev.doracore.scx/control');
+    const path = '/proc/sys/net/ipv6/conf/conf/force_mld_version';
+    final c = ChannelConsole()
+      ..root = true
+      ..fixture = '644\t$path';
+    addTearDown(c.dispose);
+    final bridge =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    bridge.setMockMethodCallHandler(channel, (call) async {
+      expect(call.arguments['args'], ['read', path]);
+      return {
+        'error': '',
+        'data': {
+          'DC_STATUS': 'ok',
+          'DC_VALUE': '3',
+          'DC_CONF_ALL': '0',
+          'DC_IFINDEX': '23',
+          'DC_PIN': 'conf=23:0',
+        },
+      };
+    });
+    addTearDown(() => bridge.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(MaterialApp(home: KernelExplorer(c)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(path));
+    await tester.pumpAndSettle();
+    expect(find.text('3'), findsOneWidget);
+    expect(find.textContaining('MLDv3'), findsNothing);
+    expect(find.text('apply'), findsNothing);
+  });
+
   test('QEMU editors match the complete controls scan by path and mode', () {
     final rows = catalog.datasets[Dataset.qemu]!;
     final scan = File('assets/qemu-controls.tsv').readAsLinesSync();
@@ -1437,13 +1613,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 2221);
+    expect(editable, 2380);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3340,
+      'metadata': 3181,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -1522,12 +1698,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('metadata-group')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sysctl mạng  ·  1584'));
+    await tester.tap(find.text('Sysctl mạng  ·  1425'));
     await tester.pumpAndSettle();
-    expect(find.text('1584 / 17779'), findsOneWidget);
+    expect(find.text('1425 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('2221 / 17779'), findsOneWidget);
+    expect(find.text('2380 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);
