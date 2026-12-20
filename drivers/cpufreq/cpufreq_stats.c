@@ -9,6 +9,7 @@
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
 #include <linux/module.h>
+#include <linux/pm_opp.h>
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
 
@@ -277,9 +278,45 @@ static ssize_t show_ceiling_limit(struct cpufreq_policy *policy, char *buf)
 }
 cpufreq_freq_attr_ro(ceiling_limit);
 
+#if IS_ENABLED(CONFIG_PM_OPP)
+/* Read the current OPP table. The voltage can change after policy creation. */
+static ssize_t show_cpu_voltage(struct cpufreq_policy *policy, char *buf)
+{
+	struct cpufreq_stats *stats = policy->stats;
+	struct device *dev = get_cpu_device(policy->cpu);
+	ssize_t len = 0;
+	unsigned int i;
+
+	if (!dev)
+		return -ENODEV;
+	for (i = 0; i < stats->state_num; i++) {
+		unsigned long hz, uv;
+		struct dev_pm_opp *opp;
+
+		if (check_mul_overflow((unsigned long)stats->freq_table[i], 1000UL, &hz))
+			return -EOVERFLOW;
+		opp = dev_pm_opp_find_freq_exact(dev, hz, true);
+		if (IS_ERR(opp))
+			return PTR_ERR(opp);
+		uv = dev_pm_opp_get_voltage(opp);
+		dev_pm_opp_put(opp);
+		if (!uv)
+			return -ENODATA;
+		len += sysfs_emit_at(buf, len, "%u %lu\n", stats->freq_table[i], uv / 1000);
+		if (len >= PAGE_SIZE - 1)
+			return -EFBIG;
+	}
+	return len;
+}
+cpufreq_freq_attr_ro(cpu_voltage);
+#endif
+
 static struct attribute *limit_attrs[] = {
 	&floor_limit.attr,
 	&ceiling_limit.attr,
+#if IS_ENABLED(CONFIG_PM_OPP)
+	&cpu_voltage.attr,
+#endif
 	NULL,
 };
 

@@ -339,6 +339,13 @@ are the following:
 	They report constraints including QoS requests and cooling limits.
 	Use stats/time_in_state for the actual operating frequencies.
 
+``cpufreq_health/cpu_voltage``
+	When both limit tracking and PM_OPP are enabled, this reports the
+	nominal voltage for each frequency in the policy table, one kHz and
+	mV pair per line. The table comes from exact enabled OPP entries.
+	The read fails if a matching operating point or its voltage is
+	unavailable. These values do not measure the live supply voltage.
+
 ``scaling_setspeed``
 	This attribute is functional only if the `userspace`_ scaling governor
 	is attached to the given policy.
