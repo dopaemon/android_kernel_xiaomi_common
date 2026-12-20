@@ -3,6 +3,7 @@
  */
 #include "nm.h"
 #include <sys/file.h>
+#include <sys/mman.h>
 
 /* --- MAIN --- */
 int main(int argc, char **argv) {
@@ -12,15 +13,20 @@ int main(int argc, char **argv) {
     }
 
     int exit_code = 1;
-    struct nm_workspace workspace;
-    struct nm_payload *payload = &workspace.payload;
+    struct nm_workspace *workspace = mmap(NULL, sizeof(*workspace), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (workspace == MAP_FAILED) {
+        print_literal("nm: out of memory\n");
+        return 1;
+    }
+    struct nm_payload *payload = &workspace->payload;
     struct nm_args args;
+    workspace->payload_size = sizeof(*payload);
     parse_arguments(argc, argv, &args);
     payload->magic = NOMOUNT_MAGIC_SIG;
 
-    if (args.action == ACTION_MODULE_LIST) return cmd_module_list(&workspace, &args);
+    if (args.action == ACTION_MODULE_LIST) return cmd_module_list(workspace, &args);
     if (args.action == ACTION_MODULE_LOAD || args.action == ACTION_MODULE_UNLOAD)
-        return cmd_module_load_or_unload(&workspace, &args, args.action == ACTION_MODULE_LOAD);
+        return cmd_module_load_or_unload(workspace, &args, args.action == ACTION_MODULE_LOAD);
 
     int p_count = 0, needs_cwd = 0;
     if (argc >= 2) {
@@ -52,6 +58,8 @@ int main(int argc, char **argv) {
                 }
             }
             else if (strcmp(argv[i], "--json") == 0 || strcmp(argv[i], "json") == 0) { args.is_json = 1; }
+            else if (!strncmp(argv[i], "--mod=", 6)) { args.rule_mod = argv[i] + 6; }
+            else if (strcmp(argv[i], "--mod") == 0) { if (i + 1 < argc) args.rule_mod = argv[++i]; }
             else if (strcmp(argv[i], "--whiteout") == 0) { args.is_whiteout = 1; }
             else if (strcmp(argv[i], "--opaque") == 0) { args.is_opaque = 1; }
             else { needs_cwd = 1; argv[p_count++] = argv[i]; }
@@ -80,7 +88,7 @@ int main(int argc, char **argv) {
             if (p_count % step) { print_literal("nm: paths must be supplied in <vpath> <rpath> pairs\n"); goto do_exit; }
 
             const char *cwd = "/";
-            if (needs_cwd && !(cwd = getcwd(workspace.cwd, PATH_MAX)))
+            if (needs_cwd && !(cwd = getcwd(workspace->cwd, PATH_MAX)))
                 return nm_error("getcwd", -errno);
             int target_cmd = (args.action == ACTION_RULE_DEL) ? NM_CMD_DEL_RULE : NM_CMD_ADD_RULE;
 
@@ -114,7 +122,7 @@ int main(int argc, char **argv) {
                 unsigned int uid = 0;
                 nm_parse_uid(argv[i], &uid);
                 payload->target_uid = uid;
-                exit_code |= (nm_send_payload(payload) < 0);
+                exit_code |= (nm_send_payload(payload, sizeof(struct nm_payload)) < 0);
             }
             break;
         }
@@ -122,7 +130,7 @@ int main(int argc, char **argv) {
         case ACTION_BLOCK_ISOLATED_UIDS: {
             if (p_count == 0) {
                 payload->cmd = NM_CMD_GET_ISOLATED_STATE;
-                exit_code = (nm_send_payload(payload) < 0);
+                exit_code = (nm_send_payload(payload, sizeof(struct nm_payload)) < 0);
                 if (exit_code == 0 && payload->data_size > 0)
                     print_strn(payload->buffer, payload->data_size);
             } else {
@@ -134,27 +142,27 @@ int main(int argc, char **argv) {
                 } else {
                     goto do_exit;
                 }
-                exit_code = (nm_send_payload(payload) < 0);
+                exit_code = (nm_send_payload(payload, sizeof(struct nm_payload)) < 0);
             }
             break;
         }
 
         case ACTION_CLEAR_ALL: {
             payload->cmd = NM_CMD_CLEAR_ALL;
-            exit_code = (nm_send_payload(payload) < 0);
+            exit_code = (nm_send_payload(payload, sizeof(struct nm_payload)) < 0);
             break;
         }
 
         case ACTION_RULE_CLEAR:
         case ACTION_UID_CLEAR: {
             payload->cmd = (args.action == ACTION_RULE_CLEAR) ? NM_CMD_CLEAR_RULES : NM_CMD_CLEAR_UIDS;
-            exit_code = (nm_send_payload(payload) < 0);
+            exit_code = (nm_send_payload(payload, sizeof(struct nm_payload)) < 0);
             break;
         }
 
         case ACTION_VERSION: {
             payload->cmd = NM_CMD_GET_VERSION;
-            if (nm_send_payload(payload) == 0) {
+            if (nm_send_payload(payload, sizeof(struct nm_payload)) == 0) {
                 payload->buffer[payload->data_size++] = '\n';
                 print_strn(payload->buffer, payload->data_size);
                 exit_code = 0;
@@ -164,16 +172,42 @@ int main(int argc, char **argv) {
 
         case ACTION_RULE_LIST:
         case ACTION_UID_LIST: {
-            struct nm_output output = { workspace.cwd, 0, STDOUT_FILENO };
+            struct nm_output output = { workspace->cwd, 0, STDOUT_FILENO };
             int is_uids = (args.action == ACTION_UID_LIST);
+            char mod_root[PATH_MAX];
+            size_t mod_root_len = 0;
+            if (args.rule_mod && !is_uids) {
+                char mod_path_buf[PATH_MAX];
+                const char *mp = args.rule_mod;
+                if (!strchr(mp, '/')) {
+                    if (nm_path_join(mod_path_buf, sizeof(mod_path_buf), "/data/adb/modules", mp) != 0) {
+                        print_literal("nm: invalid module name\n");
+                        exit_code = 1;
+                        goto do_exit;
+                    }
+                    mp = mod_path_buf;
+                }
+                char *rp = realpath(mp, mod_root);
+                if (!rp) {
+                    if (mp[0] != '/' || strlen(mp) >= sizeof(mod_root)) {
+                        exit_code = 1;
+                        nm_error("rule list --mod", -errno);
+                        goto do_exit;
+                    }
+                    strcpy(mod_root, mp);
+                }
+                mod_root_len = strlen(mod_root);
+                while (mod_root_len > 1 && mod_root[mod_root_len - 1] == '/') mod_root[--mod_root_len] = '\0';
+            }
             if (is_uids) args.is_json = 1;
             if (args.is_json) list_print_literal(&output, "[\n");
             int offset = 2;
 
             payload->cmd = is_uids ? NM_CMD_GET_UIDS : NM_CMD_GET_LIST;
             payload->arg1 = 0;
+            size_t list_size = sizeof(*payload);
             do {
-                exit_code = (nm_send_payload(payload) < 0);
+                exit_code = (nm_send_payload(payload, list_size) < 0);
                 if (exit_code || payload->data_size == 0) break;
 
                 char *data = payload->buffer;
@@ -197,6 +231,17 @@ int main(int argc, char **argv) {
                         int is_white_flag  = (flags & NM_FLAG_WHITEOUT);
                         int is_virtual_dir = (flags & NM_FLAG_VIRTUAL_DIR);
                         int is_opaque      = (flags & NM_FLAG_OPAQUE);
+
+                        if (mod_root_len) {
+                            int match = 0;
+                            if (rlen > 0 && !is_white_flag) {
+                                if ((size_t)rlen == mod_root_len && !memcmp(r, mod_root, rlen))
+                                    match = 1;
+                                else if ((size_t)rlen > mod_root_len && !memcmp(r, mod_root, mod_root_len) && r[mod_root_len] == '/')
+                                    match = 1;
+                            }
+                            if (!match) continue;
+                        }
 
                         if (args.is_json) {
                             list_print_literal_offset(&output, ",\n  {\n    \"virtual\": \"", offset); offset = 0;
@@ -242,6 +287,7 @@ int main(int argc, char **argv) {
                         }
                     }
                 }
+                if (payload->arg1 != ~0U) list_size = nm_next_list_size(payload, list_size);
             } while (payload->arg1 != ~0U);
 
             if (args.is_json) list_print_literal(&output, "\n]\n");
@@ -264,14 +310,18 @@ int main(int argc, char **argv) {
                 "                                          (default: applies to all UIDs)\n"
                 "  nm rule del <virtual_path>              Delete a specific rule\n"
                 "  nm rule del [same UID options] <vpath>  Delete a rule matching the UID scope\n"
-                "  nm rule list [--json]                   List all active rules\n"
+                "  nm rule list [--json] [--mod=<id|path>] List active rules (optionally filtered by module)\n"
                 "  nm rule clear                           Clear all rules\n\n"
                 "Module Commands:\n"
                 "  nm module load <mod_path> [--targets=\"system vendor ...\"]\n"
                 "                                          Inject every partition of a module\n"
                 "                                          (default: all known partitions)\n"
+                "  nm module load --all [--only=<a,b,...>] [--targets=\"...\"]\n"
+                "                                          Load all eligible modules from /data/adb/modules\n"
                 "  nm module unload <mod_path> [same --targets]\n"
                 "                                          Remove all rules belonging to a module\n"
+                "  nm module unload --all [--only=<a,b,...>] [--targets=\"...\"]\n"
+                "                                          Unload all eligible modules\n"
                 "  nm module list [--json] [--only=<a,b,...>]\n"
                 "                                          List modules with their injected file count\n\n"
                 "UID Commands (Exceptions):\n"

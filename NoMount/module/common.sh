@@ -4,9 +4,10 @@
 NOMOUNT_DATA="/data/adb/nomount"
 LOADER="$MODDIR/bin/nm"
 BOOT_SEMAPHORE="$NOMOUNT_DATA/.booting"
+DISABLE_REASON="$NOMOUNT_DATA/.disable_reason"
 DUMP_RULES_FLAG="$NOMOUNT_DATA/dump_rules"
 PROP_FILE="$MODDIR/module.prop"
-BASE_DESC="A metamodule that replaces OverlayFS/MagicMount with VFS path redirection."
+BASE_DESC="A kernel-level VFS path redirection metamodule for KernelSU and APatch."
 
 klog()      { echo "<6>nomount: $*" > /dev/kmsg; }
 klogwarn()  { echo "<4>nomount: $*" > /dev/kmsg; }
@@ -21,6 +22,11 @@ try() {
 
 disable_module() {
     touch "$NOMOUNT_DATA/disable"
+    if [ -n "$2" ]; then
+        echo "$2" > "$DISABLE_REASON"
+    else
+        rm -f "$DISABLE_REASON"
+    fi
     sed -i "s|^description=.*|description=[$1] \\\\n$BASE_DESC|" "$PROP_FILE"
     rm -f "$BOOT_SEMAPHORE"
 }
@@ -59,27 +65,75 @@ _lock_acquire() {
 
 _lock_release() { exec 9>&-; }
 
+BOOTLOOP_MAX=3
+
+is_charging_boot() {
+    local cmdline reason
+    cmdline=$(cat /proc/cmdline 2>/dev/null)
+    case " $cmdline " in
+        *androidboot.mode=charger*|*androidboot.boot_reason=*charger*|*androidboot.bootreason=*charger*)
+            return 0 ;;
+    esac
+    for reason in \
+        "$(getprop ro.bootmode 2>/dev/null)" \
+        "$(getprop ro.boot.mode 2>/dev/null)" \
+        "$(getprop sys.boot.reason 2>/dev/null)"; do
+        case "$reason" in
+            *charger*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 bootloop_check() {
     if ! _lock_acquire "$NOMOUNT_DATA/.boot.flock" 15; then
         klogerr "failed to acquire boot lock"
         return 1
     fi
 
-    local current prev
-    current=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-    [ -z "$current" ] && current="fallback-$(date +%s)"
+    if [ -f "$NOMOUNT_DATA/disable" ]; then
+        _lock_release
+        return 1
+    fi
 
+    if is_charging_boot; then
+        klog "charging boot detected, skipping bootloop marker"
+        _lock_release
+        return 0
+    fi
+
+    local current prev count
+    current=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+    if [ -z "$current" ]; then
+        current=$(grep '^btime ' /proc/stat 2>/dev/null | cut -d' ' -f2)
+        current="fallback-${current:-unknown}"
+    fi
+
+    count=0
     if [ -f "$BOOT_SEMAPHORE" ] && [ -s "$BOOT_SEMAPHORE" ]; then
-        prev=$(cat "$BOOT_SEMAPHORE" 2>/dev/null || echo "MISSING")
+        prev=$(sed -n '1p' "$BOOT_SEMAPHORE" 2>/dev/null)
+        [ -n "$prev" ] || prev="MISSING"
+        count=$(sed -n '2p' "$BOOT_SEMAPHORE" 2>/dev/null)
+        case "$count" in
+            ''|*[!0-9]*) count=1 ;; # legacy marker: one unclean boot already happened
+        esac
         if [ "$prev" != "$current" ]; then
-            klogerr "Bootloop detected (prev=$prev current=$current)"
+            count=$((count + 1))
+            if [ "$count" -ge "$BOOTLOOP_MAX" ]; then
+                klogerr "Bootloop detected (prev=$prev current=$current count=$count/$BOOTLOOP_MAX)"
+                disable_module "🚨 Bootloop Prevented" "bootloop"
+                _lock_release
+                return 1
+            fi
+            klogwarn "Unclean boot detected (prev=$prev current=$current count=$count/$BOOTLOOP_MAX), allowing boot"
+            printf '%s\n%s\n' "$current" "$count" > "$BOOT_SEMAPHORE"
             _lock_release
-            disable_module "🚨 Bootloop Prevented"
-            return 1
+            return 0
         fi
+        # same boot id: keep marker as-is
     else
         klog "NoMount module boot log started"
-        echo "$current" > "$BOOT_SEMAPHORE"
+        printf '%s\n%s\n' "$current" "0" > "$BOOT_SEMAPHORE"
     fi
 
     _lock_release
@@ -108,10 +162,31 @@ ensure_lkm_loaded() {
     return 0
 }
 
+preflight_or_exit() {
+    [ -d "$NOMOUNT_DATA" ] || mkdir -p "$NOMOUNT_DATA"
+
+    if [ -f "$NOMOUNT_DATA/disable" ]; then
+        klog "SKIPPED initialization, Safe mode actived"
+        exit 0
+    fi
+
+    bootloop_check || exit 1
+
+    if ! ensure_lkm_loaded; then
+        disable_module "❌ Kernel not patched or module failed to load" "lkm"
+        exit 1
+    fi
+}
+
 dump_all_rules_logcat() {
     log -t nomount -p i "rules dump started (triggered $*)"
 
-    "$LOADER" rule list 2>&1 | {
+    if ! "$LOADER" version >/dev/null 2>&1; then
+        log -t nomount -p e "rules dump aborted: driver unavailable"
+        return 1
+    fi
+
+    "$LOADER" rule list 2>/dev/null | {
         buf=""
         n=0
         while IFS= read -r line; do
