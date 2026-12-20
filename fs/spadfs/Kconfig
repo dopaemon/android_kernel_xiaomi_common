@@ -1,2 +1,9 @@
 config SPADFS_FS
 	tristate "SPADFS file system support"
+	depends on BLOCK
+	select BUFFER_HEAD
+	select LEGACY_DIRECT_IO
+	help
+	  Support the SPADFS on-disk format. Its direct I/O implementation
+	  uses the block layer's legacy direct I/O helper. Choose M to
+	  build spadfs.ko for use on demand.

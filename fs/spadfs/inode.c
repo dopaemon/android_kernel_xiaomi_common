@@ -403,8 +403,8 @@ struct inode *spadfs_new_inode(struct inode *dir, umode_t mode, time_t ctime,
 	spadfnode(inode)->blk2 = 0;
 	spadfnode(inode)->blk1_n = 0;
 	spadfnode(inode)->blk2_n = 0;
-	memset(&spadfnode(inode)->extent_cache, 0,
-					sizeof spadfnode(inode)->extent_cache);
+	memset(spadfnode(inode)->extent_cache, 0,
+	       flex_array_size(spadfnode(inode), extent_cache, spadfs_extent_cache_size));
 	spadfnode(inode)->root = dir_root;
 	spadfnode(inode)->fnode_block = fnode_block;
 	spadfnode(inode)->fnode_pos = fnode_pos;

@@ -331,7 +331,7 @@ struct __spadfnode {
 	/* Cache for one extent --- physical block, logical block, number of
 	 * blocks */
 	u64 extent_cache_seq;
-	struct extent_cache extent_cache[0];
+	struct extent_cache extent_cache[];
 };
 
 #define PREALLOC_TIMEOUT		HZ
@@ -471,7 +471,7 @@ struct __spadfs {
 #ifdef SIMPLE_SYNC_LOCK
 	struct rw_semaphore sync_lock;
 #else
-	struct rw_semaphore *sync_locks[0];
+	struct rw_semaphore *sync_locks[];
 #endif
 };
 
