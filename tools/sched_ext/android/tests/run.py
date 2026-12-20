@@ -127,7 +127,7 @@ def boot(args, initrd):
     if not args.scx_only:
         if args.ufs:
             expected.append('QA_UFS_PASS')
-        expected.extend(('QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
+        expected.extend(('QA_BQL_PASS', 'QA_VECTOR_PASS', 'QA_SLAB_PASS', 'QA_EXPLORER_PASS', 'QA_SYNTHETIC_NODES_PASS', 'QA_TOOLKIT_WRITES_PASS',
                          'QA_MODULE_STATE_PASS', 'QA_BOOT_COMPANION_PASS'))
         expected.extend('QA_DUMP_PASS ' + section for section in SECTIONS)
     if (process.returncode or any(item not in result for item in expected)

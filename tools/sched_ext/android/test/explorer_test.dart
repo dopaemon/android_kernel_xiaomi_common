@@ -491,6 +491,54 @@ void main() {
     },
   );
 
+  test('queue templates only match TX queues with netdev and BQL evidence', () {
+    const dev = '/sys/devices/platform/soc/0:0.1/net/wlan0';
+    const q = '$dev/queues/tx-10/byte_queue_limits';
+    const ok = ['$q/limit_min', '$q/limit_max', '$q/hold_time'];
+    const invalid = [
+      '$q/inflight',
+      '$q/limit',
+      '$dev/queues/rx-10/byte_queue_limits/hold_time',
+      '$dev/queues/tx-2/byte_queue_limits/limit_min',
+      '$dev/queues/tx-0x/byte_queue_limits/limit_max',
+    ];
+    final items = KernelIndex.parseLive((
+      Dataset.sys,
+      [...ok, ...invalid, '$dev/uevent'].map((p) => '644\t$p').join('\n'),
+      catalog.rules,
+    ));
+    expect(
+      items.where((r) => r.hasEditor).map((r) => r.name),
+      unorderedEquals(ok),
+    );
+    final low = items.singleWhere((r) => r.name == '$q/limit_min');
+    expect(low.queueLabel, 'wlan0 · tx-10');
+    expect(low.rule!.accepts('1879048192'), isTrue);
+    expect(low.rule!.accepts('1879048193'), isFalse);
+    expect(
+      items.singleWhere((r) => r.name == '$q/hold_time').rule!.accepts('101'),
+      false,
+    );
+  });
+  test('CPU idle always leaves state 0 outside the registry', () {
+    final idle = catalog.rules.singleWhere(
+      (r) => r.path.endsWith('/cpuidle/state1/disable'),
+    );
+    expect(
+      idle.matches('/sys/devices/system/cpu/cpu7/cpuidle/state1/disable'),
+      isTrue,
+    );
+    expect(
+      idle.matches('/sys/devices/system/cpu/cpu7/cpuidle/state0/disable'),
+      isFalse,
+    );
+    final threshold = catalog.rules.singleWhere(
+      (r) => r.path.endsWith('/core_ctl/task_thres'),
+    );
+    expect(threshold.accepts('4294967295'), true);
+    expect(threshold.accepts('4294967296'), false);
+  });
+
   test('interface families restrict names and default-only leaves', () {
     final accepted = [
       '/proc/sys/net/ipv4/neigh/default/gc_thresh2',
@@ -630,13 +678,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 1818);
+    expect(editable, 1857);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3743,
+      'metadata': 3704,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -650,6 +698,58 @@ void main() {
     );
     expect(c.changes, isEmpty);
   });
+
+  testWidgets(
+    'editor group counts respect search and reset when filters change',
+    (tester) async {
+      final c = await mount(tester);
+      await tester.tap(find.byKey(const Key('qemu-read-only')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('has-editor')));
+      await tester.enterText(find.byType(TextField), 'byte_queue_limits');
+      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+      await tester.tap(find.byKey(const Key('control-group')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('network  ·  39'));
+      await tester.pumpAndSettle();
+      expect(find.text('39 / 17779'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('metadata')));
+      await tester.pumpAndSettle();
+      expect(find.text('13 / 17779'), findsOneWidget);
+      expect(find.byKey(const Key('control-group')), findsNothing);
+      expect(c.changes, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'search retains both kinds of editor when switching groups on a narrow screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      addTearDown(tester.view.reset);
+      final c = await mount(tester);
+      await tester.tap(find.byKey(const Key('qemu-read-only')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('has-editor')));
+      await tester.enterText(find.byType(TextField), '/proc/sys/vm/');
+      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+      expect(find.text('23 / 17779'), findsOneWidget);
+      for (final pair in {
+        'Bộ nhớ  ·  19': 19,
+        'system  ·  4': 4,
+        'Tất cả': 23,
+      }.entries) {
+        await tester.tap(find.byKey(const Key('control-group')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(pair.key));
+        await tester.pumpAndSettle();
+        expect(find.text('${pair.value} / 17779'), findsOneWidget);
+        expect(find.text('/proc/sys/vm/'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      expect(c.changes, isEmpty);
+    },
+  );
 
   testWidgets('QEMU snapshot is independent of root and always read-only', (
     tester,

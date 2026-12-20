@@ -61,3 +61,8 @@ các mục nâng cao sau mỗi lần đổi bộ lập lịch. Xem `QA_UFS_ISOLA
 
 Có thể dùng `--accel hvf` trên máy Mac ARM64 có Hypervisor.framework.
 Khi đó QEMU chạy với CPU host. Mặc định vẫn là TCG với CPU max.
+
+Mốc `QA_BQL_PASS` kiểm tra ba thiết lập BQL của hàng đợi TX loopback
+trên QEMU. Bộ thử từ chối giá trị cũ sai, giới hạn đảo ngược, giá trị vượt
+trần và thời gian ngoài danh sách. Sau khi thử, cả ba giá trị phải khớp
+mức ban đầu. Bài thử không đo tốc độ truyền.

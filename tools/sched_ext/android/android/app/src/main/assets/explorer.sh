@@ -22,6 +22,19 @@ in_scope() {
 # A device power group must belong to a registered device.
 family() {
     case "$1" in
+        /sys/devices/*/net/*/queues/tx-*/byte_queue_limits/*)
+            dir=${1%/*}
+            case "${1##*/}" in hold_time|limit_min|limit_max) ;; *) return 1 ;; esac
+            queue=${dir%/byte_queue_limits}
+            idx=${queue##*/tx-}
+            case "$idx" in ''|*[!0-9]*) return 1 ;; esac
+            parent=${queue%/queues/tx-*}
+            [ "$parent/queues/tx-$idx" = "$queue" ] || return 1
+            iface=${parent##*/}
+            case "$iface" in ''|.|..|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+            [ "${#iface}" -le 15 ] && [ -f "$parent/uevent" ] && [ -f "$dir/inflight" ] || return 1
+            case "${parent%/*}" in /sys/devices/*/net) ;; *) return 1 ;; esac
+            template="/sys/devices/**/net/@/queues/tx-#/byte_queue_limits/${1##*/}" ;;
         /sys/devices/virtual/workqueue/*/nice|/sys/devices/virtual/workqueue/*/max_active|\
         /sys/devices/virtual/workqueue/*/affinity_scope|/sys/devices/virtual/workqueue/*/affinity_strict|/sys/fs/ext4/*/*)
             parent=${1%/*}
@@ -128,6 +141,9 @@ control_paths() {
         -o -path '/sys/devices/virtual/bdi/*/read_ahead_kb' \
         -o -path '/sys/devices/virtual/bdi/*/min_ratio_fine' -o -path '/sys/devices/virtual/bdi/*/max_ratio_fine' \
         -o -path '/sys/devices/virtual/bdi/*/strict_limit' -o -path '*/power/autosuspend_delay_ms' \
+        -o -path '*/net/*/queues/tx-*/byte_queue_limits/hold_time' \
+        -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_min' \
+        -o -path '*/net/*/queues/tx-*/byte_queue_limits/limit_max' \
         -o -path '*/power/control' -o -path '*/power/async' ')' -print0 |
     while IFS= read -r -d '' item; do
         in_scope "$item" && family "$item" || continue
@@ -271,6 +287,8 @@ authorize() {
     case "$1" in *'#'*|*'/@/'*) fail invalid ;; esac
     template=$1
     case "$1" in
+        /sys/devices/*/net/*/queues/*/byte_queue_limits/*)
+            family "$1" || fail invalid ;;
         /sys/devices/*/power/control|/sys/devices/*/power/async|/sys/devices/*/power/autosuspend_delay_ms)
             family "$1" || fail invalid ;;
         /proc/sys/net/ipv[46]/neigh/default/gc_thresh[123]|\
@@ -433,6 +451,26 @@ control() {
             echo "DC_VALUE=$value"
             fail stale
         fi
+        case "$path" in
+            */byte_queue_limits/limit_min|*/byte_queue_limits/limit_max)
+                if [ "${path##*/}" = limit_min ]; then other=limit_max; else other=limit_min; fi
+                peer=$(head -c 32 "${path%/*}/$other") || fail unavailable
+                valid "$peer" || fail invalid
+                if [ "$other" = limit_max ]; then
+                    [ "$3" -le "$peer" ] || fail bounds
+                else
+                    [ "$peer" -le "$3" ] || fail bounds
+                fi ;;
+            /sys/devices/system/cpu/cpu*/core_ctl/task_thres)
+                # The driver exports one busy threshold per CPU in the cluster.
+                # Keep UINT_MAX out of signed mksh arithmetic.
+                awk -v v="$3" '
+                    NR != 1 || NF < 1 || NF > 6 { exit 1 }
+                    { for (i=1; i<=NF; i++) if ($i !~ /^[0-9]+$/) exit 1
+                      if (v+0 < NF) exit 1 }
+                    END { if (NR != 1) exit 1 }
+                ' "${path%/*}/busy_up_thres" || fail cluster_size ;;
+        esac
         # Changing queue depth under an I/O scheduler can reset async_depth.
         case "$path" in
             /sys/devices/*/block/sd*/queue/scheduler)

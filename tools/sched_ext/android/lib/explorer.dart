@@ -121,7 +121,7 @@ class _ExplorerState extends State<KernelExplorer> {
                               !row.hasEditor &&
                               row.action == null,
                       }) &&
-                      (group == null || row.rule?.group == group) &&
+                      (group == null || row.editorGroup == group) &&
                       row.contains(needle),
                 )
                 .toList();
@@ -153,12 +153,22 @@ class _ExplorerState extends State<KernelExplorer> {
   };
 
   Future<void> selectGroup() async {
-    final groups = index!.rules.map((r) => r.group).toSet().toList()..sort();
+    final token = revision;
+    final counts = <String, int>{};
+    final needle = search.text.trim().toLowerCase();
+    for (final row in rows) {
+      if (!row.contains(needle)) continue;
+      final id = row.editorGroup;
+      if (id != null && (selected == Dataset.controls || row.hasEditor)) {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+    }
+    final groups = counts.keys.toList()..sort();
     final result = await pick(context, l('Nhóm tinh chỉnh', 'Control group'), {
       'all': l('Tất cả', 'All'),
-      for (final id in groups) id: groupName(id),
+      for (final id in groups) id: '${groupName(id)}  ·  ${counts[id]}',
     }, group ?? 'all');
-    if (!mounted || result == null) return;
+    if (!mounted || token != revision || result == null) return;
     group = result == 'all' ? null : result;
     filter();
   }
@@ -481,7 +491,9 @@ class _ExplorerState extends State<KernelExplorer> {
                         ),
                         const SizedBox(height: 9),
                         Wrap(
-                          alignment: selected == Dataset.controls
+                          alignment:
+                              selected == Dataset.controls ||
+                                  mode == _Filter.editor
                               ? WrapAlignment.spaceBetween
                               : WrapAlignment.center,
                           crossAxisAlignment: WrapCrossAlignment.center,
@@ -520,8 +532,12 @@ class _ExplorerState extends State<KernelExplorer> {
                                 ),
                               ],
                             ),
-                            if (selected == Dataset.controls && index != null)
+                            if ((selected == Dataset.controls ||
+                                    mode == _Filter.editor) &&
+                                index != null &&
+                                !loading)
                               TextButton.icon(
+                                key: const Key('control-group'),
                                 onPressed: selectGroup,
                                 label: Text(
                                   group == null
@@ -580,6 +596,7 @@ class _ExplorerState extends State<KernelExplorer> {
                                   label: Text(title, style: strong(12)),
                                   onSelected: (active) {
                                     mode = active ? option : _Filter.all;
+                                    group = null;
                                     filter();
                                   },
                                 ),
@@ -624,10 +641,11 @@ class _ExplorerState extends State<KernelExplorer> {
                     itemBuilder: (context, i) {
                       final row = visible[i];
                       final rule = row.rule;
-                      final label =
-                          rule?.name(c.vi) ??
-                          row.action?.title(c.vi) ??
-                          (selected.paths ? row.detail : row.name);
+                      final label = row.queueLabel != null
+                          ? '${row.queueLabel} · ${rule!.name(c.vi)}'
+                          : rule?.name(c.vi) ??
+                                row.action?.title(c.vi) ??
+                                (selected.paths ? row.detail : row.name);
                       final detail = selected.paths
                           ? row.displayPath
                           : row.detail;
@@ -934,6 +952,14 @@ String problem(Console c, String code) {
       'Driver từ chối ghi. Kiểm tra lại giá trị.',
       'The driver rejected this write. Read the current value again.',
     ),
+    'bounds' => l(
+      'Giới hạn dưới không được vượt giới hạn trên của cùng hàng đợi.',
+      'The minimum must not exceed this queue’s maximum.',
+    ),
+    'cluster_size' => l(
+      'Kiểm tra số nhân trong cụm. Ngưỡng phải lớn hơn hoặc bằng số nhân.',
+      'Check the cluster size. The threshold must be at least the number of CPUs.',
+    ),
     'changed_target' => l(
       'Thiết bị đã thay đổi. Quét lại rồi chọn đúng thiết bị.',
       'Device changed. Rescan and select the device again.',
@@ -1031,6 +1057,17 @@ class _NodeState extends State<_NodeSheet> {
         ? l(
             'Chế độ này đặt lại cả giới hạn CPU và thời gian quét UKSM.',
             'This preset also resets UKSM CPU limits and scan timings.',
+          )
+        : rule.path.contains('/byte_queue_limits/')
+        ? l(
+            'Chỉ tác động nếu driver sử dụng BQL. Thay đổi giới hạn có thể ảnh hưởng tới độ trễ và tốc độ truyền.',
+            'Only effective on drivers using BQL. Limits can affect transmission latency and throughput.',
+          )
+        : rule.path.endsWith('/sleep_disabled') ||
+              rule.path.endsWith('/cpuidle/state1/disable')
+        ? l(
+            'Tắt trạng thái nghỉ sâu có thể làm tăng mức tiêu thụ pin.',
+            'Disabling deeper idle can increase battery drain.',
           )
         : rule.path.startsWith('/sys/devices/virtual/workqueue/')
         ? l(
@@ -1179,6 +1216,20 @@ class _NodeState extends State<_NodeSheet> {
                   ),
                 )
               else ...[
+                if (rule.path.endsWith('/core_ctl/task_thres'))
+                  Note(
+                    l(
+                      'WALT yêu cầu toàn bộ nhân của cụm khi đạt ngưỡng. Giá trị 4294967295 tắt ngưỡng này.',
+                      'WALT requests the whole cluster at this threshold. Use 4294967295 to disable this trigger.',
+                    ),
+                  ),
+                if (rule.path.contains('/byte_queue_limits/'))
+                  Note(
+                    l(
+                      'BQL chỉ có tác dụng nếu driver cập nhật số byte đang truyền.',
+                      'BQL requires transmit accounting by the driver.',
+                    ),
+                  ),
                 if (rule.path.endsWith('/sync_decompress'))
                   Note(
                     l(

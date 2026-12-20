@@ -288,6 +288,42 @@ if [ -f "$app/toolkit.sh" ]; then
     expect_line "DC_VALUE=$saved"
     test "$($b awk '{$1=$1;print}' "$node")" = "$saved"
     echo QA_VECTOR_PASS
+    # Only the loopback interface in this isolated guest is changed.
+    stage_set bql
+    bql=/sys/devices/virtual/net/lo/queues/tx-0/byte_queue_limits
+    low=$($b cat "$bql/limit_min")
+    high=$($b cat "$bql/limit_max")
+    hold=$($b cat "$bql/hold_time")
+    test "$low" = 0
+    test "$high" = 1879048192
+    test "$hold" = 1000
+    for leaf in limit inflight; do
+        if explore read "$bql/$leaf" >/tmp/qa-dump; then exit 1; fi
+        expect_line DC_ERROR=invalid
+    done
+    if explore write "$bql/hold_time" 101 "$hold" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    if explore write "$bql/limit_max" 1879048193 "$high" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    explore write "$bql/hold_time" 500 "$hold" >/tmp/qa-dump
+    expect_line DC_VALUE=500
+    explore write "$bql/limit_max" 65536 "$high" >/tmp/qa-dump
+    expect_line DC_VALUE=65536
+    if explore write "$bql/limit_min" 65537 "$low" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=bounds
+    explore write "$bql/limit_min" 65536 "$low" >/tmp/qa-dump
+    expect_line DC_VALUE=65536
+    if explore write "$bql/limit_max" 65535 65536 >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=bounds
+    if explore write "$bql/limit_min" 8192 0 >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=stale
+    explore write "$bql/limit_min" "$low" 65536 >/tmp/qa-dump
+    explore write "$bql/limit_max" "$high" 65536 >/tmp/qa-dump
+    explore write "$bql/hold_time" "$hold" 500 >/tmp/qa-dump
+    test "$($b cat "$bql/limit_min")" = "$low"
+    test "$($b cat "$bql/limit_max")" = "$high"
+    test "$($b cat "$bql/hold_time")" = "$hold"
+    echo QA_BQL_PASS
     stage_set slab-actions
     cache=/sys/kernel/slab/kmalloc-512
     explore probe "$cache/shrink" >/tmp/qa-dump

@@ -486,3 +486,9 @@
 /sys/devices/virtual/workqueue/@/affinity_scope	system	Workqueue · CPU affinity scope	Workqueue · Phạm vi ưu tiên CPU	default|cpu|smt|cache|numa|system	-	kernel/workqueue.c:6309
 /sys/devices/virtual/workqueue/@/affinity_strict	system	Workqueue · Strict CPU affinity	Workqueue · Giới hạn chặt nhóm CPU	0|1	-	kernel/workqueue.c:6310
 /sys/devices/virtual/workqueue/@/max_active	system	Workqueue · Active work limit	Workqueue · Giới hạn tác vụ đồng thời	2:512	-	kernel/workqueue.c:6121
+/sys/devices/system/cpu/cpu#/core_ctl/task_thres	cpu	WALT runnable tasks to request all cluster cores	WALT · Ngưỡng tác vụ chờ chạy để yêu cầu toàn bộ nhân trong cụm	1:4294967295	-	kernel/sched/walt/core_ctl.c:611
+/sys/devices/system/cpu/cpu#/cpuidle/state1/disable	cpu	Disable CPU idle state 1	Tắt trạng thái nghỉ số 1 của CPU	0|1	-	drivers/cpuidle/sysfs.c:325
+/sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled	cpu	Restrict active CPUs to shallow idle under Qualcomm LPM	Qualcomm LPM · Chỉ cho phép nhân đang hoạt động nghỉ ở mức nông nhất	0|1	-	drivers/cpuidle/governors/qcom-lpm-sysfs.c:195
+/sys/devices/**/net/@/queues/tx-#/byte_queue_limits/hold_time	network	BQL · Time before reducing the queue limit	BQL · Khoảng chờ trước khi giảm giới hạn hàng đợi	100|200|500|1000|2000|5000	ms	net/core/net-sysfs.c:1392
+/sys/devices/**/net/@/queues/tx-#/byte_queue_limits/limit_min	network	BQL · Minimum transmit queue limit	BQL · Giới hạn dưới của hàng đợi truyền	0:1879048192	B	net/core/net-sysfs.c:1425
+/sys/devices/**/net/@/queues/tx-#/byte_queue_limits/limit_max	network	BQL · Maximum transmit queue limit	BQL · Giới hạn trên của hàng đợi truyền	0:1879048192	B	net/core/net-sysfs.c:1424

@@ -1,17 +1,17 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **488 mẫu đường dẫn** thuộc 10 nhóm. Có 324 đường dẫn cố định, 85 mẫu dùng `#` cho chỉ số, 76 mẫu dùng `@` cho tên ổ SCSI, phân vùng EROFS hoặc EXT4, hàng đợi công việc, tên cache, mã thiết bị hoặc tên giao diện mạng và 3 mẫu dùng `**` cho cây thiết bị. Ba mẫu cuối chỉ nhận thuộc tính `power/control`, `power/async` và `power/autosuspend_delay_ms` của thiết bị có tệp `uevent`. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **494 mẫu đường dẫn** thuộc 10 nhóm. Có 325 đường dẫn cố định, 87 mẫu chỉ dùng `#` cho chỉ số và 76 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Ba mẫu `**` dành cho quản lý điện năng và ba mẫu BQL dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
-| CPU | 89 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
+| CPU | 92 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
 | Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 95 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 112 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
-| Mạng | 113 | IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
+| Mạng | 116 | BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
 | Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
 | Thiết bị nhập | 19 | Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
@@ -82,7 +82,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 488 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 494 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -136,8 +136,9 @@ Chu kỳ ngắn có thể tăng tải CPU. Ngưỡng cao có thể tăng nhu c�
 thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng có CPUCP,
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
-Lần quét chỉ đọc qua ADB trên mayfly khớp 427 mẫu trong 488 mẫu của
-danh mục. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
+và quyền đã lưu với 494 mẫu cho thấy 433 mẫu có đường dẫn tương ứng.
+Sáu mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
@@ -157,3 +158,18 @@ có thể báo `default (cache)`. Xem [workqueue.c](../../../kernel/workqueue.c#
 Đã thử thay đổi rồi khôi phục từng mục trên QEMU bằng BusyBox và mksh.
 Trên mayfly, 54 phân vùng EXT4 và 52 hàng đợi đóng góp 532 đường dẫn
 khớp mười mẫu này trong lần quét chỉ đọc.
+
+## CPU và giới hạn hàng đợi truyền
+
+- **WALT.** `task_thres` là số tác vụ chờ chạy để yêu cầu mọi nhân trong cụm.
+  Ngưỡng không được thấp hơn số nhân trong cụm. Mức 4294967295 tắt ngưỡng.
+- **Nghỉ CPU.** `state1/disable` chỉ thay đổi trạng thái nghỉ 1 của từng CPU.
+  `sleep_disabled` giới hạn độ sâu nghỉ cho các CPU hoạt động khi dùng
+  qcom-cpu-lpm. Hai công tắc có thể làm tăng mức tiêu thụ pin. Trạng thái
+  nghỉ số 0 vẫn được giữ nguyên.
+- **BQL.** Mục `hold_time` dùng mili giây. Giá trị mặc định 1000 tương ứng
+  một giây. Hai giới hạn tính bằng byte và phải thỏa `limit_min ≤ limit_max`.
+  App kiểm tra giới hạn còn lại của cùng hàng đợi trước khi ghi. Hoàn tác
+  giá trị không phục hồi lịch sử điều chỉnh của driver. Các mục chỉ có tác
+  dụng nếu driver cập nhật lượng dữ liệu truyền cho BQL. Xem
+  [net-sysfs.c](../../../net/core/net-sysfs.c#L1346).

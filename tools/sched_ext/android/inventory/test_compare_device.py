@@ -150,6 +150,19 @@ class ComparisonTests(unittest.TestCase):
         summary, _ = compare([sample('sys', *rows)])
         self.assertEqual(summary['by_status'], {'advanced-rule': 2, 'metadata-only': 2, 'no-write-bit': 1})
 
+    def test_bql_needs_tx_queue_and_netdev(self):
+        dev = '/sys/devices/platform/soc/0:0.1/net/wlan0'
+        queue = dev + '/queues/tx-10/byte_queue_limits/'
+        s, rows = compare([sample('sys',
+            (dev + '/uevent', '644'), (queue + 'inflight', '444'),
+            (queue + 'hold_time', '644'), (queue + 'limit_max', '644'),
+            (queue + 'limit_min', '644'), (queue + 'limit', '644'),
+            (queue.replace('tx-10', 'tx-11') + 'hold_time', '644'),
+            (queue.replace('tx-10', 'rx-10') + 'hold_time', '644'))])
+        self.assertEqual(s['matched_templates'], 3)
+        self.assertEqual(s['by_status']['advanced-rule'], 3)
+        self.assertTrue(all(row[3] == 'network' for row in rows if row[4]))
+
     def test_conflicting_permissions(self):
         with self.assertRaises(ValueError):
             compare([sample('sys', ('/sys/example', '644'), ('/sys/example', '444'))])

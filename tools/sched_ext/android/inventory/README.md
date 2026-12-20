@@ -88,7 +88,7 @@ combines sysfs, sysctl and vendor procfs scans from that guest. It contains
 no node values. JSON exports of this offline list use origin `qemu`, which
 the device comparator rejects to avoid mixing guest and phone evidence.
 
-The separate `assets/qemu-controls.tsv` records the 1,807 paths and modes
+The separate `assets/qemu-controls.tsv` records the 1,846 paths and modes
 returned by the controls scan on that same two-CPU configuration. The
 offline index requires an exact match before showing an advanced editor.
 A device may expose `power/autosuspend_delay_ms` and reject reads with EIO.
@@ -111,3 +111,8 @@ must contain `sys.txt`, `sysctl.txt`, `proc.txt` and `controls.txt` with
 unaltered tab-separated scan output, including the DC_STATUS trailer.
 Provide `summary.json` from the comparator for the same scans. Keep the
 original paths and captures outside the repository.
+
+BQL names use a recursive device path, a single network interface and a
+decimal TX queue index. For sysfs inventories, require both the interface
+uevent and the queue inflight entry. The controls scan checks these siblings
+on the running kernel. A rule match does not establish driver accounting.

@@ -81,6 +81,13 @@ def compare(reports):
     rules = read_rules()
     patterns = []
     for path in rules:
+        if '/byte_queue_limits/' in path:
+            # Device directories allow a literal @. Expand their pattern last.
+            pattern = re.escape(path).replace('/@/', r'/[a-zA-Z0-9_.-]{1,15}/')
+            pattern = pattern.replace(re.escape('#'), r'[0-9]+')
+            pattern = pattern.replace(re.escape('**'), r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*')
+            patterns.append((re.compile(pattern), path))
+            continue
         if '#' in path:
             token, expr = '#', r'[0-9]+'
         elif '/@/' in path:
@@ -141,10 +148,10 @@ def compare(reports):
         if key and '/conf/@/' in key and '/conf/all/' in path:
             key = None
         if key and '/**/' in key and 'controls' not in sources:
-            # A power attribute needs evidence of its device parent. The backend
-            # checks for a uevent file before including it in the controls scan.
-            parent = path.rsplit('/power/', 1)[0]
-            if parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms'):
+            bql = '/byte_queue_limits/' in key
+            parent = path.rsplit('/queues/' if bql else '/power/', 1)[0]
+            if (parent + '/uevent' not in nodes or path.endswith('/autosuspend_delay_ms')
+                    or (bql and path.rsplit('/', 1)[0] + '/inflight' not in nodes)):
                 key = None
         editor = next((group for rx, group in editors if rx.fullmatch(lookup)), '')
         group = origin = ''

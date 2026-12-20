@@ -54,25 +54,26 @@ class ControlRule {
   late final RegExp pattern = _templatePattern();
 
   RegExp _templatePattern() {
-    final token = path.contains('#')
-        ? '#'
-        : path.contains('/@/')
-        ? '@'
-        : '**';
-    final component = switch (token) {
-      '#' => r'[0-9]+',
-      '@' when path.startsWith('/sys/kernel/slab/') => r'[a-zA-Z0-9_.:@,+ -]+',
-      '@'
-          when path.startsWith('/sys/fs/ext4/') ||
-              path.startsWith('/sys/devices/virtual/workqueue/') =>
-        r'[a-zA-Z0-9_.,:-]+',
-      '@' when path.startsWith('/sys/fs/erofs/') => r'[a-zA-Z0-9_.:-]+',
-      '@' when path.startsWith('/sys/block/') => r'sd[a-z]+',
-      '@' when path.contains('/bdi/') => r'[0-9]+:[0-9]+',
-      '@' => r'[a-zA-Z0-9_.-]{1,15}',
-      _ => r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*',
-    };
-    return RegExp('^${path.split(token).map(RegExp.escape).join(component)}\$');
+    final parts = path.split('/').map((part) {
+      if (part == '**') {
+        return r'[a-zA-Z0-9_.:@,+ -]+(?:/[a-zA-Z0-9_.:@,+ -]+)*';
+      }
+      if (part == '@') {
+        if (path.startsWith('/sys/kernel/slab/')) {
+          return r'[a-zA-Z0-9_.:@,+ -]+';
+        }
+        if (path.startsWith('/sys/fs/ext4/') ||
+            path.startsWith('/sys/devices/virtual/workqueue/')) {
+          return r'[a-zA-Z0-9_.,:-]+';
+        }
+        if (path.startsWith('/sys/fs/erofs/')) return r'[a-zA-Z0-9_.:-]+';
+        if (path.startsWith('/sys/block/')) return r'sd[a-z]+';
+        if (path.contains('/bdi/')) return r'[0-9]+:[0-9]+';
+        return r'[a-zA-Z0-9_.-]{1,15}';
+      }
+      return part.split('#').map(RegExp.escape).join(r'[0-9]+');
+    });
+    return RegExp('^${parts.join("/")}\$');
   }
 
   bool matches(String node) {
@@ -212,6 +213,18 @@ class EntryData {
   final ControlRule? rule;
   final String? alias;
   String get controlPath => alias ?? name;
+  String? get editorGroup =>
+      rule?.group ?? (hasEditor ? editorFor(controlPath) : null);
+
+  String? get queueLabel {
+    if (rule?.path.contains('/byte_queue_limits/') != true ||
+        name == rule!.path) {
+      return null;
+    }
+    final parts = name.split('/');
+    return '${parts[parts.length - 5]} · ${parts[parts.length - 3]}';
+  }
+
   String? get target => alias == null ? null : name;
   String get displayPath => alias == null ? name : '$alias\n$name';
   final bool writable;
@@ -318,8 +331,14 @@ class KernelIndex {
     }
     final deviceParents = <String>{};
     final workqueues = <String>{};
+    final byteQueues = <String>{};
     if (dataset == Dataset.sys || dataset == Dataset.qemu) {
       for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('/byte_queue_limits/inflight')) {
+          byteQueues.add(
+            line.substring(line.indexOf('\t') + 1, line.lastIndexOf('/')),
+          );
+        }
         if (line.endsWith('/per_cpu')) {
           workqueues.add(
             line.substring(line.indexOf('\t') + 1, line.length - 8),
@@ -382,11 +401,19 @@ class KernelIndex {
       }
       if (dataset != Dataset.controls &&
           rule != null &&
-          rule.path.contains('/**/') &&
-          !deviceParents.contains(
-            node.substring(0, node.lastIndexOf('/power/')),
-          )) {
-        rule = null;
+          rule.path.contains('/**/')) {
+        final bql = rule.path.contains('/byte_queue_limits/');
+        final parent = node.substring(
+          0,
+          node.lastIndexOf(bql ? '/queues/' : '/power/'),
+        );
+        if (!deviceParents.contains(parent) ||
+            (bql &&
+                !byteQueues.contains(
+                  node.substring(0, node.lastIndexOf('/')),
+                ))) {
+          rule = null;
+        }
       }
       if (dataset != Dataset.controls &&
           rule != null &&
