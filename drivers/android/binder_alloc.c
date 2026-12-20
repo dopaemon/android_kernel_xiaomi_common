@@ -346,6 +346,8 @@ static inline struct vm_area_struct *binder_alloc_get_vma(
 
 static void debug_no_space_locked(struct binder_alloc *alloc)
 {
+	static DEFINE_RATELIMIT_STATE(rs, DEFAULT_RATELIMIT_INTERVAL,
+				      DEFAULT_RATELIMIT_BURST);
 	size_t largest_alloc_size = 0;
 	struct binder_buffer *buffer;
 	size_t allocated_buffers = 0;
@@ -355,6 +357,11 @@ static void debug_no_space_locked(struct binder_alloc *alloc)
 	size_t free_buffers = 0;
 	size_t buffer_size;
 	struct rb_node *n;
+
+	/* Avoid walking both trees under the spinlock for a suppressed log. */
+	if (!(READ_ONCE(binder_alloc_debug_mask) & BINDER_DEBUG_USER_ERROR) ||
+	    !__ratelimit(&rs))
+		return;
 
 	for (n = rb_first(&alloc->allocated_buffers); n; n = rb_next(n)) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
@@ -374,11 +381,9 @@ static void debug_no_space_locked(struct binder_alloc *alloc)
 			largest_free_size = buffer_size;
 	}
 
-	binder_alloc_debug(BINDER_DEBUG_USER_ERROR,
-			   "allocated: %zd (num: %zd largest: %zd), free: %zd (num: %zd largest: %zd)\n",
-			   total_alloc_size, allocated_buffers,
-			   largest_alloc_size, total_free_size,
-			   free_buffers, largest_free_size);
+	pr_info("allocated: %zu (num: %zu largest: %zu), free: %zu (num: %zu largest: %zu)\n",
+		total_alloc_size, allocated_buffers, largest_alloc_size,
+		total_free_size, free_buffers, largest_free_size);
 }
 
 static bool debug_low_async_space_locked(struct binder_alloc *alloc)
@@ -405,6 +410,10 @@ static bool debug_low_async_space_locked(struct binder_alloc *alloc)
 		return false;
 	}
 
+	/* Only one warning is delivered per low-space episode. */
+	if (alloc->oneway_spam_detected)
+		return false;
+
 	for (n = rb_first(&alloc->allocated_buffers); n != NULL;
 		 n = rb_next(n)) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
@@ -425,10 +434,8 @@ static bool debug_low_async_space_locked(struct binder_alloc *alloc)
 		binder_alloc_debug(BINDER_DEBUG_USER_ERROR,
 			     "%d: pid %d spamming oneway? %zd buffers allocated for a total size of %zd\n",
 			      alloc->pid, pid, num_buffers, total_alloc_size);
-		if (!alloc->oneway_spam_detected) {
-			alloc->oneway_spam_detected = true;
-			return true;
-		}
+		alloc->oneway_spam_detected = true;
+		return true;
 	}
 	return false;
 }
@@ -522,9 +529,10 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 	rb_erase(&buffer->rb_node, &alloc->free_buffers);
 	buffer->free = 0;
 	buffer->allow_user_free = 0;
-	binder_insert_allocated_buffer_locked(alloc, buffer);
+	buffer->pid = current->tgid;
 	buffer->async_transaction = is_async;
 	buffer->oneway_spam_suspect = false;
+	binder_insert_allocated_buffer_locked(alloc, buffer);
 	if (is_async) {
 		alloc->free_async_space -= size;
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
@@ -619,7 +627,6 @@ struct binder_buffer *binder_alloc_new_buf(struct binder_alloc *alloc,
 	buffer->data_size = data_size;
 	buffer->offsets_size = offsets_size;
 	buffer->extra_buffers_size = extra_buffers_size;
-	buffer->pid = current->tgid;
 	spin_unlock(&alloc->lock);
 
 	ret = binder_install_buffer_pages(alloc, buffer, size);
