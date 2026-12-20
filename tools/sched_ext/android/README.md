@@ -37,7 +37,8 @@ chức năng mở cùng trình duyệt với nhóm tương ứng.
 
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
 đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có quyền ghi**
-lọc theo bit quyền trong lần quét đó. Trang này chỉ cho tra cứu. Chọn
+lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
+quy tắc hoặc trang điều chỉnh tương ứng. Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 **Đổi mục** để chuyển sang module đã build, Kconfig hoặc khai báo mã nguồn.
 
 Nhấn biểu tượng tải xuống cạnh số kết quả để lưu danh sách đã lọc thành JSON.

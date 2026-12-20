@@ -128,6 +128,7 @@ class EntryData {
   final String name, detail, tag;
   final ControlRule? rule;
   final bool writable;
+  bool get hasEditor => writable && (rule != null || editorFor(name) != null);
   bool contains(String needle) =>
       needle.isEmpty ||
       name.toLowerCase().contains(needle) ||
@@ -207,6 +208,16 @@ class KernelIndex {
           .putIfAbsent(key.contains('#') ? '*' : key, () => [])
           .add(rule);
     }
+    final deviceParents = <String>{};
+    if (dataset == Dataset.sys || dataset == Dataset.qemu) {
+      for (final line in const LineSplitter().convert(raw)) {
+        if (line.endsWith('/uevent')) {
+          deviceParents.add(
+            line.substring(line.indexOf('\t') + 1, line.length - 7),
+          );
+        }
+      }
+    }
     for (final line in const LineSplitter().convert(raw)) {
       if (dataset == Dataset.config) {
         final i = line.indexOf('=');
@@ -237,6 +248,14 @@ class KernelIndex {
           }
           if (rule != null) break;
         }
+      }
+      if (dataset != Dataset.controls &&
+          rule != null &&
+          rule.path.contains('/**/') &&
+          !deviceParents.contains(
+            node.substring(0, node.lastIndexOf('/power/')),
+          )) {
+        rule = null;
       }
       list.add(
         EntryData(node, name, f.first, rule: rule, writable: mode & 0x92 != 0),

@@ -237,7 +237,7 @@ void main() {
       '/sys/devices/platform/foo/power/other',
     ];
     final rows = KernelIndex.parseLive((
-      Dataset.sys,
+      Dataset.controls,
       [...accepted, ...rejected].map((p) => '644\t$p').join('\n'),
       catalog.rules,
     ));
@@ -283,6 +283,34 @@ void main() {
     addTearDown(c.dispose);
     return c;
   }
+
+  testWidgets('permissions and editors are separate in the QEMU snapshot', (
+    tester,
+  ) async {
+    final c = await mount(tester);
+    await tester.tap(find.byKey(const Key('qemu-read-only')));
+    await tester.pumpAndSettle();
+    final rows = catalog.datasets[Dataset.qemu]!;
+    final writable = rows.where((r) => r.writable).length;
+    final editable = rows.where((r) => r.hasEditor).length;
+    expect(editable, 1304);
+    expect(writable, greaterThan(editable));
+    for (final pair in {
+      'write-bit': writable,
+      'has-editor': editable,
+    }.entries) {
+      await tester.tap(find.byKey(Key(pair.key)));
+      await tester.pumpAndSettle();
+      expect(find.text('${pair.value} / ${rows.length}'), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const Key('tab-controls')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('${catalog.rules.length} / ${catalog.rules.length}'),
+      findsOneWidget,
+    );
+    expect(c.changes, isEmpty);
+  });
 
   testWidgets('QEMU snapshot is independent of root and always read-only', (
     tester,

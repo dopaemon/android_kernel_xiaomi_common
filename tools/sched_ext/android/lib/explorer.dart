@@ -39,7 +39,7 @@ class _ExplorerState extends State<KernelExplorer> {
   String? group;
   Timer? debounce;
   bool loading = true, writes = false, partial = false, device = false;
-  bool exporting = false;
+  bool exporting = false, editorsOnly = false;
   String failure = '';
   int revision = 0;
 
@@ -102,12 +102,13 @@ class _ExplorerState extends State<KernelExplorer> {
     final needle = search.text.trim().toLowerCase();
     if (scroll.hasClients) scroll.jumpTo(0);
     setState(() {
-      visible = needle.isEmpty && !writes && group == null
+      visible = needle.isEmpty && !writes && !editorsOnly && group == null
           ? rows
           : rows
                 .where(
                   (row) =>
                       (!writes || row.writable) &&
+                      (!editorsOnly || row.hasEditor) &&
                       (group == null || row.rule?.group == group) &&
                       row.contains(needle),
                 )
@@ -122,6 +123,7 @@ class _ExplorerState extends State<KernelExplorer> {
     selected = dataset;
     group = null;
     writes = false;
+    editorsOnly = false;
     load();
   }
 
@@ -511,15 +513,28 @@ class _ExplorerState extends State<KernelExplorer> {
                                 ),
                               )
                             else if (selected.paths &&
-                                (device || selected == Dataset.qemu))
+                                (device || selected == Dataset.qemu)) ...[
                               FilterChip(
+                                key: const Key('write-bit'),
                                 selected: writes,
                                 label: Text(l('Có quyền ghi', 'Write bit')),
                                 onSelected: (v) {
                                   writes = v;
+                                  editorsOnly = false;
                                   filter();
                                 },
                               ),
+                              FilterChip(
+                                key: const Key('has-editor'),
+                                selected: editorsOnly,
+                                label: Text(l('Có trình chỉnh', 'Has editor')),
+                                onSelected: (v) {
+                                  editorsOnly = v;
+                                  writes = false;
+                                  filter();
+                                },
+                              ),
+                            ],
                           ],
                         ),
                         if (loading)
@@ -667,6 +682,11 @@ class _ExplorerState extends State<KernelExplorer> {
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[r.spec, r.source],
+        if (selected == Dataset.qemu && editorFor(row.name) != null)
+          l(
+            'Trang điều chỉnh trên máy thật · ${groupName(editorFor(row.name)!)}',
+            'Device editor · ${groupName(editorFor(row.name)!)}',
+          ),
         if (selected == Dataset.qemu)
           l(
             'Ảnh chụp QEMU chỉ để đọc. Để chỉnh, mở Tinh chỉnh trên thiết bị DoraCore.',

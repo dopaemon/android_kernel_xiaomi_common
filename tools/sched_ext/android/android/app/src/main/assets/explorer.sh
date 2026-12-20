@@ -13,7 +13,7 @@ in_scope() {
         *[!A-Za-z0-9_./:@,+#\ -]*|*//*|*/./*|*/../*|*/.|*/..|*/|/sys/kernel/debug/*|\
         /sys/kernel/tracing/*|/sys/fs/bpf/*) return 1 ;;
         /sys/*|/proc/sys/*|/proc/game_opt/*|/proc/oplus_io_priority/*|\
-        /proc/oplus_resctrl/*|/proc/ufs_feature/*|/proc/oplus_scheduler/sched_assist/sched_assist_enabled) return 0 ;;
+        /proc/oplus_resctrl/*|/proc/oplus_binder/fg_list_enable|/proc/ufs_feature/*|/proc/oplus_scheduler/sched_assist/sched_assist_enabled) return 0 ;;
         *) return 1 ;;
     esac
 }

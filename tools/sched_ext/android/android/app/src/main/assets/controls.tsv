@@ -282,3 +282,23 @@
 /sys/module/binder_sched/parameters/binder_sched_enable	system	Oplus Binder scheduling	Oplus · Lập lịch Binder	0|1	-	drivers/android/oplus_binder/binder_sched.c:2552
 /sys/module/binder_sched/parameters/binder_fg_list_enable	system	Oplus foreground Binder queue	Oplus · Hàng đợi Binder tiền cảnh	0|1	-	drivers/android/oplus_binder/binder_sched.c:2562
 /sys/module/binder_sched/parameters/binder_fg_list_async_first	system	Oplus foreground async priority	Oplus · Ưu tiên Binder bất đồng bộ	0|1	-	drivers/android/oplus_binder/binder_sched.c:2563
+/sys/module/drm/parameters/vblankoffdelay	display	DRM vblank IRQ delay	DRM · Độ trễ tắt ngắt đồng bộ dọc	100:10000	ms	drivers/gpu/drm/drm_vblank.c:165
+/sys/module/drm/parameters/timestamp_precision_usec	display	DRM timestamp precision	DRM · Độ chính xác mốc thời gian	5:100	µs	drivers/gpu/drm/drm_vblank.c:166
+/sys/module/binder_sched/parameters/get_random_binder_task	system	Binder fallback thread selection	Binder · Chọn luồng dự phòng	0|1	-	drivers/android/oplus_binder/binder_sched.c:2568
+/sys/module/binder_sched/parameters/g_desired_select_task_num	system	Preferred Binder thread count	Binder · Số luồng ưu tiên	1:4	-	drivers/android/oplus_binder/binder_sched.c:2569
+/sys/module/binder_sched/parameters/select_more_tasks	system	Additional SurfaceFlinger thread	Binder · Chọn thêm luồng SurfaceFlinger	0|1	-	drivers/android/oplus_binder/binder_sched.c:2570
+/sys/module/binder_sched/parameters/binder_unset_ux_match_t	system	Match transaction before removing UX priority	Binder · Đối chiếu giao dịch trước khi gỡ ưu tiên UX	0|1	-	drivers/android/oplus_binder/binder_sched.c:2561
+/proc/oplus_binder/fg_list_enable	system	Dynamic foreground Binder queue	Binder · Hàng đợi tiền cảnh động	0|1	-	drivers/android/oplus_binder/binder_sysfs.c:584
+/proc/oplus_io_priority/stat_enable	storage	Foreground I/O statistics	Thống kê I/O tiền cảnh	0|1	-	drivers/soc/oplus/storage/oplus_io_priority.c:314
+/proc/oplus_resctrl/iocost_user_xsec_value	storage	Bandwidth sampling window	Cửa sổ đo băng thông I/O	1:60	s	drivers/soc/oplus/storage/oplus_resctrl.c:112
+/sys/class/kgsl/kgsl-3d0/wake_timeout	gpu	Adreno wake timeout	Adreno · Thời gian chờ khi đánh thức	20:250	ms	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:546
+/sys/class/kgsl/kgsl-3d0/wake_nice	gpu	Adreno wake priority	Adreno · Mức ưu tiên khi đánh thức	-10:0	nice	vendor/xiaomi/sm8450-modules/qcom/opensource/graphics-kernel/adreno_sysfs.c:545
+/sys/class/devfreq/kgsl-busmon/sampling_interval	gpu	GPU bus sample interval	Chu kỳ đo băng thông GPU	10000:100000	µs	drivers/devfreq/governor_gpubw_mon.c:80
+/proc/game_opt/frame_load_track/std_window_size	game	Frame load sampling window	Cửa sổ đo tải khung hình	8333333|11111111|16666666	ns	drivers/soc/oplus/game_opt/frame_load.c:488
+/proc/sys/net/oplus_game_first/tx_first	game	Oplus game transmit priority	Oplus · Ưu tiên gửi dữ liệu trò chơi	0|1	-	drivers/soc/oplus/network/oplus_game_first.c:150
+/proc/sys/net/oplus_game_first/rx_first	game	Oplus game receive priority	Oplus · Ưu tiên nhận dữ liệu trò chơi	0|1	-	drivers/soc/oplus/network/oplus_game_first.c:157
+/sys/module/hid_magicmouse/parameters/emulate_3button	input	Magic Mouse middle button	Magic Mouse · Mô phỏng nút giữa	Y|N	-	drivers/hid/hid-magicmouse.c:24
+/sys/module/hid_magicmouse/parameters/emulate_scroll_wheel	input	Magic Mouse scroll wheel	Magic Mouse · Mô phỏng con lăn	Y|N	-	drivers/hid/hid-magicmouse.c:31
+/sys/module/hid_magicmouse/parameters/scroll_speed	input	Magic Mouse scroll speed	Magic Mouse · Tốc độ cuộn	0:63	-	drivers/hid/hid-magicmouse.c:43
+/sys/module/hid_magicmouse/parameters/scroll_acceleration	input	Magic Mouse scroll acceleration	Magic Mouse · Tăng tốc cuộn	Y|N	-	drivers/hid/hid-magicmouse.c:47
+/sys/module/usb_storage/parameters/delay_use	storage	Delay before scanning USB storage	Độ trễ nhận bộ nhớ USB	0:10	s	drivers/usb/storage/usb.c:71

@@ -1,21 +1,21 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **284 mẫu đường dẫn** thuộc 10 nhóm. Có 240 đường dẫn cố định, 39 mẫu dùng `#` cho chỉ số, 3 mẫu dùng `@` cho tên cache hoặc mã thiết bị và 2 mẫu dùng `**` cho cây thiết bị. Hai mẫu cuối chỉ nhận thuộc tính `power/control` và `power/async` của thiết bị có tệp `uevent`. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **304 mẫu đường dẫn** thuộc 10 nhóm. Có 260 đường dẫn cố định, 39 mẫu dùng `#` cho chỉ số, 3 mẫu dùng `@` cho tên cache hoặc mã thiết bị và 2 mẫu dùng `**` cho cây thiết bị. Hai mẫu cuối chỉ nhận thuộc tính `power/control` và `power/async` của thiết bị có tệp `uevent`. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Đây là kiểm tra mã nguồn. Chưa kiểm tra ghi trên điện thoại thật.
 
 | Nhóm | Mẫu | Phạm vi |
 | --- | ---: | --- |
 | CPU | 51 | BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
-| GPU | 3 | Bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
-| Trò chơi | 7 | Oplus Game Opt, ngưỡng FPS và tăng tốc tác vụ nặng |
+| GPU | 6 | Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
+| Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 76 | SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
-| Lưu trữ | 40 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
+| Lưu trữ | 43 | BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 69 | UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
-| Màn hình | 1 | Chu kỳ đo FPS của SDE |
+| Màn hình | 3 | Chu kỳ đo FPS của SDE, thời gian ngắt và độ chính xác dấu thời gian DRM |
 | Pin | 1 | Công tắc quản lý ngưỡng sạc của Qualcomm |
-| Thiết bị nhập | 15 | Xiaomi, USB HID, Wacom, tay cầm và bàn phím Apple |
-| Hệ thống | 21 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
+| Thiết bị nhập | 19 | Xiaomi, USB HID, Wacom, tay cầm, Magic Mouse và bàn phím Apple |
+| Hệ thống | 26 | Xiaomi power_save, Oplus UX, Binder, workqueue, ngủ bất đồng bộ và thời gian chờ USB |
 
 ## Cách đọc và hoàn tác
 
@@ -48,3 +48,21 @@ Quy tắc chỉ giới hạn những giá trị được gửi. Driver có thể
 - `power/async` thay đổi cách driver tham gia quá trình ngủ của hệ thống. Nếu không chắc về thiết bị cụ thể, giữ mặc định.
 - Các giới hạn SLUB chỉ áp dụng cho cache đã chọn. Không có thao tác ghi hàng loạt. Giá trị `cpu_partial` khác 0 có thể bị từ chối khi cache không hỗ trợ.
 - Các thư mục theo thiết bị xuất hiện tùy phần cứng. Các tên dạng `loop#`, `ram#` và `policy#` chỉ khớp chỉ số dạng số.
+
+## Phân biệt tham số và thao tác của driver
+
+Các lựa chọn Game First chỉ thay đổi cờ ưu tiên nhận và gửi của driver Oplus.
+Chúng còn phụ thuộc dịch vụ của ROM, trạng thái trò chơi và UID mà dịch vụ
+đang quản lý. Cửa sổ đo tải khung hình chỉ xuất hiện khi driver tạo nó.
+Việc chọn cửa sổ đo không thay đổi FPS của game.
+
+Một số tệp có quyền ghi nhưng không có giá trị có thể đặt lại. Ví dụ,
+`dsu_freq` chỉ có hàm đọc và `epoll_notify` dùng cho sự kiện. Tên
+`fastdiscard_enable` và `fastdiscard_en` trỏ tới cùng một trình điều khiển.
+Ứng dụng dùng tên thứ hai. Thiết lập Binder trong `fg_list_enable` của
+procfs điều khiển cờ động riêng với cờ tĩnh trong sysfs.
+
+Trong danh sách QEMU và đường dẫn thực, **Có quyền ghi** lọc theo bit
+quyền của tệp. **Có trình chỉnh** lọc các đường dẫn vừa có bit ghi vừa
+khớp quy tắc hoặc màn hình điều chỉnh riêng của ứng dụng. Dữ liệu QEMU
+luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
