@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -191,4 +192,46 @@ class ExploreFailure implements Exception {
   final String code;
   @override
   String toString() => code;
+}
+
+// Path exports contain names and modes only. Do not include node contents or shell diagnostics.
+typedef ReportInput = ({
+  Dataset dataset,
+  String revision,
+  bool device,
+  bool partial,
+  int total,
+  List<EntryData> rows,
+});
+
+Uint8List encodeReport(ReportInput input) {
+  final paths = input.dataset.paths;
+  final templates = input.dataset == Dataset.controls && !input.device;
+  final metadata = <String, Object>{
+    'dataset': input.dataset.name,
+    'origin': input.device
+        ? 'device'
+        : templates
+        ? 'templates'
+        : 'reference',
+    if (!input.device && !templates) 'revision': input.revision,
+    'partial': input.partial,
+    'available': input.total,
+    'exported': input.rows.length,
+    'columns': paths
+        ? [templates ? 'template' : 'path', templates ? 'group' : 'mode']
+        : ['name', 'detail', 'tag'],
+  };
+  final bytes = BytesBuilder(copy: false);
+  final sink = utf8.encoder.startChunkedConversion(
+    ByteConversionSink.withCallback(bytes.add),
+  );
+  sink.add(jsonEncode(metadata).replaceFirst(RegExp(r'}$'), ',"rows":['));
+  for (final (i, row) in input.rows.indexed) {
+    if (i > 0) sink.add(',');
+    sink.add(jsonEncode([row.name, if (!paths) row.detail, row.tag]));
+  }
+  sink.add(']}');
+  sink.close();
+  return bytes.takeBytes();
 }

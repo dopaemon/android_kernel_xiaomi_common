@@ -27,12 +27,13 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "dev.doracore.scx/control";
     private static final String BOOT_ZIP = "DoraCore-Toolkit-Boot.zip";
-    private static final int EXPORT_BOOT = 0xDC01;
+    private static final int EXPORT_FILE = 0xDC01;
 
     // Serialize commands even when the view is recreated during a root prompt.
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private MethodChannel channel;
     private MethodChannel.Result pendingExport;
+    private byte[] pendingReport;
 
     @Override
     public void configureFlutterEngine(FlutterEngine engine) {
@@ -47,6 +48,7 @@ public final class MainActivity extends FlutterActivity {
         channel = null;
         if (pendingExport != null) {
             pendingExport.success(false);
+            pendingReport = null;
             pendingExport = null;
         }
         super.cleanUpFlutterEngine(engine);
@@ -82,7 +84,12 @@ public final class MainActivity extends FlutterActivity {
                                         .apply();
                                 return null;
                             });
-            case "exportBoot" -> exportBoot(reply);
+            case "exportBoot" -> exportFile(reply, null);
+            case "exportInventory" -> {
+                if (call.arguments instanceof byte[] report && report.length > 0)
+                    exportFile(reply, report);
+                else reply.error("inventory", "Missing report", null);
+            }
             case "browse" -> {
                 if (browse(call.arguments())) reply.success(true);
                 else reply.error("browse", "Unable to open link", null);
@@ -152,7 +159,7 @@ public final class MainActivity extends FlutterActivity {
         }
     }
 
-    private void exportBoot(MethodChannel.Result reply) {
+    private void exportFile(MethodChannel.Result reply, byte[] report) {
         if (pendingExport != null) {
             reply.success(false);
             return;
@@ -160,13 +167,17 @@ public final class MainActivity extends FlutterActivity {
         Intent intent =
                 new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("application/zip")
-                        .putExtra(Intent.EXTRA_TITLE, BOOT_ZIP);
+                        .setType(report == null ? "application/zip" : "application/json")
+                        .putExtra(
+                                Intent.EXTRA_TITLE,
+                                report == null ? BOOT_ZIP : "DoraCore-inventory.json");
+        pendingReport = report;
         pendingExport = reply;
         try {
-            startActivityForResult(intent, EXPORT_BOOT);
+            startActivityForResult(intent, EXPORT_FILE);
         } catch (ActivityNotFoundException | SecurityException e) {
             pendingExport = null;
+            pendingReport = null;
             reply.success(false);
         }
     }
@@ -174,8 +185,10 @@ public final class MainActivity extends FlutterActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request != EXPORT_BOOT || pendingExport == null) return;
+        if (request != EXPORT_FILE || pendingExport == null) return;
         MethodChannel.Result reply = pendingExport;
+        byte[] report = pendingReport;
+        pendingReport = null;
         pendingExport = null;
         Uri file = intent == null ? null : intent.getData();
         if (result != RESULT_OK || file == null) {
@@ -185,7 +198,10 @@ public final class MainActivity extends FlutterActivity {
         background(
                 reply,
                 () -> {
-                    try (InputStream in = getAssets().open(BOOT_ZIP);
+                    try (InputStream in =
+                                    report == null
+                                            ? getAssets().open(BOOT_ZIP)
+                                            : new java.io.ByteArrayInputStream(report);
                             OutputStream out = getContentResolver().openOutputStream(file, "wt")) {
                         if (out == null) return false;
                         copy(in, out);

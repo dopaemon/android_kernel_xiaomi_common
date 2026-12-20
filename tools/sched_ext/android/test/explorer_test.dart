@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import 'dart:async' show Completer;
 import 'dart:io';
+import 'dart:convert';
 import 'package:doracore_toolkit/main.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:doracore_toolkit/console.dart';
@@ -63,6 +64,60 @@ class Demo extends Console {
 }
 
 void main() {
+  test('filtered export labels source and omits node contents', () {
+    final payload = jsonDecode(
+      utf8.decode(
+        encodeReport((
+          dataset: Dataset.sys,
+          revision: 'reference revision',
+          device: true,
+          partial: true,
+          total: 330,
+          rows: const [EntryData('/sys/name', 'sensitive', '644')],
+        )),
+      ),
+    );
+    expect(payload['available'], 330);
+    expect(payload['exported'], 1);
+    expect(payload['origin'], 'device');
+    expect(payload['partial'], true);
+    expect(payload['revision'], null);
+    expect(payload['rows'], [
+      ['/sys/name', '644'],
+    ]);
+  });
+
+  test('export keeps build and template metadata separate', () {
+    for (final ds in [
+      Dataset.built,
+      Dataset.packaged,
+      Dataset.controls,
+      Dataset.source,
+    ]) {
+      final rows = ds == Dataset.controls
+          ? catalog.templates
+          : catalog.datasets[ds]!;
+      final payload = jsonDecode(
+        utf8.decode(
+          encodeReport((
+            dataset: ds,
+            revision: catalog.revision,
+            device: false,
+            partial: false,
+            total: rows.length,
+            rows: rows,
+          )),
+        ),
+      );
+      expect(
+        payload['origin'],
+        ds == Dataset.controls ? 'templates' : 'reference',
+      );
+      expect(payload['rows'].length, rows.length);
+      expect(payload['rows'].first.length, payload['columns'].length);
+    }
+  });
+
   test('build evidence and supported templates remain distinct', () {
     expect(
       catalog.datasets[Dataset.packaged]!.map((e) => e.name),

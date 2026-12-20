@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'console.dart';
 import 'kernel_index.dart';
@@ -31,6 +32,7 @@ class _ExplorerState extends State<KernelExplorer> {
   String? group;
   Timer? debounce;
   bool loading = true, writes = false, partial = false, device = false;
+  bool exporting = false;
   String failure = '';
   int revision = 0;
 
@@ -193,6 +195,35 @@ class _ExplorerState extends State<KernelExplorer> {
     Dataset.source => LucideIcons.fileCode2,
     _ => LucideIcons.folderTree,
   };
+
+  Future<void> exportVisible() async {
+    if (exporting || visible.isEmpty || index == null) return;
+    debounce?.cancel();
+    filter();
+    if (visible.isEmpty) return;
+    final snapshot = (
+      dataset: selected,
+      revision: index!.revision,
+      device: device,
+      partial: partial,
+      total: rows.length,
+      rows: visible,
+    );
+    final owner = c;
+    setState(() => exporting = true);
+    try {
+      final report = await compute(encodeReport, snapshot);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      await owner.exportInventory(report);
+    } on Exception {
+      owner.feedback?.call(
+        '',
+        owner.l('Không thể xuất danh sách.', 'Could not export inventory.'),
+      );
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
 
   String get description {
     if (failure.isNotEmpty) return problem(c, failure);
@@ -410,9 +441,39 @@ class _ExplorerState extends State<KernelExplorer> {
                           alignment: WrapAlignment.spaceBetween,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Text(
-                              '${visible.length} / ${rows.length}',
-                              style: strong(15, color: context.dim),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${visible.length} / ${rows.length}',
+                                  style: strong(15, color: context.dim),
+                                ),
+                                IconButton(
+                                  key: const Key('export-results'),
+                                  tooltip: l(
+                                    'Lưu kết quả lọc thành JSON',
+                                    'Save filtered results as JSON',
+                                  ),
+                                  onPressed:
+                                      loading ||
+                                          exporting ||
+                                          visible.isEmpty ||
+                                          c.busy
+                                      ? null
+                                      : exportVisible,
+                                  icon: exporting
+                                      ? const SizedBox.square(
+                                          dimension: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          LucideIcons.download,
+                                          size: 18,
+                                        ),
+                                ),
+                              ],
                             ),
                             if (selected == Dataset.controls && index != null)
                               TextButton.icon(

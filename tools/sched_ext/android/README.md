@@ -35,6 +35,11 @@ Mở **Tổng quan → Khám phá kernel**. Chạm **Đổi mục** để chọn
 tìm theo tên hoặc đường dẫn. **Tinh chỉnh nâng cao** ở cuối các trang
 chức năng mở cùng trình duyệt với nhóm tương ứng.
 
+Nhấn biểu tượng tải xuống cạnh số kết quả để lưu danh sách đã lọc thành JSON.
+File ghi rõ nguồn, số dòng và tình trạng quét. Với sysfs và sysctl, file chỉ
+chứa đường dẫn và quyền. Chọn nơi lưu bằng trình chọn tệp Android. Khi chia sẻ,
+hãy kiểm tra tên đường dẫn có chứa thông tin thiết bị hay không.
+
 - **Chưa kết nối** có thể xem [quy tắc chỉnh](inventory-controls.md),
   cấu hình mayfly và module đã build, cùng [chỉ mục mã nguồn](inventory/README.md).
   Kconfig của bản tham chiếu không xác định trạng thái điện thoại hiện tại.

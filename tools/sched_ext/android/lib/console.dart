@@ -457,6 +457,25 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     _report('', l('Không mở được liên kết.', 'Could not open the link.'));
   }
 
+  Future<void> exportInventory(Uint8List report) {
+    if (_disposed || busy) {
+      _report('', _message('busy'));
+      return Future.value();
+    }
+    return _enqueue(() async {
+      final saved = await _channel.invokeMethod<bool>(
+        'exportInventory',
+        report,
+      );
+      _report(
+        '',
+        saved == true
+            ? l('Đã lưu danh sách JSON.', 'Inventory saved.')
+            : l('Chưa lưu danh sách.', 'Inventory not saved.'),
+      );
+    }, exclusive: true);
+  }
+
   Future<void> exportBoot() {
     if (_disposed || busy) return Future.value();
     return _enqueue(() async {
