@@ -855,34 +855,26 @@ KBUILD_RUSTFLAGS += -Cdebug-assertions=$(if $(CONFIG_RUST_DEBUG_ASSERTIONS),y,n)
 KBUILD_RUSTFLAGS += -Coverflow-checks=$(if $(CONFIG_RUST_OVERFLOW_CHECKS),y,n)
 
 ifdef CONFIG_LLVM_POLLY
-KBUILD_CFLAGS	+= -mllvm -polly \
-		   -mllvm -polly-run-inliner \
-		   -mllvm -polly-ast-use-context \
-		   -mllvm -polly-detect-keep-going \
-		   -mllvm -polly-invariant-load-hoisting \
-		   -mllvm -polly-vectorizer=stripmine
-
-ifeq ($(shell test $(CONFIG_CLANG_VERSION) -gt 130000; echo $$?),0)
-KBUILD_CFLAGS	+= -mllvm -polly-loopfusion-greedy=1 \
-		   -mllvm -polly-reschedule=1 \
-		   -mllvm -polly-postopts=1 \
-		   -mllvm -polly-num-threads=0 \
-		   -mllvm -polly-omp-backend=LLVM \
-		   -mllvm -polly-scheduling=dynamic \
-		   -mllvm -polly-scheduling-chunksize=1
+# Polly is optional even in Clang builds with the same version number.
+# Check the backend before probing individual, version-dependent options.
+ifeq ($(call cc-option-yn,-mllvm -polly),y)
+KBUILD_CFLAGS += -mllvm -polly
+polly-opts := run-inliner ast-use-context detect-keep-going \
+	      invariant-load-hoisting vectorizer=stripmine
+ifeq ($(call test-gt, $(CONFIG_CLANG_VERSION), 130000),y)
+polly-opts += loopfusion-greedy=1 reschedule=1 postopts=1 num-threads=0 \
+	      omp-backend=LLVM scheduling=dynamic scheduling-chunksize=1
 else
-KBUILD_CFLAGS	+= -mllvm -polly-opt-fusion=max
+polly-opts += opt-fusion=max
 endif
-
-# Polly may optimise loops with dead paths beyound what the linker
-# can understand. This may negate the effect of the linker's DCE
-# so we tell Polly to perfom proven DCE on the loops it optimises
-# in order to preserve the overall effect of the linker's DCE.
 ifdef CONFIG_LD_DEAD_CODE_DATA_ELIMINATION
-POLLY_FLAGS	+= -mllvm -polly-run-dce
+polly-opts += run-dce
+endif
+KBUILD_CFLAGS += $(foreach opt,$(polly-opts),$(call cc-option,-mllvm -polly-$(opt)))
+else
+$(info LLVM Polly unavailable with $(CC), using standard optimization passes)
 endif
 endif
-
 
 # Tell gcc to never replace conditional load with a non-conditional one
 ifdef CONFIG_CC_IS_GCC
