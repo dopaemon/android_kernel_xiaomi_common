@@ -1613,13 +1613,13 @@ void main() {
     final rows = catalog.datasets[Dataset.qemu]!;
     final writable = rows.where((r) => r.writable).length;
     final editable = rows.where((r) => r.hasEditor).length;
-    expect(editable, 2380);
+    expect(editable, 2381);
     expect(writable, greaterThan(editable));
     for (final pair in {
       'write-bit': writable,
       'has-editor': editable,
       'actions': 546,
-      'metadata': 3181,
+      'metadata': 3180,
     }.entries) {
       await tester.tap(find.byKey(Key(pair.key)));
       await tester.pumpAndSettle();
@@ -1703,7 +1703,7 @@ void main() {
     expect(find.text('1425 / 17779'), findsOneWidget);
     await tester.tap(find.byKey(const Key('has-editor')));
     await tester.pumpAndSettle();
-    expect(find.text('2380 / 17779'), findsOneWidget);
+    expect(find.text('2381 / 17779'), findsOneWidget);
     expect(find.byKey(const Key('metadata-group')), findsNothing);
     expect(c.changes, isEmpty);
     expect(tester.takeException(), isNull);

@@ -68,3 +68,64 @@ roundtrip "$touch/grip_area" 30 45
 roundtrip /sys/module/lpass_cdc_tx_macro_dlkm/parameters/tx_unmute_delay 40 200
 roundtrip /sys/module/lpass_cdc_va_macro_dlkm/parameters/va_tx_unmute_delay 40 100
 echo QA_WALT_FIXTURE_PASS
+# The guest has no cpufreq driver. Exercise the policy reader on tmpfs.
+boost=$walt/input_boost/input_boost_freq
+$b mkdir -p "${boost%/*}"
+echo 0-7 > "$cpu/possible"
+for id in 0 4 7; do
+    dir=$cpu/cpufreq/policy$id
+    $b mkdir -p "$dir"
+    case "$id" in
+        0) cores='0 1 2 3'; freqs='300000 600000 1200000' ;;
+        4) cores='4 5 6'; freqs='710000 1400000' ;;
+        7) cores=7; freqs='800000 2000000 2900000' ;;
+    esac
+    echo "$cores" > "$dir/related_cpus"
+    echo "$freqs " > "$dir/scaling_available_frequencies"
+done
+off='0 0 0 0 0 0 0 0'
+on='600000 600000 600000 600000 1400000 1400000 1400000 2900000'
+roundtrip "$boost" "$off" "$on"
+expect_line DC_VALUE="$off"
+explore read "$boost" >/tmp/qa-dump
+expect_line 'DC_POLICY_1=0 1 2 3:300000 600000 1200000 '
+invalid_change "$boost" '0 0 0 0 0 0 0 300000' "$off" boost_policy
+invalid_change "$boost" '0 0 0 0 0 0 0' "$off" invalid
+invalid_change "$boost" "$off" "$off" invalid
+# Block the policy scan until an independent writer changes CPU 7.
+freqs_file=$cpu/cpufreq/policy7/scaling_available_frequencies
+$b rm "$freqs_file"
+$b mkfifo "$freqs_file"
+concurrent='0 0 0 0 0 0 0 800000'
+(
+    exec 3>"$freqs_file"
+    echo "$concurrent" > "$boost"
+    echo '800000 2000000 2900000' >&3
+) &
+other=$!
+if explore write "$boost" '0 0 0 0 1400000 1400000 1400000 0' "$off" >/tmp/qa-dump; then exit 1; fi
+wait "$other"
+expect_line DC_ERROR=stale
+test "$($b cat "$boost")" = "$concurrent"
+$b rm "$freqs_file"
+echo '800000 2000000 2900000' > "$freqs_file"
+echo "$off" > "$boost"
+echo QA_BOOST_STALE_PASS
+echo '4 5 6 7' > "$cpu/cpufreq/policy4/related_cpus"
+invalid_change "$boost" "$on" "$off" boost_policy
+echo '4 5 6' > "$cpu/cpufreq/policy4/related_cpus"
+echo '800000' > "$cpu/cpufreq/policy7/scaling_available_frequencies"
+invalid_change "$boost" "$on" "$off" boost_policy
+$b rm "$cpu/cpufreq/policy7/related_cpus"
+if explore read "$boost" >/tmp/qa-dump; then exit 1; fi
+expect_line DC_ERROR=boost_policy
+flt=/proc/game_opt/frame_load_track/flt_enable
+roundtrip "$flt" 0 1
+invalid_change "$flt" 0 0 invalid
+invalid_change "$flt" 2 0 invalid
+for key in sched_idle_enough sched_cluster_util_thres_pct; do
+    echo 0 > "$walt/$key"
+    if explore read "$walt/$key" >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+done
+echo QA_GAME_FIXTURE_PASS

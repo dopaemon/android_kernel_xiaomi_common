@@ -431,6 +431,9 @@ class Console extends ChangeNotifier with WidgetsBindingObserver {
     final r = await _explore(['read', path, ?target]);
     final value =
         r.data['DC_VALUE'] ?? (throw const ExploreFailure('incomplete'));
+    if (path == inputBoostPath) {
+      return NodeReading(value, policies: BoostPolicy.decode(r.data));
+    }
     final ids = r.data['DC_CHOICES'];
     final index = r.data['DC_IFINDEX'];
     final pin = r.data['DC_PIN'];

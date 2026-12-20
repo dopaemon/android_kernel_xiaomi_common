@@ -30,6 +30,13 @@ app đang mở. Chạm vào từng đồng hồ để xem chi tiết. Mở app k
 | Hệ thống | I/O, TCP, VM, MGLRU, ZRAM, OOM protection, IRQ và SBalance |
 | Thông tin thiết bị | ROM, kernel, KernelSU, SUSFS, SELinux, xuất ZIP và xóa cấu hình |
 
+## Trò chơi
+
+Vào **Tổng quan → Trò chơi** để xem các mục về khung hình, tác vụ, cảm ứng
+và kết nối. Bảng thời gian khung hình tính 1.000 ms chia cho FPS.
+Thay đổi FPS trên bảng chỉ để xem thời gian tương ứng. Kết nối root
+để kiểm tra các mục có trên máy. App yêu cầu xác nhận riêng trước khi ghi.
+
 ## Khám phá kernel
 
 Mở **Tổng quan → Khám phá kernel**. Chạm **Đổi mục** để chọn nguồn, sau đó
@@ -39,7 +46,7 @@ chức năng mở cùng trình duyệt với nhóm tương ứng.
 Không có máy thật, chọn **Tra cứu QEMU không cần root** để tìm trong 17.779
 đường dẫn trên DoraCore 6.6.166-rc1 ARM64 với 2 vCPU. Bộ lọc **Có bit ghi**
 lọc theo bit quyền trong lần quét đó. **Có trình chỉnh** chỉ giữ các mục có
-quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 2.380
+quy tắc đã quét được hoặc trang điều chỉnh tương ứng. Bộ lọc giữ lại 2.381
 mục trong ảnh chụp QEMU. Trong số này có 128 liên kết BDI và 84 liên kết đến
 trình chỉnh ARP hoặc NDP theo mili giây hay byte. Nhấn **Tất cả nhóm** để xem số kết quả của
 từng nhóm theo từ khóa đang tìm. Chọn nhóm khác để giữ nguyên truy vấn.
@@ -49,7 +56,7 @@ Dữ liệu QEMU chỉ dùng để tra cứu. Chọn
 Chọn **/sys → Lệnh SLUB** trên máy đã cấp root để thu hồi slab trống hoặc
 kiểm tra một cache. Mỗi lệnh cần xác nhận riêng. Kernel có thể từ chối
 kiểm tra nếu cache chưa bật gỡ lỗi. Trên QEMU có 546 đường dẫn lệnh thuộc
-273 cache. **Chưa hỗ trợ** lọc 3.181 tệp có bit đọc và ghi nhưng chưa có
+273 cache. **Chưa hỗ trợ** lọc 3.180 tệp có bit đọc và ghi nhưng chưa có
 trình chỉnh hay thao tác tương ứng. Chọn **Tất cả nhóm** để lọc theo
 loại tệp. Số bên cạnh mỗi nhóm được tính theo từ khóa tìm kiếm hiện tại.
 Chạm vào một đường dẫn để xem quyền và lý do app chỉ hiển thị thông tin.

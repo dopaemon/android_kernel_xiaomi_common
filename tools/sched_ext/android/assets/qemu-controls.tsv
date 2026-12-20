@@ -546,6 +546,7 @@
 600	/sys/kernel/slab/xt_hashlimit/min_partial
 600	/sys/module/drm/parameters/timestamp_precision_usec
 600	/sys/module/drm/parameters/vblankoffdelay
+644	/proc/game_opt/skip_gameself_setaffinity
 644	/proc/oplus_io_priority/enable
 644	/proc/oplus_io_priority/stat_enable
 644	/proc/sys/kernel/sched_burst_cache_lifetime

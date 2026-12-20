@@ -645,6 +645,52 @@ power_identity() {
     echo "power=$identity"
 }
 
+# WALT always consumes eight entries. Require a complete CPU policy map
+# and accept only zero or a frequency exported for the corresponding CPU.
+input_policies() {
+    cpu_base=/sys/devices/system/cpu
+    [ "$(cat "$cpu_base/possible")" = 0-7 ] || return 1
+    for policy in "$cpu_base"/cpufreq/policy[0-9]*; do
+        [ -d "$policy" ] || return 1
+        related=$(cat "$policy/related_cpus") || return 1
+        frequencies=$(cat "$policy/scaling_available_frequencies") || return 1
+        case "$related$frequencies" in *[!0-9\ ]*) return 1 ;; esac
+        echo "$related:$frequencies"
+    done
+}
+check_input_boost() {
+    policies=$(input_policies | awk -F: -v old="$1" -v proposed="$2" '
+        BEGIN {
+            if (split(old,a," ")!=8) exit 1
+            if (length(proposed) && split(proposed,b," ")!=8) exit 1
+        }
+        {
+            if (NF!=2) exit 1
+            nc=split($1,cpu," ")
+            nf=split($2,freq," ")
+            if (!nc || !nf || nf>256) exit 1
+            for (j=1;j<=nf;j++)
+                if (freq[j] !~ /^[1-9][0-9]*$/ || freq[j]+0 > 5000000) exit 1
+            for (i=1;i<=nc;i++) {
+                if (cpu[i] !~ /^[0-7]$/ || seen[cpu[i]]++) exit 1
+                slot=cpu[i]+1
+                if (length(proposed)) {
+                    first=(a[slot]=="0")
+                    second=(b[slot]=="0")
+                    for (j=1;j<=nf;j++) {
+                        if (a[slot]==freq[j]) first=1
+                        if (b[slot]==freq[j]) second=1
+                    }
+                    if (!first || !second) exit 1
+                }
+            }
+            print "DC_POLICY_" NR "=" $0
+        }
+        END { for (i=0;i<8;i++) if (!seen[i]) exit 1 }
+    ') || fail boost_policy
+    if [ -z "$2" ]; then echo "$policies"; fi
+}
+
 control() {
     authorize "$2"
     disk_dir= bdi_dir=
@@ -764,6 +810,10 @@ control() {
             /sys/devices/virtual/workqueue/*/cpumask)
                 [ "$3" != "$4" ] || fail invalid ;;
         esac
+        case "$path" in
+            /proc/game_opt/*|/proc/sys/walt/input_boost/input_boost_freq)
+                [ "$3" != "$4" ] || fail invalid ;;
+        esac
         if [ "$spec" = mask32 ]; then check_mask "$4" "$3" "$5"; fi
         case "$path" in
             */byte_queue_limits/limit_min|*/byte_queue_limits/limit_max)
@@ -832,6 +882,12 @@ control() {
             [ "$(cat "$all_file")" = "$all_value" ] || fail changed_target
         fi
         [ -z "$net_dir" ] || net_identity "$pinned"
+        if [ "$path" = /proc/sys/walt/input_boost/input_boost_freq ]; then
+            check_input_boost "$4" "$3"
+            # The table scan can span a ROM update to an untouched CPU.
+            current
+            [ "$value" = "$4" ] || fail stale
+        fi
         if ! printf '%s\n' "$3" > "$path"; then
             if [ "$spec" = mask32 ]; then
                 current
@@ -848,6 +904,9 @@ control() {
             count=$(head -c 32 "${path%/*}/wakeup_count") || count=
             case "$count" in ''|*[!0-9]*) ;; *) echo "DC_WAKE_COUNT=$count" ;; esac ;;
     esac
+    if [ "$path" = /proc/sys/walt/input_boost/input_boost_freq ] && [ "$1" = read ]; then
+        check_input_boost "$value" ""
+    fi
     if [ "$spec" = mask32 ] && [ "$1" = read ]; then check_mask "$value" ""; fi
     if [ -n "$disk_dir" ]; then
         if [ "$1" = read ]; then

@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'console.dart';
 import 'parts.dart';
 import 'explorer.dart';
+import 'game_settings.dart';
 
 class Dashboard extends StatelessWidget {
   const Dashboard(this.c, this.go, {super.key});
@@ -188,6 +189,11 @@ class Dashboard extends StatelessWidget {
           ),
         ),
         Section(c.l('Điều khiển nhanh', 'Quick controls')),
+        GameShortcut(
+          vi: c.vi,
+          onTap: () => openExplorer(context, c, go, group: 'game'),
+        ),
+        const SizedBox(height: 10),
         _Tile(
           label: c.l('Bộ lập lịch', 'Scheduler'),
           icon: LucideIcons.activity,

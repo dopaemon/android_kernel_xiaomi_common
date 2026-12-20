@@ -235,6 +235,20 @@ if [ -f "$app/toolkit.sh" ]; then
     done < /tmp/qa-control-paths
     test "$checked" -gt 0
     echo "QA_READ_COUNT $checked"
+    stage_set game-affinity
+    # The game PID and the registered tasks remain untouched.
+    game=/proc/game_opt
+    affinity=$game/skip_gameself_setaffinity
+    explore read "$affinity" >/tmp/qa-dump
+    expect_line DC_VALUE=0
+    if explore write "$affinity" 2 0 >/tmp/qa-dump; then exit 1; fi
+    expect_line DC_ERROR=invalid
+    explore write "$affinity" 1 0 >/tmp/qa-dump
+    expect_line DC_VALUE=1
+    explore write "$affinity" 0 1 >/tmp/qa-dump
+    expect_line DC_VALUE=0
+    echo QA_GAME_AFFINITY_PASS
+
     node=/proc/sys/kernel/sched_burst_smoothness
     saved=$($b cat "$node")
     alternate=1

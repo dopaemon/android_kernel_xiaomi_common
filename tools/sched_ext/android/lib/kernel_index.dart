@@ -39,6 +39,47 @@ enum Dataset {
   };
 }
 
+const inputBoostPath = '/proc/sys/walt/input_boost/input_boost_freq';
+
+class BoostPolicy {
+  const BoostPolicy(this.cpus, this.frequencies);
+  final List<int> cpus;
+  final List<String> frequencies;
+
+  static List<BoostPolicy> decode(Map<String, String> data) {
+    final policies = <BoostPolicy>[];
+    final seen = <int>{};
+    for (final e in data.entries) {
+      if (!e.key.startsWith('DC_POLICY_')) continue;
+      final parts = e.value.split(':');
+      if (parts.length != 2) throw const ExploreFailure('boost_policy');
+      final ids = <int>[];
+      for (final field in parts.first.trim().split(RegExp(r' +'))) {
+        final id = int.tryParse(field);
+        if (id == null || id < 0 || id > 7 || !seen.add(id)) {
+          throw const ExploreFailure('boost_policy');
+        }
+        ids.add(id);
+      }
+      final frequencies = parts.last
+          .trim()
+          .split(RegExp(r' +'))
+          .toSet()
+          .toList();
+      for (final v in frequencies) {
+        final n = int.tryParse(v);
+        if (n == null || n <= 0 || n > 5000000 || n.toString() != v) {
+          throw const ExploreFailure('boost_policy');
+        }
+      }
+      frequencies.sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+      policies.add(BoostPolicy(ids, frequencies));
+    }
+    if (seen.length != 8) throw const ExploreFailure('boost_policy');
+    return policies;
+  }
+}
+
 /// A mask is editable only with a complete list of choices from this read.
 class NodeReading {
   const NodeReading(
@@ -52,9 +93,22 @@ class NodeReading {
     this.orderedQueue = false,
     this.wakeCount,
     this.confAll,
+    this.policies = const [],
     this.pin,
   });
   final String? wakeCount, pin, confAll;
+  final List<BoostPolicy> policies;
+  bool supportsBoost(String raw) {
+    final parts = raw.split(' ');
+    return parts.length == 8 &&
+        policies.isNotEmpty &&
+        policies.every(
+          (p) => p.cpus.every(
+            (cpu) => parts[cpu] == '0' || p.frequencies.contains(parts[cpu]),
+          ),
+        );
+  }
+
   final int? globalMask;
   final bool orderedQueue;
   final String? diskSeq, active;

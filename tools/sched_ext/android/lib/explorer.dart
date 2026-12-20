@@ -8,6 +8,7 @@ import 'console.dart';
 import 'kernel_index.dart';
 import 'parts.dart';
 import 'network_settings.dart';
+import 'game_settings.dart';
 
 Future<void> openExplorer(
   BuildContext context,
@@ -399,6 +400,44 @@ class _ExplorerState extends State<KernelExplorer> {
       Dataset.qemu,
       Dataset.built,
     ];
+    if (widget.group == 'game') {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(l('Trò chơi', 'Gaming'), style: strong(20)),
+          centerTitle: true,
+          actions: [
+            IconButton(
+              onPressed: loading ? null : load,
+              tooltip: l('Quét lại', 'Refresh'),
+              icon: const Icon(LucideIcons.refreshCw),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: GameControls(
+                vi: c.vi,
+                rows: visible,
+                live: device,
+                loading: loading,
+                description: description,
+                connectionError: c.error,
+                onConnect: c.busy
+                    ? null
+                    : () async {
+                        setState(() => loading = true);
+                        await c.refresh(connect: true);
+                        if (mounted) load();
+                      },
+                onSelect: inspect,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(l('Khám phá kernel', 'Kernel explorer'), style: strong(20)),
@@ -880,6 +919,15 @@ class _ExplorerState extends State<KernelExplorer> {
         'Write-only file. The app cannot compare the previous value.',
       );
     }
+    if (const {
+      '/proc/sys/walt/sched_idle_enough',
+      '/proc/sys/walt/sched_cluster_util_thres_pct',
+    }.contains(row.name)) {
+      return l(
+        'Đọc mục này có thể ghi đè các ngưỡng từng cụm CPU. Dùng mục có đuôi _clust.',
+        'Reading this setting can overwrite per-cluster thresholds. Use the _clust entry.',
+      );
+    }
     if (row.name == '/sys/power/pm_freeze_timeout' ||
         row.name.endsWith('/dm/rq_based_seq_io_merge_deadline')) {
       return l(
@@ -1109,7 +1157,13 @@ class _ExplorerState extends State<KernelExplorer> {
         if (!selected.paths && row.detail.isNotEmpty) row.detail,
         row.tag,
         if (r != null) ...[
-          if (r.mask)
+          if (gameHelp(r.path, c.vi) case final String text) text,
+          if (r.path == inputBoostPath)
+            l(
+              'Chọn xung do từng cụm CPU hỗ trợ.',
+              'Choose frequencies supported by each CPU policy.',
+            )
+          else if (r.mask)
             r.rxQueues
                 ? l('Chọn hàng đợi nhận', 'Select receive queues')
                 : l('Chọn CPU đang hoạt động', 'Select online CPUs')
@@ -1217,6 +1271,10 @@ String problem(Console c, String code) {
       'Kiểm tra số nhân trong cụm. Ngưỡng phải lớn hơn hoặc bằng số nhân.',
       'Check the cluster size. The threshold must be at least the number of CPUs.',
     ),
+    'boost_policy' => l(
+      'Không xác minh được bảng xung của 8 CPU. Đọc lại trước khi chọn mức mới.',
+      'Unable to verify the frequency tables for all eight CPUs. Reload before selecting a level.',
+    ),
     'conf_unverified' => l(
       'Giá trị mới có thể đã được áp dụng. Không xác minh được cấu hình sau khi ghi. Hãy quét lại trước khi chỉnh tiếp.',
       'The change may have applied. Verification failed after writing. Rescan before editing again.',
@@ -1272,6 +1330,9 @@ class _NodeState extends State<_NodeSheet> {
   NetworkSetting get network => NetworkSetting(widget.row.controlPath, c.vi);
   String display(String value) {
     if (rule.mask) return '0x$value';
+    if (rule.group == 'game' && !rule.vector && rule.accepts(value)) {
+      return gameValue(rule.path, value, c.vi);
+    }
     if (network.scoped && network.hasLabels && rule.accepts(value)) {
       return network.label(value);
     }
@@ -1290,6 +1351,7 @@ class _NodeState extends State<_NodeSheet> {
   bool accepts(String value) =>
       rule.accepts(value) &&
       (!rule.mask || reading?.allows(value) == true) &&
+      (rule.path != inputBoostPath || reading?.supportsBoost(value) == true) &&
       (!rule.workMask || reading?.intersectsGlobal(value) == true) &&
       reading?.orderedQueue != true &&
       (!scheduler || reading?.schedulers.contains(value) == true) &&
@@ -1500,6 +1562,7 @@ class _NodeState extends State<_NodeSheet> {
       if (network.combined)
         'conf/all · ${network.label(reading!.confAll!)}. ${network.policy(reading!.confAll!)}',
       if (network.help case final String text) text,
+      if (gameHelp(rule.path, c.vi) case final String gameNote) gameNote,
       if (note.isNotEmpty) note,
     ].join('\n\n');
     final accepted = await confirm(
@@ -1515,7 +1578,9 @@ class _NodeState extends State<_NodeSheet> {
     final route = ModalRoute.of(context)!;
     final name = rule.name(c.vi);
     final unit = rule.unit;
-    final refresh = scheduler ? widget.reload : null;
+    final refresh = scheduler || rule.path == frameTrackingPath
+        ? widget.reload
+        : null;
     final diskPath = widget.row.preciseRatio ?? widget.row.name;
     final formatHex = rule.mask;
     setState(() => loading = true);
@@ -1598,6 +1663,8 @@ class _NodeState extends State<_NodeSheet> {
                 style: strong(18, color: context.accent),
               ),
               const SizedBox(height: 14),
+              if (gameHelp(rule.path, c.vi) case final String gameNote)
+                Note(gameNote),
               if (network.combined)
                 NetworkPolicyCard(
                   setting: network,
@@ -1752,6 +1819,13 @@ class _NodeState extends State<_NodeSheet> {
                     vi: c.vi,
                     choices: reading!.choices,
                     globalMask: reading!.globalMask,
+                    value: input.text,
+                    onChanged: (text) => setState(() => input.text = text),
+                  )
+                else if (rule.path == inputBoostPath)
+                  TouchBoostFields(
+                    vi: c.vi,
+                    policies: reading!.policies,
                     value: input.text,
                     onChanged: (text) => setState(() => input.text = text),
                   )

@@ -1,6 +1,6 @@
 # Danh mục tinh chỉnh DoraCore
 
-[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **604 mẫu đường dẫn** thuộc 10 nhóm. Có 352 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 111 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
+[controls.tsv](android/app/src/main/assets/controls.tsv) chứa **607 mẫu đường dẫn** thuộc 10 nhóm. Có 355 đường dẫn cố định, 129 mẫu chỉ dùng `#` cho chỉ số và 111 mẫu chỉ dùng `@` cho tên ổ, phân vùng, hàng đợi, cache, mã thiết bị hoặc giao diện mạng. Năm mẫu `**` dành cho quản lý điện năng và bảy mẫu BQL, RPS, RFS và XPS dùng đồng thời `**`, `@` và `#` để nhận diện đúng thiết bị, giao diện và hàng đợi nhận hoặc truyền. Mục tự ngủ chỉ xuất hiện trong Tinh chỉnh khi driver cho đọc. Mỗi mẫu có thể khớp nhiều nút hoặc không khớp nút nào. Số mục trên điện thoại còn phụ thuộc vào driver, module đang nạp, governor, bộ lập lịch I/O và quyền truy cập.
 
 Đã đối chiếu mã nguồn trong cây kernel với cấu hình mayfly của bản dựng `dbd4cbb5081e` trên Waipio. Bản khai báo riêng dùng mã nguồn `d807bb2a3f9b`. Đã quét tên và quyền trên mayfly, chưa thử ghi trên điện thoại thật.
 
@@ -8,7 +8,7 @@
 | --- | ---: | --- |
 | CPU | 105 | UCLAMP, CPU idle, SCHED_DEADLINE, BORE, PELT, WALT, core_ctl và các governor schedutil, conservative, walt |
 | GPU | 14 | Hàng đợi Adreno, L3, DCVS, Đánh thức Adreno, bộ hẹn giờ nghỉ KGSL, điều khiển bus và hệ số tải Adreno TZ |
-| Trò chơi | 10 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
+| Trò chơi | 13 | Oplus Game Opt, cửa sổ tải khung hình, Game First và tăng tốc tác vụ nặng |
 | Bộ nhớ | 96 | Memlat, SLUB, MGLRU, kcompressd, bảo vệ trang hoạt động, DDR, LLCC, VM, gom bộ nhớ, THP, khugepaged, UKSM, Oplus và hàng đợi ZRAM |
 | Lưu trữ | 170 | EXT4, EROFS, BDI, loop, RAM disk, UFS, eMMC, device mapper, F2FS, BFQ, Kyber, ADIOS và mq-deadline |
 | Mạng | 145 | RPS, RFS, XPS, BQL, IGMP, MLD, ARP, NDP, GRO, UDP, TCP Brutal, bộ đệm, NAPI, TCP, BIC, CUBIC và H-TCP |
@@ -29,7 +29,7 @@ Ghi lại giá trị ban đầu trước khi thay đổi. Trình điều khiển
 - **Bộ nhớ.** Cấu hình dùng trang 4 KiB, `CONFIG_TRANSPARENT_HUGEPAGE=y`, `CONFIG_THP_ANON_64K_MADVISE=y`, `CONFIG_UKSM=y` và `CONFIG_ZRAM=m`. Với ZRAM, danh mục chỉ cho chỉnh đọc trước, chính sách gộp yêu cầu và thống kê I/O. Các thao tác reset, ghi ra đĩa, nén lại và thay kích thước bị loại.
 - **Lưu trữ.** Các tệp trong `queue/iosched` phụ thuộc bộ lập lịch đang chạy. Các mốc mq-deadline dùng bội số của 4 ms theo `CONFIG_HZ=250`. Tên thiết bị được kiểm tra khi chạy. eMMC chỉ hiện nếu thực sự có thiết bị tương ứng.
 - **Màn hình và pin.** Chu kỳ đo FPS chỉ thay đổi khoảng lấy mẫu. Tần số quét, sạc ban đêm và tạm ngưng sạc đã có trong Toolkit. Công tắc `charge_control_en` phụ thuộc hỗ trợ của firmware. Danh mục không ghi dòng điện, điện áp, giới hạn nhiệt hoặc giá trị cảm biến giả.
-- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài 22 quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
+- **Quyền truy cập.** Các tệp lệnh, tệp chỉ ghi, bộ đếm tự thay đổi, cấu hình nhiều trường ngoài 23 quy tắc bên dưới, đường dẫn theo PID, nút gỡ lỗi và tùy chọn bảo mật không thuộc danh mục. Quyền ghi do kernel báo chưa đủ để xác nhận một driver có thể nhận giá trị mới.
 
 ## Đối chiếu các điều khiển theo nhà sản xuất
 
@@ -87,7 +87,7 @@ luôn chỉ đọc, ngay cả khi mở từ máy đã cấp root.
 
 ## Lệnh SLUB cho từng cache
 
-Hai thao tác này độc lập với 604 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
+Hai thao tác này độc lập với 607 mẫu giá trị. Chọn **/sys → Lệnh SLUB** và
 chạm một cache. Ứng dụng kiểm tra đường dẫn và điều kiện hỗ trợ trước khi
 hiện xác nhận, rồi kiểm tra lại trước khi thực thi. Mỗi lần chỉ chạy một
 lệnh trên cache đã chọn. Không tự chạy khi khởi động và không thể hoàn tác.
@@ -142,8 +142,8 @@ thông. Chỉ thay đổi khi đã ghi lại giá trị cũ. Trên nền tảng 
 thay đổi chu kỳ chung còn có thể tác động tới firmware.
 
 Lần quét chỉ đọc trên mayfly khớp 427 mẫu ở bản 488. Đối chiếu lại tên
-và quyền đã lưu với 604 mẫu cho thấy 500 mẫu có đường dẫn tương ứng.
-116 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
+và quyền đã lưu với 607 mẫu cho thấy 503 mẫu có đường dẫn tương ứng.
+119 mẫu mới chưa được kiểm tra trực tiếp trên điện thoại. Các mục còn lại tùy bộ lập lịch I/O, governor CPU, driver
 và phiên bản kernel. Quyền tệp không thể xác nhận hiệu quả của thay đổi.
 
 ## EXT4 và hàng đợi công việc
@@ -318,3 +318,26 @@ Với sáu mục chịu ảnh hưởng của `conf/all`, bản xem trước hi�
 trị chung và lựa chọn mới. Nếu giá trị chung hoặc chỉ số giao diện thay
 đổi trước khi ghi, app yêu cầu quét lại. Các bước kiểm tra không khóa
 thiết bị và không ngăn dịch vụ ROM ghi đè sau đó.
+
+## Trò chơi và tăng tốc khi chạm
+
+- **Tự ghim luồng.** `skip_gameself_setaffinity` chỉ nhận 0 hoặc 1 trong
+  app. Bật sẽ bỏ qua yêu cầu tự chọn CPU từ tiến trình trò chơi mà
+  [Game Opt](../../../drivers/soc/oplus/game_opt/debug.c#L109) đang quản lý.
+  Kernel đã xử lý riêng một số trò chơi Unity. Nếu cờ gỡ lỗi khác đang
+  bật, app chỉ hiển thị giá trị.
+- **Theo dõi khung hình.** Ghi `flt_enable` lần đầu sẽ đăng ký các hàm
+  theo dõi cho đến khi khởi động lại. Mỗi lần ghi đều xóa bộ đếm và danh
+  sách tác vụ. Khi bật hoặc tắt, app quét lại vì [driver](../../../drivers/soc/oplus/game_opt/frame_load.c#L561)
+  có thể vừa tạo `std_window_size`. Hệ thống phải nhận diện trò chơi
+  và các luồng dựng hình để có dữ liệu.
+- **Tăng tốc khi chạm.** WALT nhận đủ tám số kHz theo CPU 0 đến 7.
+  Chọn một mức sẽ thay đổi các CPU cùng chính sách và giữ nguyên những
+  CPU khác. App chỉ cho ghi 0 hoặc mức có trong bảng xung của thiết bị.
+  Nếu bảng bị thiếu hoặc giá trị cũ ngoài danh sách, app không ghi.
+  [WALT](../../../kernel/sched/walt/input-boost.c#L61) dùng CPU đại diện
+  của từng chính sách. Tám số 0 tắt cơ chế tăng tốc khi chạm.
+- **Ngưỡng gom tác vụ.** Hai hàm đọc toàn cục
+  [sched_idle_enough](../../../kernel/sched/walt/sysctl.c#L842) và
+  [sched_cluster_util_thres_pct](../../../kernel/sched/walt/sysctl.c#L903)
+  có thể ghi đè cấu hình riêng của cụm. App dùng các tệp có đuôi `_clust`.

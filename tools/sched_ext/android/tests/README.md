@@ -113,3 +113,10 @@ Bộ thử mạng kiểm tra 11 mục trên giao diện dummy và 5 mục
 multicast trong máy khách. Bộ thử so sánh giá trị cũ và mới, khôi phục
 từng mục, từ chối địa chỉ `conf/all` và kiểm tra trường hợp dữ liệu
 xác nhận đã cũ. Không phát lưu lượng hoặc thử kết nối ra mạng.
+
+Mốc `QA_GAME_AFFINITY_PASS` kiểm tra và khôi phục cờ tự ghim CPU trên
+máy khách có Oplus Game Opt. Không đặt PID trò chơi. Mốc
+`QA_GAME_FIXTURE_PASS` dùng tệp tạm cho ba chính sách CPU và điều khiển
+theo dõi khung hình. Bộ thử xác nhận app từ chối dãy thiếu trường, xung
+không được hỗ trợ, bảng thiếu CPU hoặc có CPU trùng và hai tệp WALT mà
+thao tác đọc có thể thay đổi cấu hình.

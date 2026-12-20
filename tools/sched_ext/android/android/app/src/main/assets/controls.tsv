@@ -602,3 +602,6 @@
 /proc/sys/net/ipv6/conf/@/router_solicitation_delay	network	IPv6 · Discovery delay	IPv6 · Độ trễ khi tìm bộ định tuyến	0:3	s	net/ipv6/addrconf.c:6859
 /proc/sys/net/ipv6/conf/@/router_solicitations	network	IPv6 · Router solicitation count	IPv6 · Số lần yêu cầu thông tin bộ định tuyến	-1|3|4|5|6	-	net/ipv6/addrconf.c:6837
 /proc/sys/net/ipv6/conf/@/dad_transmits	network	IPv6 · Duplicate address probes	IPv6 · Số lần kiểm tra trùng địa chỉ	1:3	-	net/ipv6/addrconf.c:6830
+/proc/game_opt/skip_gameself_setaffinity	game	Ignore game requests to pin threads	Bỏ qua yêu cầu ghim luồng của trò chơi	0|1	-	drivers/soc/oplus/game_opt/debug.c:178
+/proc/game_opt/frame_load_track/flt_enable	game	Frame load tracking	Theo dõi tải khung hình	0|1	-	drivers/soc/oplus/game_opt/frame_load.c:634
+/proc/sys/walt/input_boost/input_boost_freq	game	WALT · Touch boost frequencies	WALT · Xung tăng tốc khi chạm	0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000,0:5000000	kHz	kernel/sched/walt/sysctl.c:1331
