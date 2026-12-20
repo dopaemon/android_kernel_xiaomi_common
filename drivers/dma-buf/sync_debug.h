@@ -23,6 +23,7 @@
 
 /**
  * struct sync_timeline - sync object
+ * @driver:		timeline provider name
  * @kref:		reference count on fence.
  * @name:		name of the sync_timeline. Useful for debugging
  * @lock:		lock protecting @pt_list and @value
@@ -32,6 +33,7 @@
  */
 struct sync_timeline {
 	struct kref		kref;
+	const char		*driver;
 	char			name[32];
 
 	/* protected by lock */
@@ -62,10 +64,15 @@ struct sync_pt {
 	struct rb_node node;
 };
 
+#ifdef CONFIG_SW_SYNC
 extern const struct file_operations sw_sync_debugfs_fops;
 
 void sync_timeline_debug_add(struct sync_timeline *obj);
 void sync_timeline_debug_remove(struct sync_timeline *obj);
+#else
+static inline void sync_timeline_debug_add(struct sync_timeline *obj) { }
+static inline void sync_timeline_debug_remove(struct sync_timeline *obj) { }
+#endif
 void sync_file_debug_add(struct sync_file *fence);
 void sync_file_debug_remove(struct sync_file *fence);
 

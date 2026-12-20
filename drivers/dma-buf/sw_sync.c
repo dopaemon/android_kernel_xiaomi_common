@@ -5,7 +5,9 @@
  * Copyright (C) 2012 Google, Inc.
  */
 
+#include <linux/capability.h>
 #include <linux/file.h>
+#include <linux/miscdevice.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
@@ -71,11 +73,12 @@ static inline struct sync_pt *dma_fence_to_sync_pt(struct dma_fence *fence)
 /**
  * sync_timeline_create() - creates a sync object
  * @name:	sync_timeline name
+ * @driver:	timeline provider name
  *
  * Creates a new sync_timeline. Returns the sync_timeline object or NULL in
  * case of error.
  */
-static struct sync_timeline *sync_timeline_create(const char *name)
+static struct sync_timeline *sync_timeline_create(const char *name, const char *driver)
 {
 	struct sync_timeline *obj;
 
@@ -84,6 +87,7 @@ static struct sync_timeline *sync_timeline_create(const char *name)
 		return NULL;
 
 	kref_init(&obj->kref);
+	obj->driver = driver;
 	obj->context = dma_fence_context_alloc(1);
 	strscpy(obj->name, name, sizeof(obj->name));
 
@@ -118,7 +122,7 @@ static void sync_timeline_put(struct sync_timeline *obj)
 
 static const char *timeline_fence_get_driver_name(struct dma_fence *fence)
 {
-	return "sw_sync";
+	return dma_fence_parent(fence)->driver;
 }
 
 static const char *timeline_fence_get_timeline_name(struct dma_fence *fence)
@@ -289,15 +293,14 @@ unlock:
  * improper use of this can result in deadlocking kernel drivers from userspace.
  */
 
-/* opening sw_sync create a new sync obj */
-static int sw_sync_debugfs_open(struct inode *inode, struct file *file)
+static int sw_sync_open(struct file *file, const char *driver)
 {
 	struct sync_timeline *obj;
 	char task_comm[TASK_COMM_LEN];
 
 	get_task_comm(task_comm, current);
 
-	obj = sync_timeline_create(task_comm);
+	obj = sync_timeline_create(task_comm, driver);
 	if (!obj)
 		return -ENOMEM;
 
@@ -306,7 +309,7 @@ static int sw_sync_debugfs_open(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static int sw_sync_debugfs_release(struct inode *inode, struct file *file)
+static int sw_sync_release(struct inode *inode, struct file *file)
 {
 	struct sync_timeline *obj = file->private_data;
 	struct sync_pt *pt, *next;
@@ -404,9 +407,41 @@ static long sw_sync_ioctl(struct file *file, unsigned int cmd,
 	}
 }
 
+#ifdef CONFIG_SW_SYNC
+static int sw_sync_debugfs_open(struct inode *inode, struct file *file)
+{
+	return sw_sync_open(file, "sw_sync");
+}
+
 const struct file_operations sw_sync_debugfs_fops = {
 	.open           = sw_sync_debugfs_open,
-	.release        = sw_sync_debugfs_release,
+	.release        = sw_sync_release,
 	.unlocked_ioctl = sw_sync_ioctl,
 	.compat_ioctl	= compat_ptr_ioctl,
 };
+#endif
+
+#ifdef CONFIG_OPLUS_SYNC_FENCE
+static int oplus_sync_open(struct inode *inode, struct file *file)
+{
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	return sw_sync_open(file, "oplus_sync");
+}
+
+static const struct file_operations oplus_sync_fops = {
+	.open = oplus_sync_open,
+	.release = sw_sync_release,
+	.unlocked_ioctl = sw_sync_ioctl,
+	.compat_ioctl = compat_ptr_ioctl,
+	.llseek = no_llseek,
+};
+
+static struct miscdevice oplus_sync_device = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "oplus_sync",
+	.fops = &oplus_sync_fops,
+	.mode = 0600,
+};
+builtin_misc_device(oplus_sync_device);
+#endif

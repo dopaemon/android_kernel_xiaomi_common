@@ -17,11 +17,25 @@ config SYNC_FILE
 	  Files fds, to the DRM driver for example. More details at
 	  Documentation/driver-api/sync_file.rst.
 
+config SW_SYNC_TIMELINE
+	bool
+
+config OPLUS_SYNC_FENCE
+	bool "Oplus software sync timeline device"
+	depends on SYNC_FILE
+	select SW_SYNC_TIMELINE
+	help
+	  Expose the Oplus software fence ioctls on /dev/oplus_sync.
+	  Reuse the native software timeline implementation without enabling
+	  the debugfs validation interface. Only administrators can open
+	  timelines. Do not pass unsignaled fences to untrusted consumers.
+
 config SW_SYNC
 	bool "Sync File Validation Framework"
 	default n
 	depends on SYNC_FILE
 	depends on DEBUG_FS
+	select SW_SYNC_TIMELINE
 	help
 	  A sync object driver that uses a 32bit counter to coordinate
 	  synchronization.  Useful when there is no hardware primitive backing
