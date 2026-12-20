@@ -425,6 +425,37 @@ budget in next setting is user's job.
 If admin wants to measure writeback count in a certain period, they could
 know it via /sys/block/zram0/bd_stat's 3rd column.
 
+Packed writeback
+----------------
+
+On 4 KiB arm64 kernels with CONFIG_ZRAM_PACKED_WRITEBACK, enable packing
+on a zram device that already has a dedicated backing device::
+
+	echo 1 > /sys/block/zramX/writeback_packing
+	echo 1 > /sys/block/zramX/writeback_prefetch
+	cat /sys/block/zramX/zms_stat
+
+Packing is off at startup. It takes effect on subsequent writeback requests
+or shrinker batches. Up to 32 small compressed objects can share one
+immutable block. Large or single objects keep the ordinary writeback path.
+An access or replacement during writeback cancels the affected slot.
+The physical write still consumes its quota. Backing metadata is volatile,
+as with ordinary zram writeback. Use an appropriately protected dedicated
+backing device for swap, since it can contain private application data.
+
+Reading a packed slot checks the block CRC and decompresses the exact
+object with its original compressor. A checksum mismatch returns an I/O
+error. The cache holds only the compressed neighbors retrieved by the
+same read. It consumes at most eight pages per device and starts enabled.
+Disabling prefetch drops cached blocks immediately. Existing packed slots
+stay readable after packing is disabled. The last slot or in-flight reader
+releases the shared block. Reset drains readers and disables packing.
+
+The existing bd_stat counts physical blocks. The zms_stat file reports
+logical packed slots, physical packed blocks, backing reads, cache hits
+and failed packed reads. The last three are cumulative until reset.
+Results depend on compressibility, access order and writeback batch size.
+
 recompression
 -------------
 

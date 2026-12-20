@@ -151,3 +151,30 @@ Contact:	Sergey Senozhatsky <senozhatsky@chromium.org>
 Description:
 		The recompress file is write-only and triggers re-compression
 		with secondary compression algorithms.
+
+What:		/sys/block/zram<id>/writeback_packing
+Date:		December 2026
+Contact:	linux-block@vger.kernel.org
+Description:
+		Read-write boolean. Enables packing small compressed slots
+		into shared backing blocks on subsequent writeback. Defaults
+		to 0 and returns to 0 on reset. Existing slots remain readable
+		after disabling. Requires CONFIG_ZRAM_PACKED_WRITEBACK.
+
+What:		/sys/block/zram<id>/writeback_prefetch
+Date:		December 2026
+Contact:	linux-block@vger.kernel.org
+Description:
+		Read-write boolean. Cache up to eight shared compressed
+		blocks per device on read. Enabled by default. Writing 0
+		drops the cached copies.
+
+What:		/sys/block/zram<id>/zms_stat
+Date:		December 2026
+Contact:	linux-block@vger.kernel.org
+Description:
+		Read-only. Each line contains a name and a decimal count.
+		slots and blocks report the current number of packed logical
+		slots and allocated physical blocks. reads, hits and errors
+		report physical packed reads, cache hits and packed read
+		errors since the last device reset.

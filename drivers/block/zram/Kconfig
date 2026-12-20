@@ -69,6 +69,16 @@ config ZRAM_WRITEBACK
 
 	 See Documentation/admin-guide/blockdev/zram.rst for more information.
 
+config ZRAM_PACKED_WRITEBACK
+	bool "Pack compressed objects into shared zram backing blocks"
+	depends on ZRAM_WRITEBACK && ARM64_4K_PAGES
+	select CRC32
+	help
+	  Allow compressed objects to share a 4 KiB backing block. Reading
+	  one object can cache the compressed neighbors for subsequent reads.
+	  Enable per device through writeback_packing. A dedicated backing
+	  device is required, as with ordinary zram writeback.
+
 config ZRAM_TRACK_ENTRY_ACTIME
 	bool "Track access time of zram entries"
 	depends on ZRAM

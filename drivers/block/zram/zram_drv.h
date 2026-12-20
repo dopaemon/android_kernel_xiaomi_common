@@ -15,6 +15,7 @@
 #ifndef _ZRAM_DRV_H_
 #define _ZRAM_DRV_H_
 
+#include <linux/mempool.h>
 #include <linux/rwsem.h>
 #include <linux/zsmalloc.h>
 #include <linux/crypto.h>
@@ -50,6 +51,9 @@ enum zram_pageflags {
 	ZRAM_LOCK = ZRAM_FLAG_SHIFT,
 	ZRAM_SAME,	/* Page consists the same element */
 	ZRAM_WB,	/* page is stored on backing_device */
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	ZRAM_PACKED,	/* handle refers to a shared backing block */
+#endif
 	ZRAM_PP_SLOT,	/* Selected for post-processing */
 	ZRAM_HUGE,	/* Incompressible page */
 	ZRAM_IDLE,	/* not accessed page since last idle marking */
@@ -77,6 +81,9 @@ struct zram_table_entry {
 #ifdef	CONFIG_ZRAM_WRITEBACK
 	struct list_head lru;
 	bool referenced;
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	u16 pack_offset;
+#endif
 #endif
 };
 
@@ -84,6 +91,17 @@ struct zram_table_entry {
 struct zram_shrink_ctx {
 	struct zram *zram;
 	struct zram_pp_ctl *ctl;
+};
+#endif
+
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+#define ZRAM_PREFETCH_SIZE	8
+struct zram_packed_block;
+
+struct zram_cached_block {
+	struct mutex fill_lock;
+	struct zram_packed_block *block;
+	struct page *page;
 };
 #endif
 
@@ -105,6 +123,14 @@ struct zram_stats {
 	atomic64_t bd_writes;		/* no. of writes from backing device */
 	atomic64_t written_back_pages;
 	atomic64_t reject_reclaim_fail;
+	atomic64_t bd_slots;		/* logical pages on the backing device */
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	atomic64_t packed_slots;
+	atomic64_t packed_blocks;
+	atomic64_t packed_reads;
+	atomic64_t packed_hits;
+	atomic64_t packed_errors;
+#endif
 #endif
 };
 
@@ -154,6 +180,15 @@ struct zram {
 	struct shrinker *zram_shrinker;
 	/* Global LRU list for zram entries. */
 	struct list_lru zram_list_lru;
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	struct workqueue_struct *read_wq;
+	mempool_t read_requests;
+	mempool_t read_pages;
+	bool packing;
+	bool prefetch;
+	spinlock_t cache_lock;
+	struct zram_cached_block cache[ZRAM_PREFETCH_SIZE];
+#endif
 #endif
 #ifdef CONFIG_ZRAM_MEMORY_TRACKING
 	struct dentry *debugfs_dir;
@@ -177,6 +212,9 @@ void zram_free_page(struct zram *zram, size_t index);
 struct zram_pp_slot {
 	unsigned long		index;
 	struct list_head	entry;
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	u16			offset;
+#endif
 };
 
 /*

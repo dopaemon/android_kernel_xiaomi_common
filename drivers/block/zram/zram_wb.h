@@ -6,6 +6,14 @@
 #include <linux/bio.h>
 #include "zram_drv.h"
 
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+struct zram_packed_block {
+	unsigned long index;
+	refcount_t refs;
+	u32 checksum;
+};
+#endif
+
 struct zram_wb_request {
 	struct zram *zram;
 	unsigned long blk_idx;
@@ -13,7 +21,15 @@ struct zram_wb_request {
 	struct zram_pp_ctl *ppctl;
 	struct bio *bio;
 	struct list_head node;
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	struct zram_packed_block *pack;
+	struct list_head packed;
+#endif
 };
+
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+unsigned int zram_finish_pack(struct zram_wb_request *req);
+#endif
 
 struct zram_wb_request_list {
 	struct list_head head;

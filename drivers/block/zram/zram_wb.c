@@ -67,10 +67,18 @@ static void complete_wb_request(struct zram_wb_request *req)
 	struct zram *zram = req->zram;
 	struct zram_pp_slot *pps = req->pps;
 	struct zram_pp_ctl *ctl = req->ppctl;
-	unsigned long index = pps->index;
+	unsigned long index;
 	unsigned long blk_idx = req->blk_idx;
 	struct bio *bio = req->bio;
+	unsigned int done = 1;
 
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	if (req->pack) {
+		done = zram_finish_pack(req);
+		goto end;
+	}
+#endif
+	index = pps->index;
 	if (bio->bi_status) {
 		atomic_set(&ctl->error, blk_status_to_errno(bio->bi_status));
 		goto out_err;
@@ -96,6 +104,7 @@ static void complete_wb_request(struct zram_wb_request *req)
 	zram_set_flag(zram, index, ZRAM_WB);
 	zram_set_handle(zram, index, blk_idx);
 	atomic64_inc(&zram->stats.pages_stored);
+	atomic64_inc(&zram->stats.bd_slots);
 	zram_slot_unlock(zram, index);
 
 	atomic_inc(&ctl->written);
@@ -110,7 +119,7 @@ out_err:
 end:
 	free_wb_request(req);
 
-	if (atomic_dec_and_test(&ctl->num_pp_slots))
+	if (atomic_sub_and_test(done, &ctl->num_pp_slots))
 		complete(&ctl->all_done);
 }
 
@@ -187,6 +196,9 @@ struct zram_wb_request *alloc_wb_request(struct zram *zram,
 	req->ppctl = ppctl;
 	req->blk_idx = blk_idx;
 	req->bio = bio;
+#ifdef CONFIG_ZRAM_PACKED_WRITEBACK
+	req->pack = NULL;
+#endif
 
 	bio->bi_iter.bi_sector = blk_idx * (PAGE_SIZE >> 9);
 	__bio_add_page(bio, page, PAGE_SIZE, 0);
