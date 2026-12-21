@@ -19,6 +19,8 @@
 #include <linux/cred.h>
 #include <linux/oplus_ux.h>
 
+#include "hmbird_hints.h"
+
 #define OPLUS_SCHEDULER_PROC_DIR	"oplus_scheduler"
 #define OPLUS_SCHEDASSIST_PROC_DIR	"sched_assist"
 
@@ -96,7 +98,7 @@ static ssize_t proc_sched_assist_enabled_write(struct file *file, const char __u
 	if (err)
 		return err;
 
-	global_sched_assist_enabled = val;
+	WRITE_ONCE(global_sched_assist_enabled, val);
 	return count;
 }
 
@@ -752,7 +754,7 @@ static void oplus_ux_proc_create_sys(const char *name, umode_t mode,
 		proc_set_user(ent, KUIDT_INIT(ROOT_UID), KGIDT_INIT(SYSTEM_UID));
 }
 
-int oplus_ux_sysfs_init(void)
+int __init oplus_ux_sysfs_init(void)
 {
 	d_oplus_scheduler = proc_mkdir(OPLUS_SCHEDULER_PROC_DIR, NULL);
 	if (!d_oplus_scheduler) {
@@ -778,7 +780,7 @@ int oplus_ux_sysfs_init(void)
 	oplus_ux_proc_create_sys("sched_impt_task", 0660, d_sched_assist, &proc_sched_impt_task_fops);
 	oplus_ux_proc_create_sys("disable_setting", 0660, d_sched_assist, &proc_disable_setting_fops);
 
-	return 0;
+	return oplus_hmbird_hints_init(d_sched_assist);
 }
 
 void oplus_ux_sysfs_deinit(void)

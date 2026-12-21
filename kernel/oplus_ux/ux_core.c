@@ -524,7 +524,8 @@ static int __init oplus_ux_core_init(void)
 	register_trace_android_vh_exit_signal(oplus_ux_exit_signal_handler, NULL);
 
 	alloc_ots_for_existing_threads();
-	oplus_ux_sysfs_init();
+	if (oplus_ux_sysfs_init())
+		pr_warn("Some scheduler assist controls are unavailable\n");
 
 	pr_info("initialized successfully (KMI-safe, zero RVH hooks)\n");
 	return 0;

@@ -15,6 +15,7 @@
 #include <linux/uidgid.h>
 
 #include "android_profiles.h"
+#include "../oplus_ux/hmbird_hints.h"
 
 #define HB_LEVELS	10
 #define HB_NORMAL	5
@@ -261,6 +262,7 @@ EXPORT_SYMBOL_GPL(hmbird_cpu_util);
  */
 static void hb_enable_task(struct task_struct *p, struct scx_enable_args *args)
 {
+	oplus_ddl_stamp(p, 0);
 	p->scx->hb_demand = min_t(unsigned long, p->se.avg.util_avg, SCHED_CAPACITY_SCALE);
 	p->scx->hb_stamp = ktime_get_ns() >> 10;
 }
@@ -503,7 +505,23 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu_of(rq));
 	int level = hb_level(p);
 	u64 slice = HB_SLICE_NS;
+	unsigned int ddl = p->policy == SCHED_IDLE ? 0 : oplus_ddl_ms(p);
+	u64 expires = 0;
 
+	/*
+	 * A soft latency target can only tighten the default. Pick a queue
+	 * with a matching or shorter wait so that an earlier FIFO entry
+	 * with a long target cannot hide a time-sensitive task.
+	 */
+	if (unlikely(ddl)) {
+		u64 budget = (u64)ddl * NSEC_PER_MSEC;
+		unsigned int fps = hb_current_fps();
+
+		while (level > 1 && hb_latency_ms[level] * 120 > ddl * fps)
+			level--;
+		expires = ktime_get_ns() + budget;
+	}
+	oplus_ddl_stamp(p, expires);
 	if (level >= HB_NORMAL) {
 		/* Bound the advantage of a positive nice weight, as in SCX. */
 		slice = clamp_t(u64, (u64)p->scx->weight * HB_SLICE_NS / 50,
@@ -520,6 +538,8 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 
 	/* FIFO ordering per level. Stamp a soft deadline for starvation rescue. */
 	p->scx->dsq_vtime = ktime_get_ns() + hb_deadline(level);
+	if (expires && time_before64(expires, p->scx->dsq_vtime))
+		p->scx->dsq_vtime = expires;
 	scx_bpf_dispatch(p, HB_BASE_ID + level, slice, flags);
 	if (level < HB_NORMAL && (flags & SCX_ENQ_WAKEUP) &&
 	    rq->curr->sched_class == &ext_sched_class &&
@@ -616,6 +636,10 @@ static void hb_running(struct task_struct *p)
 {
 #ifdef CONFIG_SCHED_HRTICK
 	struct rq *rq = task_rq(p);
+#endif
+
+	oplus_ddl_running(p);
+#ifdef CONFIG_SCHED_HRTICK
 
 	/* One-shot expiry only when there is actual competition for this CPU. */
 	if (READ_ONCE(hb_tick) && rq->nr_running > 1 && hrtick_enabled(rq) &&

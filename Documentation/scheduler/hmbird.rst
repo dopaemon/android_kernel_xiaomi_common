@@ -211,6 +211,36 @@ hmbird_stats
     picks counter records successful idle selections made from that CPU.
     Counts restart on enable.
 
+Oplus scheduler assist hints
+----------------------------
+
+With CONFIG_OPLUS_FEATURE_SCHED_ASSIST and CONFIG_SCHED_HMBIRD, privileged
+controls under /proc/oplus_scheduler/sched_assist accept optional hints.
+They apply to tasks dispatched by HMBIRD. The normal scheduler, real-time
+policies, SCHED_IDLE and external sched_ext policies keep their own rules.
+Writes and setters require CAP_SYS_ADMIN. The Oplus sched_assist_enabled
+switch must also be active.
+
+ddl_task
+    Write "p TID MS" to set a thread's soft queue wait target in milliseconds
+    (1 through 5000) or 0 to clear. Write "r TID" to select a thread for
+    subsequent reads. "r 0" clears the global selector. A PID reference
+    prevents the selection from following a reused thread ID. An exited
+    target gives an empty read. A new thread starts with no target.
+
+    The Oplus ioctl command family 0xdd uses _IOW commands 0 (one thread)
+    and 1 (all current threads of the process), with an aligned 16-byte
+    request containing a signed 32-bit TID and a 64-bit millisecond value
+    at offset 8. This is a snapshot of existing threads with UX state.
+    Changes take effect on the next enqueue. Queue aging can become more
+    urgent, never less. No service time is reserved.
+
+sched_ddl_enabled and ddl_sinfo
+    The switch defaults to 1. Set it to 0 to ignore all per-thread targets.
+    Read ddl_sinfo for the selected thread's cumulative count of dispatches
+    later than its requested interval. Reading does not clear the count.
+    The counter follows the lifetime of the thread.
+
 Scheduling and testing
 ----------------------
 

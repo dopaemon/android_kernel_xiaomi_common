@@ -146,6 +146,13 @@ struct oplus_task_struct {
 	bool binder_async_ux_sts;
 	int binder_thread_mode;
 	struct binder_node *binder_thread_node;
+
+#ifdef CONFIG_SCHED_HMBIRD
+	/* In the tail padding of the 64-bit Oplus task extension. */
+	u64 ddl_end;
+	u64 ddl_misses;
+	u16 ddl_ms;
+#endif
 } ____cacheline_aligned;
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
