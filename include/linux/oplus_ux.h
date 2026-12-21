@@ -160,9 +160,7 @@ struct oplus_task_struct {
 extern int global_debug_enabled;
 extern int global_sched_assist_enabled;
 extern int global_sched_assist_scene;
-extern pid_t save_audio_tgid;
-extern pid_t save_top_app_tgid;
-extern unsigned int top_app_type;
+bool oplus_saved_top_task(struct task_struct *p);
 
 static inline bool test_task_is_fair(struct task_struct *task)
 {

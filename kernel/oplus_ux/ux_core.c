@@ -72,9 +72,7 @@ bool im_mali(const char *comm)
 
 enum android_profile oplus_task_profile(struct task_struct *p)
 {
-	pid_t tgid = READ_ONCE(save_top_app_tgid);
-
-	if (p && tgid > 0 && p->tgid == tgid)
+	if (p && oplus_saved_top_task(p))
 		return AP_TOP_APP;
 	return android_task_profile(p);
 }

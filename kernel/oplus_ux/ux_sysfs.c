@@ -9,6 +9,8 @@
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/sched/task.h>
+#include <linux/sched/signal.h>
+#include <linux/pid.h>
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/seq_file.h>
@@ -39,9 +41,10 @@ enum {
 int global_debug_enabled;
 int global_sched_assist_enabled = 1;
 int global_sched_assist_scene;
-pid_t save_audio_tgid;
-pid_t save_top_app_tgid;
-unsigned int top_app_type;
+static DEFINE_MUTEX(impt_lock);
+static struct pid __rcu *top_app;
+static struct pid *audio_app;
+static bool top_is_launcher;
 
 static int disable_setting;
 static pid_t global_ux_task_pid = -1;
@@ -607,51 +610,83 @@ static ssize_t proc_im_flag_app_read(struct file *file, char __user *buf,
 	return do_im_flag_read(buf, count, ppos, true);
 }
 
+bool oplus_saved_top_task(struct task_struct *p)
+{
+	struct pid *top;
+
+	/* Only compare identities. A task holds its TGID throughout its life. */
+	top = rcu_access_pointer(top_app);
+	return top && top == task_tgid(p);
+}
+
 static ssize_t proc_sched_impt_task_write(struct file *file, const char __user *buf,
 					  size_t count, loff_t *ppos)
 {
-	char temp_buf[32] = {0};
-	char *temp_str, *token;
-	char in_str[2][16] = {"", ""};
-	int cnt = 0, err, pid;
-	static DEFINE_MUTEX(impt_thd_mutex);
+	struct pid *target = NULL, *old;
+	char text[32], *name, *value;
+	bool audio, launcher;
+	int tgid;
 
-	if (count > sizeof(temp_buf) - 1)
+	if (!count || count >= sizeof(text))
 		return -EINVAL;
-	if (copy_from_user(temp_buf, buf, count))
+	if (copy_from_user(text, buf, count))
 		return -EFAULT;
-
-	temp_str = strstrip(temp_buf);
-	while ((token = strsep(&temp_str, " ")) && *token && cnt < 2) {
-		strscpy(in_str[cnt], token, sizeof(in_str[cnt]));
-		cnt++;
-	}
-
-	if (cnt != 2)
+	if (memchr(text, '\0', count))
+		return -EINVAL;
+	text[count] = '\0';
+	value = strim(text);
+	name = strsep(&value, " \t");
+	if (!value || kstrtoint(skip_spaces(value), 10, &tgid) ||
+	    tgid < 0 || tgid >= PID_MAX_LIMIT)
 		return -EINVAL;
 
-	err = kstrtoint(strstrip(in_str[1]), 10, &pid);
-	if (err || pid < 0 || pid > PID_MAX_DEFAULT)
+	audio = !strcmp(name, "au");
+	launcher = !strcmp(name, "fgLauncher");
+	if (!audio && !launcher && strcmp(name, "fg"))
 		return -EINVAL;
 
-	mutex_lock(&impt_thd_mutex);
-	if (!strncmp(in_str[0], "fg", 2)) {
-		WRITE_ONCE(save_top_app_tgid, pid);
-		top_app_type = !strncmp(in_str[0], "fgLauncher", 10) ? 1 : 0;
-	} else if (!strncmp(in_str[0], "au", 2)) {
-		save_audio_tgid = pid;
-	}
-	mutex_unlock(&impt_thd_mutex);
+	if (tgid) {
+		struct task_struct *p;
 
+		guard(rcu)();
+		p = find_task_by_vpid(tgid);
+		if (!p || !pid_alive(p))
+			return -ESRCH;
+		if (!thread_group_leader(p) || (p->flags & PF_KTHREAD))
+			return -EINVAL;
+		target = get_pid(task_tgid(p));
+	}
+
+	guard(mutex)(&impt_lock);
+	if (audio) {
+		old = audio_app;
+		audio_app = target;
+	} else {
+		old = rcu_replace_pointer(top_app, target, lockdep_is_held(&impt_lock));
+		top_is_launcher = launcher && target;
+	}
+	put_pid(old);
 	return count;
+}
+
+static pid_t active_tgid(struct pid *pid)
+{
+	guard(rcu)();
+	return pid_task(pid, PIDTYPE_TGID) ? pid_vnr(pid) : 0;
 }
 
 static ssize_t proc_sched_impt_task_read(struct file *file, char __user *buf,
 					 size_t count, loff_t *ppos)
 {
 	char buffer[64];
-	int len = scnprintf(buffer, sizeof(buffer), "top(%d %u) au(%d)\n",
-			    save_top_app_tgid, top_app_type, save_audio_tgid);
+	pid_t top;
+	int len;
+
+	mutex_lock(&impt_lock);
+	top = active_tgid(rcu_dereference_protected(top_app, lockdep_is_held(&impt_lock)));
+	len = scnprintf(buffer, sizeof(buffer), "top(%d %u) au(%d)\n",
+			top, top && top_is_launcher, active_tgid(audio_app));
+	mutex_unlock(&impt_lock);
 
 	return simple_read_from_buffer(buf, count, ppos, buffer, len);
 }
