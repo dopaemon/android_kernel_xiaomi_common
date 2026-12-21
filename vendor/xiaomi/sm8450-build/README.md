@@ -4,7 +4,10 @@ This platform builds Xiaomi SM8450, SM8475 and SM7475 with kernel 6.6.
 Supported build targets are cupid, diting, marble, mayfly, mondrian, thor,
 unicorn, zeus and zizhan. Ziyi/SM7450 is not enabled.
 
-On an existing LineageOS Xiaomi SM8450 checkout, install
+For this standalone kernel on Xiaomi 12S, see the
+[Mayfly checkout](#standalone-mayfly-checkout) below.
+
+For the original split projects on a LineageOS Xiaomi SM8450 checkout, install
 `sm8450-manifest.xml` as `.repo/local_manifests/xiaomi_sm8450_6.6.xml`.
 It selects the kernel, device, vendor, display and audio branches required
 by this platform. Remove duplicate project declarations from other local
@@ -31,6 +34,41 @@ python3 kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-devicetrees/tools/valida
 The validator checks bindings consumed by the drivers and supports optional
 firmware and working-device baselines. It does not replace hardware testing
 or full dt-schema validation.
+
+## Standalone Mayfly checkout
+
+Use [mayfly-standalone.xml](mayfly-standalone.xml) in a clean LineageOS
+24.0 workspace. Select only one SM8450 manifest. This one links the kernel,
+device trees, external modules and Bazel rules from one Rebase-6.6 tree.
+Avoid installing it over existing split project directories. Check any
+pending local changes before switching workspaces.
+
+From the Android root, with `src` set to this kernel checkout
+
+```sh
+mkdir -p .repo/local_manifests
+cp "$src/vendor/xiaomi/sm8450-build/mayfly-standalone.xml" .repo/local_manifests/
+repo sync -c
+kernel="$PWD/kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel"
+git -C "$kernel" log -1 --oneline
+```
+
+A sync selects the published branch. To use a local revision before it
+has been published, fetch the signed kernel bundle from its absolute path
+and create a local branch in the synced kernel project.
+
+```sh
+git -C "$kernel" fetch "$bundle" HEAD
+git -C "$kernel" verify-commit FETCH_HEAD
+git -C "$kernel" switch -c mayfly-local FETCH_HEAD
+```
+
+The bundle requires its base commit to be present. Verify the signature
+with the corresponding trusted public key. Check the branch again after
+subsequent repo sync operations. The stock [board patch](mayfly-board.patch)
+selects only `cape.dtb` and `mayfly-sm8475-pm8008-overlay.dtbo` for this
+layout, even with automatic game hints disabled. The stock panel and GPU
+do not require a variant overlay.
 
 ## Mayfly kernel features
 
@@ -72,20 +110,21 @@ The [QTI power patch](qti-power-modes.patch) targets
 `LineageOS/android_vendor_qcom_opensource_power` at
 `a6984e1ec7774cbd1956346b1f74d8b578138729`. It makes the AIDL support
 mask include the GAME and GAME_LOADING modes provided by the Mayfly
-extension. Apply each patch in its own repository. Point `kernel` at this fork's
-checkout, including the matching HMBIRD changes, in the platform workspace.
-The manifest above points at upstream projects by default. A fresh sync
-of that manifest alone will not include local commits.
+extension. Apply the device and board patches in the Mayfly project.
+Apply the Power HAL patch in the QTI project. Keep the matching standalone
+kernel checked out in the platform workspace.
 
 From the LineageOS root with both repositories clean and Git signing configured
 
 ```sh
 kernel="$PWD/kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel"
 patch="$kernel/vendor/xiaomi/sm8450-build/mayfly-power.patch"
+board="$kernel/vendor/xiaomi/sm8450-build/mayfly-board.patch"
 power="$kernel/vendor/xiaomi/sm8450-build/qti-power-modes.patch"
 git -C device/xiaomi/mayfly apply --check "$patch"
+git -C device/xiaomi/mayfly apply --check "$board"
 git -C vendor/qcom/opensource/power apply --check "$power"
-git -C device/xiaomi/mayfly am -S -s "$patch"
+git -C device/xiaomi/mayfly am -S -s "$patch" "$board"
 git -C vendor/qcom/opensource/power am -S -s "$power"
 export TARGET_MAYFLY_HMBIRD=true
 source build/envsetup.sh

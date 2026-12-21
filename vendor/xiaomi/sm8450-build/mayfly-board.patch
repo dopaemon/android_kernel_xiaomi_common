@@ -1,0 +1,32 @@
+From 909d653ced83d3fc0c1b47674b606474e70b5c2d Mon Sep 17 00:00:00 2001
+From: dopaemon <polarisdp@gmail.com>
+Date: Mon, 21 Dec 2026 10:32:17 +0700
+Subject: [PATCH] mayfly: select the stock Cape and Mayfly trees in standalone
+ ROM builds
+
+Match the device tree filenames used by the standalone kernel. Avoid
+packing optional panel and GPU variants with the same board selectors.
+Keep the original selection with the separate upstream repositories.
+Exercise both layouts with and without HMBIRD support.
+
+Signed-off-by: dopaemon <polarisdp@gmail.com>
+---
+ BoardConfig.mk | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index c78ba02..5c12b44 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -13,4 +13,11 @@ VENDOR_SECURITY_PATCH := 2026-02-01
+ include device/xiaomi/sm8450-common/BoardConfigCommon.mk
+
++# The standalone distribution also contains optional GPU and panel variants.
++# Select only stock board data when building the Mayfly ROM from that tree.
++ifneq ($(wildcard kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel/vendor/xiaomi/sm8450-build/BUILD.bazel),)
++TARGET_DTB_LIST_WILDCARD := cape
++TARGET_DTBO_LIST_WILDCARD := mayfly-sm8475-pm8008-overlay
++endif
++
+ # Audio
+ AUDIO_FEATURE_ENABLED_ULTRASOUND_PROXIMITY := true
