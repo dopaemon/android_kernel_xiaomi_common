@@ -7,6 +7,7 @@
  */
 
 #include <linux/sched/hmbird.h>
+#include <linux/sched/thermal_apps.h>
 #include <trace/hooks/sched.h>
 
 #define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
@@ -229,18 +230,21 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	return cpufreq_driver_resolve_freq(policy, freq);
 }
 
-static void sugov_get_util(struct sugov_cpu *sg_cpu)
+static bool sugov_get_util(struct sugov_cpu *sg_cpu)
 {
 	unsigned long util = cpu_util_cfs_boost(sg_cpu->cpu);
 	struct rq *rq = cpu_rq(sg_cpu->cpu);
+	unsigned long demand;
 
 #ifdef CONFIG_SCHED_HMBIRD
 	if (scx_enabled())
 		util = max(util, hmbird_cpu_util(sg_cpu->cpu));
 #endif
+	demand = thermal_apps_util(sg_cpu->cpu, util);
 	sg_cpu->bw_dl = cpu_bw_dl(rq);
-	sg_cpu->util = effective_cpu_util(sg_cpu->cpu, util,
+	sg_cpu->util = effective_cpu_util(sg_cpu->cpu, demand,
 					  FREQUENCY_UTIL, NULL);
+	return demand < util;
 }
 
 /**
@@ -398,7 +402,7 @@ static inline void ignore_dl_rate_limit(struct sugov_cpu *sg_cpu)
 
 static inline bool sugov_update_single_common(struct sugov_cpu *sg_cpu,
 					      u64 time, unsigned long max_cap,
-					      unsigned int flags)
+					      unsigned int flags, bool *limited)
 {
 	sugov_iowait_boost(sg_cpu, time, flags);
 	sg_cpu->last_update = time;
@@ -408,7 +412,7 @@ static inline bool sugov_update_single_common(struct sugov_cpu *sg_cpu,
 	if (!sugov_should_update_freq(sg_cpu->sg_policy, time))
 		return false;
 
-	sugov_get_util(sg_cpu);
+	*limited = sugov_get_util(sg_cpu);
 	sugov_iowait_apply(sg_cpu, time, max_cap);
 
 	return true;
@@ -422,10 +426,11 @@ static void sugov_update_single_freq(struct update_util_data *hook, u64 time,
 	unsigned int cached_freq = sg_policy->cached_raw_freq;
 	unsigned long max_cap;
 	unsigned int next_f;
+	bool limited;
 
 	max_cap = arch_scale_cpu_capacity(sg_cpu->cpu);
 
-	if (!sugov_update_single_common(sg_cpu, time, max_cap, flags))
+	if (!sugov_update_single_common(sg_cpu, time, max_cap, flags, &limited))
 		return;
 
 	next_f = get_next_freq(sg_policy, sg_cpu->util, max_cap);
@@ -433,9 +438,9 @@ static void sugov_update_single_freq(struct update_util_data *hook, u64 time,
 	 * Do not reduce the frequency if the CPU has not been idle
 	 * recently, as the reduction is likely to be premature then.
 	 *
-	 * Except when the rq is capped by uclamp_max.
+	 * Respect an explicit app demand limit just like uclamp_max.
 	 */
-	if (!uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)) &&
+	if (!limited && !uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)) &&
 	    sugov_cpu_is_busy(sg_cpu) && next_f < sg_policy->next_freq &&
 	    !sg_policy->need_freq_update) {
 		next_f = sg_policy->next_freq;
@@ -467,6 +472,7 @@ static void sugov_update_single_perf(struct update_util_data *hook, u64 time,
 	struct sugov_cpu *sg_cpu = container_of(hook, struct sugov_cpu, update_util);
 	unsigned long prev_util = sg_cpu->util;
 	unsigned long max_cap;
+	bool limited;
 
 	/*
 	 * Fall back to the "frequency" path if frequency invariance is not
@@ -480,16 +486,16 @@ static void sugov_update_single_perf(struct update_util_data *hook, u64 time,
 
 	max_cap = arch_scale_cpu_capacity(sg_cpu->cpu);
 
-	if (!sugov_update_single_common(sg_cpu, time, max_cap, flags))
+	if (!sugov_update_single_common(sg_cpu, time, max_cap, flags, &limited))
 		return;
 
 	/*
 	 * Do not reduce the target performance level if the CPU has not been
 	 * idle recently, as the reduction is likely to be premature then.
 	 *
-	 * Except when the rq is capped by uclamp_max.
+	 * Respect an explicit app demand limit just like uclamp_max.
 	 */
-	if (!uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)) &&
+	if (!limited && !uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)) &&
 	    sugov_cpu_is_busy(sg_cpu) && sg_cpu->util < prev_util)
 		sg_cpu->util = prev_util;
 

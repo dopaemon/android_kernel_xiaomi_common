@@ -37,6 +37,7 @@
 #include <linux/sched/nohz.h>
 #include <linux/sched/rseq_api.h>
 #include <linux/sched/rt.h>
+#include <linux/sched/thermal_apps.h>
 
 #include <linux/blkdev.h>
 #include <linux/context_tracking.h>
@@ -2614,6 +2615,13 @@ static inline bool is_cpu_allowed(struct task_struct *p, int cpu)
 	return cpu_online(cpu);
 }
 
+#ifdef CONFIG_SCHED_THERMAL_APPS
+bool thermal_apps_cpu_allowed(struct task_struct *p, int cpu)
+{
+	return is_cpu_allowed(p, cpu);
+}
+#endif
+
 #ifdef CONFIG_SCHED_HMBIRD
 /* Apply the same affinity, hotplug and vendor restrictions to SCX pulls. */
 bool hmbird_cpu_allowed(struct task_struct *p, int cpu)
@@ -3784,10 +3792,17 @@ int select_task_rq(struct task_struct *p, int cpu, int wake_flags)
 {
 	lockdep_assert_held(&p->pi_lock);
 
-	if (p->nr_cpus_allowed > 1 && !is_migration_disabled(p))
+	if (p->nr_cpus_allowed > 1 && !is_migration_disabled(p)) {
 		cpu = p->sched_class->select_task_rq(p, cpu, wake_flags);
-	else
+#ifdef CONFIG_SCHED_THERMAL_APPS
+		if (static_branch_unlikely(&thermal_apps_enabled) &&
+		    p->sched_class == &fair_sched_class &&
+		    !(wake_flags & (WF_CURRENT_CPU | WF_EXEC)))
+			cpu = thermal_apps_pick_cpu(p, cpu, NULL);
+#endif
+	} else {
 		cpu = cpumask_any(p->cpus_ptr);
+	}
 
 	/*
 	 * In order not to call set_task_cpu() on a blocking task we need

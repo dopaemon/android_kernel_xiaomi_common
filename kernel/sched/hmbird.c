@@ -11,6 +11,7 @@
 #include <linux/pid.h>
 #include <linux/proc_fs.h>
 #include <linux/sched/hmbird.h>
+#include <linux/sched/thermal_apps.h>
 #include <linux/seq_file.h>
 #include <linux/uidgid.h>
 
@@ -504,6 +505,13 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 		best_cap = cap;
 		best_penalty = penalty;
 	}
+#ifdef CONFIG_SCHED_THERMAL_APPS
+	/* Keep explicit pipeline hints and non-periodic prime isolation. */
+	if (static_branch_unlikely(&thermal_apps_enabled) && best >= 0 &&
+	    best != preferred && !(wake_flags & (WF_EXEC | WF_CURRENT_CPU)) &&
+	    (level < HB_NORMAL || !READ_ONCE(hb_isolate)))
+		best = thermal_apps_pick_cpu(p, best, idle_masks.cpu);
+#endif
 	if (best >= 0 && test_and_clear_cpu_idle(best)) {
 		this_cpu_inc(hb_cpus.selections);
 		p->scx->flags |= SCX_TASK_ENQ_LOCAL;

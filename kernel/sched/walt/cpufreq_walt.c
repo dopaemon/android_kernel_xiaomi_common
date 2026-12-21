@@ -13,6 +13,7 @@
 #include <linux/cpufreq_health.h>
 #include <linux/kthread.h>
 #include <linux/sched/hmbird.h>
+#include <linux/sched/thermal_apps.h>
 #include <trace/events/power.h>
 
 #include "walt.h"
@@ -611,6 +612,7 @@ static unsigned int waltgov_next_freq_shared(struct waltgov_cpu *wg_cpu, u64 tim
 			j_nl = mult_frac(j_nl, boost + 100, 100);
 		}
 
+		j_util = thermal_apps_util(j, j_util);
 		if (j_util > util) {
 			util = j_util;
 			wg_policy->driving_cpu = j;

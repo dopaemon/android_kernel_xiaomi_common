@@ -25,6 +25,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_qos.h>
+#include <linux/sched/thermal_apps.h>
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
@@ -1421,6 +1422,7 @@ static void cpufreq_policy_free(struct cpufreq_policy *policy)
 
 	/* Cancel any pending policy->update work before freeing the policy. */
 	cancel_work_sync(&policy->update);
+	thermal_apps_set_limit(policy->related_cpus, 0, 0);
 
 	if (policy->max_freq_req) {
 		/*
@@ -2786,6 +2788,7 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 	policy->max = new_data.max;
 	policy->min = __resolve_freq(policy, policy->min, CPUFREQ_RELATION_L, NULL);
 	policy->max = __resolve_freq(policy, policy->max, CPUFREQ_RELATION_H, NULL);
+	thermal_apps_set_limit(policy->related_cpus, policy->max, policy->cpuinfo.max_freq);
 	if (policy->min != old_min || policy->max != old_max) {
 		policy->update_limits = true;
 		cpufreq_stats_record_limits(policy);

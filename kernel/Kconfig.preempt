@@ -167,4 +167,16 @@ config SCHED_HMBIRD
 	  at runtime through /proc/hmbird_sched/scx_enable. The default
 	  scheduler and external BPF policies remain available.
 
+config SCHED_THERMAL_APPS
+	bool "Android per-package CPU thermal placement"
+	depends on ARM64 && SMP && SCHED_THERMAL_PRESSURE && UCLAMP_TASK
+	select FSNOTIFY
+	help
+	  Allow an administrator to register Android packages through
+	  /dev/thermal_apps. When a CPU is capped, prefer an allowed idle
+	  CPU with spare capacity. Optionally reduce the CPU utilization
+	  passed to schedutil or WALT under thermal pressure for selected
+	  app UIDs. All device thermal and frequency limits remain in effect.
+	  The list is empty at boot.
+
 source "kernel/oplus_ux/Kconfig"

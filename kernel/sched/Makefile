@@ -33,6 +33,7 @@ obj-y += fair.o
 obj-y += build_policy.o
 obj-y += build_utility.o
 obj-$(CONFIG_SCHED_BORE) += bore.o
+obj-$(CONFIG_SCHED_THERMAL_APPS) += thermal_apps.o
 obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
 obj-$(CONFIG_SCHED_WALT) += walt/
 ifneq ($(filter y,$(CONFIG_SCHED_HMBIRD) $(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)),)
