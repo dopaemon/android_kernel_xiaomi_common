@@ -37,6 +37,27 @@ or full dt-schema validation.
 The [Mayfly feature notes](mayfly.md) cover the scheduler, memory and storage
 options, Xiaomi device interfaces and differences from the SM8750 platform.
 
+### Validate a Mayfly distribution
+
+From the kernel checkout, run this before packing the flat output of
+`//vendor/xiaomi/sm8450-build:sm8450_dist` into ROM partitions.
+
+```sh
+python3 vendor/xiaomi/sm8450-build/check-mayfly.py /path/to/sm8450_dist
+```
+
+The script uses Python 3 and its standard library. By default it reads the
+module lists in `vendor/xiaomi/sm8450-common`. Use
+`--lists /path/to/device/xiaomi/sm8450-common` for a separate device checkout.
+
+The checks cover the configuration embedded in the uncompressed Image,
+the Cape and Mayfly identifiers, ARM64 module versions and symbol CRCs,
+the HMBIRD links in WALT and the panel notifier, and the dependencies of
+the boot, recovery and system module sets. Keep all non-system modules in
+vendor_dlkm. The vendor load list alone omits implicit dependencies.
+Use the device tree validator above to apply the overlays. This check cannot
+verify firmware compatibility, module signatures or boot on a physical device.
+
 ## LineageOS game hints on Mayfly
 
 The kernel boots with HMBIRD inactive. The manual session controller works
