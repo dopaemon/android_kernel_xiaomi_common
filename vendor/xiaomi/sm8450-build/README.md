@@ -68,18 +68,25 @@ the required privileges and recovery controls.
 For automatic game hints, the companion [device patch](mayfly-power.patch)
 targets `cupid-development/android_device_xiaomi_mayfly` at
 `7428d6999fbc9298c6f6b8ba58efbbb89d7764b4` on `lineage-24.0-6.6`.
-Apply it only in the device repository. Point `kernel` at this fork's
+The [QTI power patch](qti-power-modes.patch) targets
+`LineageOS/android_vendor_qcom_opensource_power` at
+`a6984e1ec7774cbd1956346b1f74d8b578138729`. It makes the AIDL support
+mask include the GAME and GAME_LOADING modes provided by the Mayfly
+extension. Apply each patch in its own repository. Point `kernel` at this fork's
 checkout, including the matching HMBIRD changes, in the platform workspace.
 The manifest above points at upstream projects by default. A fresh sync
 of that manifest alone will not include local commits.
 
-From the LineageOS root on a clean device checkout, with Git signing configured
+From the LineageOS root with both repositories clean and Git signing configured
 
 ```sh
 kernel="$PWD/kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel"
 patch="$kernel/vendor/xiaomi/sm8450-build/mayfly-power.patch"
+power="$kernel/vendor/xiaomi/sm8450-build/qti-power-modes.patch"
 git -C device/xiaomi/mayfly apply --check "$patch"
+git -C vendor/qcom/opensource/power apply --check "$power"
 git -C device/xiaomi/mayfly am -S -s "$patch"
+git -C vendor/qcom/opensource/power am -S -s "$power"
 export TARGET_MAYFLY_HMBIRD=true
 source build/envsetup.sh
 breakfast mayfly
@@ -89,8 +96,7 @@ m bacon
 The flag selects the QTI Power HAL mode extension, init rules and vendor
 policy together. Leave it unset when building for the stock kernel or a
 different device. Keep the same value through product selection and build.
-Integration targets `LineageOS/android_vendor_qcom_opensource_power` at
-`a6984e1ec7774cbd1956346b1f74d8b578138729`. Only one
+Without a mode extension the QTI patch preserves the original mask. Only one
 `qtipower.mode_ext_lib` can be selected at a time.
 
 The HAL forwards GAME and GAME_LOADING through a nonpersistent vendor

@@ -1,0 +1,41 @@
+From a20277536c6933839123bc56cb36540f6d58afa1 Mon Sep 17 00:00:00 2001
+From: dopaemon <polarisdp@gmail.com>
+Date: Mon, 21 Dec 2026 10:25:25 +0700
+Subject: [PATCH] power: include device mode extension capabilities in
+ SupportInfo
+
+Honor device overrides of isModeSupported when reporting the AIDL
+mode mask. In particular, a Mayfly extension providing GAME and
+GAME_LOADING must be visible to clients that query getSupportInfo.
+
+Apply overrides to the response copy and preserve the default mask
+when no extension is selected. Tested default, additive and disabling
+extensions with 3000 concurrent queries per configuration.
+
+Signed-off-by: dopaemon <polarisdp@gmail.com>
+diff --git a/Power.cpp b/Power.cpp
+index be9a1f6..b1acf42 100644
+--- a/Power.cpp
++++ b/Power.cpp
+@@ -344,4 +344,21 @@ ndk::ScopedAStatus Power::getSupportInfo(SupportInfo* _aidl_return) {
+     // Copy the support object into the binder
+     *_aidl_return = supportInfo;
++#ifdef MODE_EXT
++    // The device extension must report the same modes through both AIDL queries.
++    // Modify the caller's copy so concurrent requests never share a writable mask.
++    static_assert(enum_size<Mode>() <= 64);
++    for (Mode mode : ndk::enum_range<Mode>()) {
++        bool supported = false;
++        if (!isDeviceSpecificModeSupported(mode, &supported)) {
++            continue;
++        }
++        const auto bit = uint64_t{1} << static_cast<uint32_t>(mode);
++        if (supported) {
++            _aidl_return->modes |= bit;
++        } else {
++            _aidl_return->modes &= ~bit;
++        }
++    }
++#endif
+     return ndk::ScopedAStatus::ok();
+ }
