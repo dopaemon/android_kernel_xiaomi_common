@@ -75,6 +75,7 @@ struct hb_cpu {
 	u64 queued[HB_LEVELS];
 	u64 served[HB_LEVELS];
 	u64 local;
+	u64 wakeups;
 	u64 rescue;
 	u64 ticks;
 };
@@ -516,6 +517,20 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	u64 slice = HB_SLICE_NS;
 	unsigned int ddl = p->policy == SCHED_IDLE ? 0 : oplus_ddl_ms(p);
 	u64 expires = 0;
+
+	/*
+	 * An unclassified periodic client or foreground worker can share a
+	 * CPU with several compute-bound tasks. Give a light sleeper one
+	 * short turn before placing it back at its normal level. Require a
+	 * real sleep so a fork, yield or slice refill cannot earn this turn.
+	 */
+	if ((flags & SCX_ENQ_WAKEUP) && (p->scx->flags & SCX_TASK_DEQD_FOR_SLEEP) &&
+	    !(flags & SCX_ENQ_LOCAL) && (level == HB_NORMAL || level == 8) &&
+	    p->policy == SCHED_NORMAL && p->static_prio <= DEFAULT_PRIO &&
+	    hb_task_demand(p) < SCHED_CAPACITY_SCALE / 8) {
+		hc->wakeups++;
+		level = HB_NORMAL - 1;
+	}
 
 	/*
 	 * A soft latency target can only tighten the default. Pick a queue
@@ -1269,7 +1284,7 @@ static int hb_clusters_show(struct seq_file *m, void *unused)
 static int hb_stats_show(struct seq_file *m, void *unused)
 {
 	u64 queued[HB_LEVELS] = {}, served[HB_LEVELS] = {};
-	u64 local = 0, rescue = 0, ticks = 0;
+	u64 local = 0, rescue = 0, ticks = 0, wakeups = 0;
 	int cpu, i;
 
 	/* Use the same order as control writes. Dispatch takes neither mutex. */
@@ -1300,6 +1315,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 			served[i] += READ_ONCE(hc->served[i]);
 		}
 		local += READ_ONCE(hc->local);
+		wakeups += READ_ONCE(hc->wakeups);
 		rescue += READ_ONCE(hc->rescue);
 		ticks += READ_ONCE(hc->ticks);
 		seq_printf(m, "cpu %d capacity %lu util %lu online %u pressure %u picks %llu\n",
@@ -1320,6 +1336,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 			seq_printf(m, "saved_governor %d %s\n",
 				   cpu, per_cpu(hb_governors, cpu).name);
 	}
+	seq_printf(m, "light_wakeups %llu\n", wakeups);
 	seq_printf(m, "local %llu\nrescue %llu\nhrtick %llu\n", local, rescue, ticks);
 	for (i = 0; i < HB_LEVELS; i++)
 		seq_printf(m, "level %d target_ns %llu queued %llu served %llu\n",

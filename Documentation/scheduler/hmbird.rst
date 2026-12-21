@@ -206,7 +206,9 @@ hmbird_stats
     Read the mode, effective FPS, last SCX exit kind, heartbeat timeout,
     per-CPU capacity and recent utilization. For each level, queued counts
     all enqueue decisions and served counts shared-queue dispatches.
-    Local dispatches are reported separately. Per-CPU pressure bits 0 to
+    Local dispatches are reported separately. The light_wakeups counter
+    reports short turns granted to eligible sleeping tasks. Per-CPU
+    pressure bits 0 to
     3 represent full, partial, partial little and isolation pressure. The
     picks counter records successful idle selections made from that CPU.
     Counts restart on enable.
@@ -281,6 +283,13 @@ Levels 0 to 4 serve display, game, top-app, audio, UX and explicit SCX work. Lev
 work. Per-level FIFO queues use frame-scaled aging targets. A four-dispatch
 burst limit makes room for eligible non-periodic work. Targets are soft
 scheduling preferences, with no real-time latency guarantee.
+
+A normal foreground (level 5) or unclassified (level 8) task with a
+non-positive nice value and less than one eighth of full-scale demand
+can take one short turn at level 4 after sleeping. This avoids a full
+rotation behind compute-bound peers on a busy CPU. The next slice refill
+uses its ordinary level. A yield, fork or idle CPU selection cannot request
+that turn. Background and restricted profiles remain at level 9.
 
 The selftest requires CONFIG_SCHED_DEBUG and a free sched_ext instance.
 Run it only on an isolated test system, since it changes the system policy::
