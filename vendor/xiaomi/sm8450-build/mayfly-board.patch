@@ -1,8 +1,8 @@
 From 909d653ced83d3fc0c1b47674b606474e70b5c2d Mon Sep 17 00:00:00 2001
 From: dopaemon <polarisdp@gmail.com>
 Date: Mon, 21 Dec 2026 10:32:17 +0700
-Subject: [PATCH] mayfly: select the stock Cape and Mayfly trees in standalone
- ROM builds
+Subject: [PATCH 1/2] mayfly: select the stock Cape and Mayfly trees in
+ standalone ROM builds
 
 Match the device tree filenames used by the standalone kernel. Avoid
 packing optional panel and GPU variants with the same board selectors.
@@ -18,8 +18,7 @@ diff --git a/BoardConfig.mk b/BoardConfig.mk
 index c78ba02..5c12b44 100644
 --- a/BoardConfig.mk
 +++ b/BoardConfig.mk
-@@ -13,4 +13,11 @@ VENDOR_SECURITY_PATCH := 2026-02-01
- include device/xiaomi/sm8450-common/BoardConfigCommon.mk
+@@ -14,2 +14,9 @@ include device/xiaomi/sm8450-common/BoardConfigCommon.mk
 
 +# The standalone distribution also contains optional GPU and panel variants.
 +# Select only stock board data when building the Mayfly ROM from that tree.
@@ -29,4 +28,33 @@ index c78ba02..5c12b44 100644
 +endif
 +
  # Audio
- AUDIO_FEATURE_ENABLED_ULTRASOUND_PROXIMITY := true
+
+From 93284f86a45a800b42218c7da0e54e0e28f3d0fb Mon Sep 17 00:00:00 2001
+From: dopaemon <polarisdp@gmail.com>
+Date: Mon, 21 Dec 2026 10:59:10 +0700
+Subject: [PATCH 2/2] mayfly: identify the linked source paths to Kleaf
+ stamping
+
+The LineageOS manifest generator walks actual projects. Pass linked
+Kleaf package paths as extra Git projects so their modules resolve
+the same source revision as the kernel. Preserve the audio product
+flag and leave split-project checkouts untouched.
+
+Signed-off-by: dopaemon <polarisdp@gmail.com>
+---
+ BoardConfig.mk | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 5c12b44..e275f37 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -19,2 +19,8 @@ TARGET_DTB_LIST_WILDCARD := cape
+ TARGET_DTBO_LIST_WILDCARD := mayfly-sm8475-pm8008-overlay
++# repo project.list omits linkfile destinations. Stamp the linked sources
++# with the revision of the same kernel checkout.
++TARGET_KERNEL_BAZEL_FLAGS += \
++    --extra_git_project=vendor/xiaomi/sm8450-modules \
++    --extra_git_project=vendor/xiaomi/sm8450-build \
++    --extra_git_project=vendor/xiaomi/sm8450-devicetrees
+ endif

@@ -65,10 +65,11 @@ git -C "$kernel" switch -c mayfly-local FETCH_HEAD
 
 The bundle requires its base commit to be present. Verify the signature
 with the corresponding trusted public key. Check the branch again after
-subsequent repo sync operations. The stock [board patch](mayfly-board.patch)
-selects only `cape.dtb` and `mayfly-sm8475-pm8008-overlay.dtbo` for this
-layout, even with automatic game hints disabled. The stock panel and GPU
-do not require a variant overlay.
+subsequent repo sync operations. Apply the [board patches](mayfly-board.patch)
+for every build from this layout, even with automatic game hints disabled.
+They select only `cape.dtb` and `mayfly-sm8475-pm8008-overlay.dtbo`. They
+also pass the three linked directories to Kleaf as extra Git projects so
+that version stamping finds the kernel revision for the external modules.
 
 ## Mayfly kernel features
 
