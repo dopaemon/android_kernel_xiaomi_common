@@ -32,6 +32,11 @@ The validator checks bindings consumed by the drivers and supports optional
 firmware and working-device baselines. It does not replace hardware testing
 or full dt-schema validation.
 
+## Mayfly kernel features
+
+The [Mayfly feature notes](mayfly.md) cover the scheduler, memory and storage
+options, Xiaomi device interfaces and differences from the SM8750 platform.
+
 ## LineageOS game hints on Mayfly
 
 The kernel boots with HMBIRD inactive. The manual session controller works
