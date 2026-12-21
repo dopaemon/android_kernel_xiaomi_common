@@ -14,6 +14,8 @@
 #include <linux/seq_file.h>
 #include <linux/uidgid.h>
 
+#include "android_profiles.h"
+
 #define HB_LEVELS	10
 #define HB_NORMAL	5
 #define HB_BASE_ID	0x48420000ULL
@@ -26,12 +28,6 @@
 /* Queue aging targets at 120 Hz and service shares for ordinary queues. */
 static const u8 hb_latency_ms[HB_LEVELS] = { 0, 1, 2, 4, 6, 8, 16, 32, 64, 128 };
 static const u8 hb_quota[HB_LEVELS - HB_NORMAL] = { 32, 20, 14, 8, 6 };
-
-struct hb_profile {
-	u64 id;
-	unsigned long expires;
-	int level;
-};
 
 /* Match the four window-stat policies used by the Qualcomm governor. */
 enum hb_load_policy {
@@ -80,7 +76,6 @@ struct hb_cpu {
 	u64 local;
 	u64 rescue;
 	u64 ticks;
-	struct hb_profile profiles[32];
 };
 
 static DEFINE_PER_CPU(struct hb_cpu, hb_cpus);
@@ -176,57 +171,9 @@ static bool hb_game_task(struct task_struct *p)
 	return match;
 }
 
-/* Match Android profiles, including nested uid_<uid>/pid_<pid> groups. */
-static int hb_find_profile(struct cgroup *group)
-{
-	char name[32];
-	int depth;
-
-	for (depth = 0; group && group->level && depth < 4; depth++) {
-		if (cgroup_name(group, name, sizeof(name)) > 0) {
-			if (!strcmp(name, "top-app"))
-				return 2;
-			if (!strcmp(name, "audio-app"))
-				return 3;
-			if (!strcmp(name, "foreground") || !strcmp(name, "camera-daemon"))
-				return 5;
-			if (!strcmp(name, "system-background"))
-				return 7;
-			if (!strcmp(name, "background") || !strcmp(name, "restricted"))
-				return 9;
-		}
-		group = cgroup_parent(group);
-	}
-	return -1;
-}
-
-/*
- * select_cpu and enqueue run with IRQs disabled. Cache the hierarchy walk
- * by kernfs ID on this CPU, without retaining any cgroup pointers. Moving
- * to another cgroup changes its ID. Renames expire within a quarter second.
- */
-static int hb_group_level(struct cgroup *group)
-{
-	struct hb_cpu *hc = this_cpu_ptr(&hb_cpus);
-	struct hb_profile *profile;
-	u64 id;
-
-	if (!group || !group->level)
-		return -1;
-	id = cgroup_id(group);
-	profile = &hc->profiles[hash_64(id, ilog2(ARRAY_SIZE(hc->profiles)))];
-	if (profile->id != id || time_after_eq(jiffies, profile->expires)) {
-		profile->level = hb_find_profile(group);
-		profile->id = id;
-		profile->expires = jiffies + HZ / 4;
-	}
-	return profile->level;
-}
-
 static int hb_level(struct task_struct *p)
 {
 	unsigned long roles;
-	int level;
 
 	if (p->flags & PF_KTHREAD)
 		return 6;
@@ -247,16 +194,22 @@ static int hb_level(struct task_struct *p)
 	}
 	if (test_task_ux(p))
 		return 3;
-	rcu_read_lock();
-	level = -1;
-#ifdef CONFIG_CPUSETS
-	level = hb_group_level(task_cgroup(p, cpuset_cgrp_id));
-#endif
-	if (level < 0)
-		level = hb_group_level(task_cgroup(p, cpu_cgrp_id));
-	rcu_read_unlock();
-	if (level >= 0)
-		return level;
+	switch (android_task_profile(p)) {
+	case AP_TOP_APP:
+		return 2;
+	case AP_AUDIO_APP:
+		return 3;
+	case AP_FOREGROUND:
+	case AP_CAMERA_DAEMON:
+		return 5;
+	case AP_SYSTEM_BACKGROUND:
+		return 7;
+	case AP_BACKGROUND:
+	case AP_RESTRICTED:
+		return 9;
+	default:
+		break;
+	}
 	if (p->policy == SCHED_EXT)
 		return 4;
 	if (p->static_prio < DEFAULT_PRIO)

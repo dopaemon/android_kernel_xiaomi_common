@@ -14,14 +14,13 @@
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
-#include <linux/cgroup.h>
-#include <linux/kernfs.h>
 #include <linux/jiffies.h>
 #include <linux/string.h>
 #include <linux/oplus_ux.h>
 #include <trace/hooks/sched.h>
 #include <trace/hooks/signal.h>
 #include "../sched/sched.h"
+#include "../sched/android_profiles.h"
 
 #define INHERIT_UX_SEC_WIDTH		8
 #define INHERIT_UX_MASK_BASE		0x00000000ffULL
@@ -71,61 +70,35 @@ bool im_mali(const char *comm)
 	return comm && strstr(comm, "mali-cmar-backe") != NULL;
 }
 
-static inline bool task_in_cgroup_name(struct task_struct *p, const char *target,
-				      const char *alternate)
-{
-	struct cgroup_subsys_state *css;
-	const char *name;
-	bool match = false;
-
-	if (!p || !target)
-		return false;
-
-	rcu_read_lock();
-#ifdef CONFIG_CGROUP_SCHED
-	css = task_css(p, cpu_cgrp_id);
-#elif defined(CONFIG_CPUSETS)
-	css = task_css(p, cpuset_cgrp_id);
-#else
-	css = NULL;
-#endif
-	if (css && css->cgroup && css->cgroup->kn) {
-		name = css->cgroup->kn->name;
-		if (name && (!strcmp(name, target) ||
-			     (alternate && !strcmp(name, alternate))))
-			match = true;
-	}
-	rcu_read_unlock();
-
-	return match;
-}
-
-static bool saved_top_task(struct task_struct *p)
+enum android_profile oplus_task_profile(struct task_struct *p)
 {
 	pid_t tgid = READ_ONCE(save_top_app_tgid);
 
-	return tgid > 0 && p->tgid == tgid;
+	if (p && tgid > 0 && p->tgid == tgid)
+		return AP_TOP_APP;
+	return android_task_profile(p);
 }
 
 bool ta_task(struct task_struct *p)
 {
-	return p && (saved_top_task(p) || task_in_cgroup_name(p, "top-app", NULL));
+	return oplus_task_profile(p) == AP_TOP_APP;
 }
 
 bool oplus_fg_or_top_task(struct task_struct *p)
 {
-	return p && (saved_top_task(p) ||
-		     task_in_cgroup_name(p, "foreground", "top-app"));
+	enum android_profile profile = oplus_task_profile(p);
+
+	return profile == AP_FOREGROUND || profile == AP_TOP_APP;
 }
 
 bool fg_task(struct task_struct *p)
 {
-	return task_in_cgroup_name(p, "foreground", NULL);
+	return android_task_profile(p) == AP_FOREGROUND;
 }
 
 bool bg_task(struct task_struct *p)
 {
-	return task_in_cgroup_name(p, "background", NULL);
+	return android_task_profile(p) == AP_BACKGROUND;
 }
 
 void set_im_flag_with_bit(int im_flag, struct task_struct *task)

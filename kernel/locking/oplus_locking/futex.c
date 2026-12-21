@@ -19,6 +19,7 @@
 #include <linux/oplus_ux.h>
 #include <trace/hooks/futex.h>
 #include "../../sched/sched.h"
+#include "../../sched/android_profiles.h"
 #include "../../futex/futex.h"
 #include "locking_main.h"
 
@@ -236,13 +237,16 @@ static void futex_notify_waiter(unsigned long pid)
 
 static int get_lock_stats_grp_idx(struct task_struct *task)
 {
-	if (ta_task(task))
+	switch (oplus_task_profile(task)) {
+	case AP_TOP_APP:
 		return U_GRP_TOP_APP;
-	if (fg_task(task))
+	case AP_FOREGROUND:
 		return U_GRP_FOREGROUND;
-	if (bg_task(task))
+	case AP_BACKGROUND:
 		return U_GRP_BACKGROUND;
-	return U_GRP_OTHER;
+	default:
+		return U_GRP_OTHER;
+	}
 }
 
 static void android_vh_do_futex_handler(void *unused, int cmd,

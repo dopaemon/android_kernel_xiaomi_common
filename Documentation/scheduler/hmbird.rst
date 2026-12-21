@@ -215,9 +215,12 @@ Scheduling and testing
 ----------------------
 
 Android cpuset profiles take precedence over CPU-cgroup profiles. The
-classifier walks up to four levels for nested uid and pid groups. Moving
-groups selects a new ID. In-place renames can take up to a quarter second
-to propagate. The policy also recognizes Oplus UX and render-thread hints. The LineageOS
+classifier walks up to four levels for nested uid and pid groups. HMBIRD,
+Oplus UX readahead, UFS priority and futex tracking share the classifier.
+A cgroup move uses the destination group's serial immediately, even when
+v1 CPU and cpuset hierarchies have overlapping inode numbers. In-place
+renames can take up to a quarter second to propagate. The policy also
+recognizes Oplus UX and render-thread hints. The LineageOS
 audio-app cpuset selects level 3 for non-real-time audio work. Its allowed
 CPUs continue to come from Android's cpuset configuration.
 
