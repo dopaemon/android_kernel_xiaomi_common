@@ -20,8 +20,13 @@ The following commands assume tools/sched_ext/hmbird.sh has been copied
 to /data/local/tmp and the game process is already running::
 
     cd /data/local/tmp
-    sh hmbird.sh status
+    sh hmbird.sh check
     sh hmbird.sh session com.example.game
+
+The read-only check prints SCX ownership, the Power HAL request if visible,
+panel rate, effective target, CPU topology and the governor of each policy.
+A panel rate of zero means no primary refresh notification has arrived.
+Use status for queue and dispatch counters.
 
 Use an exact process name or its thread group ID (TGID). Multiple matches
 require a numeric TGID. The session command runs in the foreground. It starts
