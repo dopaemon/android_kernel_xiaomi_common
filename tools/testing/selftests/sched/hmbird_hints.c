@@ -97,6 +97,21 @@ static unsigned long long queue_count(int level)
 	return 0;
 }
 
+/* clear_child_tid can wake pthread_join() before the final PID detach. */
+static void wait_for_exit(int thread_id)
+{
+	int i;
+
+	for (i = 0; i < 1000; i++) {
+		if (syscall(SYS_tgkill, getpid(), thread_id, 0) < 0) {
+			CHECK(errno == ESRCH);
+			return;
+		}
+		usleep(1000);
+	}
+	ksft_exit_fail_msg("Thread %d still registered after join\n", thread_id);
+}
+
 static void test_deadline(void)
 {
 	struct ddl_request req = { .tid = getpid(), .ms = 18 };
@@ -105,7 +120,7 @@ static void test_deadline(void)
 	unsigned long long before;
 	pthread_t t;
 	char line[100];
-	int i, fd = open(DDL, O_RDWR);
+	int i, old_tid, fd = open(DDL, O_RDWR);
 
 	CHECK(fd >= 0);
 	CHECK(!pthread_create(&t, NULL, worker, NULL));
@@ -143,8 +158,9 @@ static void test_deadline(void)
 	CHECK(!put(DDL, line));
 	expect(getpid(), 0);
 	expect(atomic_load(&tid), 18);
-	atomic_store(&tid, 0);
+	old_tid = atomic_exchange(&tid, 0);
 	CHECK(!pthread_join(t, NULL));
+	wait_for_exit(old_tid);
 	get(DDL, line, sizeof(line));
 	CHECK(!*line);
 	CHECK(!put(DDL, "r 0"));
@@ -159,7 +175,7 @@ static void test_pipeline(void)
 	unsigned long long start;
 	cpu_set_t mask, old;
 	pthread_t thread;
-	int i, t, code, other, other_code;
+	int i, t, code, other, other_code, old_tid;
 	char line[256], pair[128];
 
 	CHECK(!pthread_create(&thread, NULL, worker, NULL));
@@ -201,8 +217,9 @@ static void test_pipeline(void)
 		}
 	}
 	CHECK(queue_count(2) > start);
-	atomic_store(&tid, 0);
+	old_tid = atomic_exchange(&tid, 0);
 	CHECK(!pthread_join(thread, NULL));
+	wait_for_exit(old_tid);
 	get(PIPE_NODE, line, sizeof(line));
 	CHECK(sscanf(line, "%d %d %d %d", &t, &code, &other, &other_code) == 4);
 	CHECK(t == getpid() && code == 301 && other == -1 && other_code == -1);
