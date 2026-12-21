@@ -280,9 +280,12 @@ CPUs continue to come from Android's cpuset configuration.
 
 Levels 0 to 4 serve display, game, top-app, audio, UX and explicit SCX work. Levels
 5 to 9 serve foreground, kernel, system-background, ordinary and background
-work. Per-level FIFO queues use frame-scaled aging targets. A four-dispatch
-burst limit makes room for eligible non-periodic work. Targets are soft
-scheduling preferences, with no real-time latency guarantee.
+work. Each queue uses a frame-scaled aging target. After a regular
+dispatch the CPU tries the periodic queues first, even if several regular
+workers are past their targets. If none can run on that CPU, regular
+dispatch continues. A four-dispatch burst limit makes room for eligible
+non-periodic work. Targets are soft scheduling preferences, with no
+real-time latency guarantee.
 
 A normal foreground (level 5) or unclassified (level 8) task with a
 non-positive nice value and less than one eighth of full-scale demand

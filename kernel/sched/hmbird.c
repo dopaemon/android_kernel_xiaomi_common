@@ -617,7 +617,7 @@ static int hb_expired(unsigned long candidates, u64 now)
 static void hb_dispatch(s32 cpu, struct task_struct *prev)
 {
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
-	unsigned long ready = 0, regular;
+	unsigned long ready = 0, regular, periodic;
 	int level, expired = -1;
 
 	for (level = 0; level < HB_LEVELS; level++) {
@@ -627,9 +627,20 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 	if (!ready)
 		return;
 
-	/* A bounded burst of periodic work cannot starve normal queues. */
-	if (!is_power_of_2(ready))
+	/*
+	 * Foreground workers can stay past their targets for several
+	 * slices. After serving one regular task, first try the periodic
+	 * queues so a frame producer need not wait for that entire backlog.
+	 * The existing burst cap still bounds periodic service.
+	 */
+	periodic = ready & GENMASK(HB_NORMAL - 1, 0);
+	regular = ready & ~periodic;
+	if (!hc->periodic && periodic && regular) {
+		if (!is_power_of_2(periodic))
+			expired = hb_expired(periodic, ktime_get_ns());
+	} else if (!is_power_of_2(ready)) {
 		expired = hb_expired(ready, ktime_get_ns());
+	}
 	while (ready) {
 		regular = ready & GENMASK(HB_LEVELS - 1, HB_NORMAL);
 		if (regular && hc->periodic >= HB_BURST_MAX) {
@@ -668,6 +679,10 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 		}
 		if (level == expired)
 			expired = -1;
+		/* All periodic pulls failed, e.g. due to CPU affinity. */
+		if (!hc->periodic && level < HB_NORMAL && ready == regular &&
+		    regular && !is_power_of_2(regular))
+			expired = hb_expired(regular, ktime_get_ns());
 	}
 }
 
