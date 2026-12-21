@@ -207,11 +207,11 @@ hmbird_stats
     per-CPU capacity and recent utilization. For each level, queued counts
     all enqueue decisions and served counts shared-queue dispatches.
     Local dispatches are reported separately. The light_wakeups counter
-    reports short turns granted to eligible sleeping tasks. Per-CPU
-    pressure bits 0 to
-    3 represent full, partial, partial little and isolation pressure. The
-    picks counter records successful idle selections made from that CPU.
-    Counts restart on enable.
+    counts level 4 turns for light sleepers. The top_wakeups counter
+    counts priority insertions within the level 2 queue. Per-CPU pressure
+    bits 0 to 3 represent full, partial, partial little and isolation
+    pressure. The picks counter records successful idle selections made
+    from that CPU. Counts restart on enable.
 
 Oplus scheduler assist hints
 ----------------------------
@@ -290,6 +290,14 @@ can take one short turn at level 4 after sleeping. This avoids a full
 rotation behind compute-bound peers on a busy CPU. The next slice refill
 uses its ordinary level. A yield, fork or idle CPU selection cannot request
 that turn. Background and restricted profiles remain at level 9.
+
+Android can place an entire game in top-app, including both periodic
+frame producers and compute workers. A light level 2 sleeper can take the
+head of the shared level 2 queue when it already has work. This uses the
+same sleep, demand, nice and policy tests as above. An explicit latency
+hint or disabled migration excludes the shortcut. A CPU must pull two
+tasks from this queue before granting another such wakeup. The task
+retains its level, affinity, slice and the normal periodic burst limit.
 
 The selftest requires CONFIG_SCHED_DEBUG and a free sched_ext instance.
 Run it only on an isolated test system, since it changes the system policy::

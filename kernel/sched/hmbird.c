@@ -18,6 +18,7 @@
 #include "../oplus_ux/hmbird_hints.h"
 
 #define HB_LEVELS	10
+#define HB_TOP		2
 #define HB_NORMAL	5
 #define HB_BASE_ID	0x48420000ULL
 #define HB_SLICE_NS	NSEC_PER_MSEC
@@ -76,6 +77,8 @@ struct hb_cpu {
 	u64 served[HB_LEVELS];
 	u64 local;
 	u64 wakeups;
+	u64 top_wakeups;
+	u64 next_top_wakeup;
 	u64 rescue;
 	u64 ticks;
 };
@@ -184,7 +187,7 @@ static int hb_level(struct task_struct *p, int pipeline)
 	roles = oplus_get_im_flag(p);
 	if (hb_game_task(p))
 		return p->pid == p->tgid || (roles & BIT(IM_FLAG_RENDER_THREAD)) ||
-		       (pipeline && oplus_pipeline_level(pipeline) == 1) ? 1 : 2;
+		       (pipeline && oplus_pipeline_level(pipeline) == 1) ? 1 : HB_TOP;
 
 	/* Only system processes may be identified by their display roles. */
 	if (uid_eq(task_uid(p), KUIDT_INIT(1000))) {
@@ -201,7 +204,7 @@ static int hb_level(struct task_struct *p, int pipeline)
 		return 3;
 	switch (android_task_profile(p)) {
 	case AP_TOP_APP:
-		return 2;
+		return HB_TOP;
 	case AP_AUDIO_APP:
 		return 3;
 	case AP_FOREGROUND:
@@ -451,7 +454,7 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 	preferred = oplus_pipeline_cpu(pipeline);
 	level = hb_level(p, pipeline);
 	need = max(hb_task_demand(p), uclamp_eff_value(p, UCLAMP_MIN));
-	if (level <= 2)
+	if (level <= HB_TOP)
 		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE * 3 / 4);
 	if (level < HB_NORMAL)
 		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE / 2);
@@ -519,17 +522,29 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	u64 expires = 0;
 
 	/*
-	 * An unclassified periodic client or foreground worker can share a
-	 * CPU with several compute-bound tasks. Give a light sleeper one
-	 * short turn before placing it back at its normal level. Require a
-	 * real sleep so a fork, yield or slice refill cannot earn this turn.
+	 * Give light periodic clients one short turn after a real sleep.
+	 * A fork, yield, idle placement or slice refill cannot earn it.
 	 */
 	if ((flags & SCX_ENQ_WAKEUP) && (p->scx->flags & SCX_TASK_DEQD_FOR_SLEEP) &&
-	    !(flags & SCX_ENQ_LOCAL) && (level == HB_NORMAL || level == 8) &&
+	    !(flags & SCX_ENQ_LOCAL) && (level == HB_TOP || level == HB_NORMAL || level == 8) &&
 	    p->policy == SCHED_NORMAL && p->static_prio <= DEFAULT_PRIO &&
 	    hb_task_demand(p) < SCHED_CAPACITY_SCALE / 8) {
-		hc->wakeups++;
-		level = HB_NORMAL - 1;
+		if (level != HB_TOP) {
+			hc->wakeups++;
+			level = HB_NORMAL - 1;
+		} else if (!ddl && !is_migration_disabled(p) &&
+			   hc->served[HB_TOP] >= hc->next_top_wakeup &&
+			   READ_ONCE(hb_queues[HB_TOP]->nr)) {
+			/*
+			 * Android puts both frame producers and compute workers
+			 * in top-app. Let one light wake lead that queue per
+			 * two successful pulls by this CPU. Keep the same
+			 * level, burst limit and eligibility checks.
+			 */
+			flags |= SCX_ENQ_HEAD;
+			hc->top_wakeups++;
+			hc->next_top_wakeup = hc->served[HB_TOP] + 2;
+		}
 	}
 
 	/*
@@ -560,7 +575,7 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 		return;
 	}
 
-	/* FIFO ordering per level. Stamp a soft deadline for starvation rescue. */
+	/* Stamp a soft deadline for the queue aging check. */
 	p->scx->dsq_vtime = ktime_get_ns() + hb_deadline(level);
 	if (expires && time_before64(expires, p->scx->dsq_vtime))
 		p->scx->dsq_vtime = expires;
@@ -1285,6 +1300,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 {
 	u64 queued[HB_LEVELS] = {}, served[HB_LEVELS] = {};
 	u64 local = 0, rescue = 0, ticks = 0, wakeups = 0;
+	u64 top_wakeups = 0;
 	int cpu, i;
 
 	/* Use the same order as control writes. Dispatch takes neither mutex. */
@@ -1316,6 +1332,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 		}
 		local += READ_ONCE(hc->local);
 		wakeups += READ_ONCE(hc->wakeups);
+		top_wakeups += READ_ONCE(hc->top_wakeups);
 		rescue += READ_ONCE(hc->rescue);
 		ticks += READ_ONCE(hc->ticks);
 		seq_printf(m, "cpu %d capacity %lu util %lu online %u pressure %u picks %llu\n",
@@ -1337,6 +1354,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 				   cpu, per_cpu(hb_governors, cpu).name);
 	}
 	seq_printf(m, "light_wakeups %llu\n", wakeups);
+	seq_printf(m, "top_wakeups %llu\n", top_wakeups);
 	seq_printf(m, "local %llu\nrescue %llu\nhrtick %llu\n", local, rescue, ticks);
 	for (i = 0; i < HB_LEVELS; i++)
 		seq_printf(m, "level %d target_ns %llu queued %llu served %llu\n",
