@@ -241,6 +241,28 @@ sched_ddl_enabled and ddl_sinfo
     later than its requested interval. Reading does not clear the count.
     The counter follows the lifetime of the thread.
 
+pipeline_pids_cpus
+    Write up to six pairs of TID and CPU preference in one operation. For
+    example, "123 7 456 205" gives the render thread 123 a preference for
+    CPU 7 and the UI thread 456 a preference for CPU 5. Use live thread
+    IDs from the writer's PID namespace. An invalid pair leaves the old
+    list intact. Write "-1" to clear the entire list. Reads show six
+    pairs, with "-1 -1" for empty entries and exited threads.
+
+    A positive CPU number selects render work (level 1). Add 200 for UI
+    or 300 for top-app work (level 2). The values -1, -2 and -3 select
+    those roles without a CPU preference. As in the reference interface,
+    CPU 0 cannot be requested explicitly. A preference resolves ties
+    between idle CPUs that both fit and have the same pressure penalty.
+    Affinity, online state, thermal capacity and CPU halts still apply.
+    No affinity mask or CPU frequency is changed.
+
+    Hints are independent of sessions and remain associated with their
+    original thread identities until replaced, cleared or the thread exits.
+    They leave the existing Binder and lock inheritance flags alone.
+    The published SM8750 sched_assist/sa_ddl.h and sa_pipeline.c at
+    d50b305f7da9 define the reference commands and encodings.
+
 Scheduling and testing
 ----------------------
 

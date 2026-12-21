@@ -172,7 +172,7 @@ static bool hb_game_task(struct task_struct *p)
 	return match;
 }
 
-static int hb_level(struct task_struct *p)
+static int hb_level(struct task_struct *p, int pipeline)
 {
 	unsigned long roles;
 
@@ -182,17 +182,20 @@ static int hb_level(struct task_struct *p)
 		return 9;
 	roles = oplus_get_im_flag(p);
 	if (hb_game_task(p))
-		return p->pid == p->tgid || (roles & BIT(IM_FLAG_RENDER_THREAD)) ? 1 : 2;
+		return p->pid == p->tgid || (roles & BIT(IM_FLAG_RENDER_THREAD)) ||
+		       (pipeline && oplus_pipeline_level(pipeline) == 1) ? 1 : 2;
 
 	/* Only system processes may be identified by their display roles. */
 	if (uid_eq(task_uid(p), KUIDT_INIT(1000))) {
 		if ((roles & (BIT(IM_FLAG_SURFACEFLINGER) | BIT(IM_FLAG_HWC))) ||
 		    !strncmp(p->comm, "surfaceflinger", TASK_COMM_LEN))
 			return 0;
-		if ((roles & BIT(IM_FLAG_RENDERENGINE)) ||
-		    !strncmp(p->comm, "ndroid.systemui", TASK_COMM_LEN))
+		if (!pipeline && ((roles & BIT(IM_FLAG_RENDERENGINE)) ||
+		    !strncmp(p->comm, "ndroid.systemui", TASK_COMM_LEN)))
 			return 4;
 	}
+	if (unlikely(pipeline))
+		return oplus_pipeline_level(pipeline);
 	if (test_task_ux(p))
 		return 3;
 	switch (android_task_profile(p)) {
@@ -439,11 +442,13 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 	unsigned int best_penalty = UINT_MAX;
 	u64 now, window;
 	int cpu, best = -1, fallback = -1;
-	int level;
+	int level, pipeline, preferred;
 
 	if (p->nr_cpus_allowed == 1 || is_migration_disabled(p))
 		return prev;
-	level = hb_level(p);
+	pipeline = oplus_pipeline_hint(p);
+	preferred = oplus_pipeline_cpu(pipeline);
+	level = hb_level(p, pipeline);
 	need = max(hb_task_demand(p), uclamp_eff_value(p, UCLAMP_MIN));
 	if (level <= 2)
 		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE * 3 / 4);
@@ -480,6 +485,10 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 			} else if (penalty != best_penalty && fits) {
 				if (penalty > best_penalty)
 					continue;
+			} else if (fits && (cpu == preferred || best == preferred)) {
+				/* A hint only wins between equally pressured, fitting CPUs. */
+				if (best == preferred)
+					continue;
 			} else if (cap != best_cap) {
 				if (fits ? cap > best_cap : cap < best_cap)
 					continue;
@@ -503,7 +512,7 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 {
 	struct rq *rq = task_rq(p);
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu_of(rq));
-	int level = hb_level(p);
+	int level = hb_level(p, oplus_pipeline_hint(p));
 	u64 slice = HB_SLICE_NS;
 	unsigned int ddl = p->policy == SCHED_IDLE ? 0 : oplus_ddl_ms(p);
 	u64 expires = 0;

@@ -8,6 +8,7 @@
 #include <linux/sched/signal.h>
 #include <linux/sched/task.h>
 #include <linux/seq_file.h>
+#include <linux/slab.h>
 #include <linux/uaccess.h>
 
 #include "hmbird_hints.h"
@@ -188,9 +189,190 @@ static const struct proc_ops ddl_ops = {
 	.proc_release = single_release,
 };
 
+#define PIPELINE_MAX_TASKS	6
+
+struct pipeline_entry {
+	struct pid *pid;
+	int code;
+};
+
+struct pipeline_set {
+	struct pipeline_entry entries[PIPELINE_MAX_TASKS];
+	unsigned int count;
+	struct rcu_head rcu;
+};
+
+static struct pipeline_set __rcu *pipeline;
+static DEFINE_MUTEX(pipeline_lock);
+
+static void pipeline_free(struct pipeline_set *set)
+{
+	unsigned int i;
+
+	for (i = 0; i < set->count; i++)
+		put_pid(set->entries[i].pid);
+	kfree(set);
+}
+
+static void pipeline_retire(struct rcu_head *rcu)
+{
+	pipeline_free(container_of(rcu, struct pipeline_set, rcu));
+}
+
+/* Copy the scalar hint. Neither tasks nor Oplus task extensions are pinned. */
+int oplus_pipeline_hint(struct task_struct *task)
+{
+	const struct pipeline_set *set;
+	unsigned int i;
+	int code = 0;
+
+	if (!rcu_access_pointer(pipeline) || !READ_ONCE(global_sched_assist_enabled) ||
+	    task->policy == SCHED_IDLE || (task->flags & PF_KTHREAD))
+		return 0;
+
+	rcu_read_lock();
+	set = rcu_dereference(pipeline);
+	if (set) {
+		for (i = 0; i < set->count; i++) {
+			if (set->entries[i].pid == task_pid(task)) {
+				code = set->entries[i].code;
+				break;
+			}
+		}
+	}
+	rcu_read_unlock();
+	return code;
+}
+
+static int pipeline_add(struct pipeline_set *set, int tid, int code)
+{
+	int cpu = oplus_pipeline_cpu(code);
+	struct task_struct *task;
+	struct pid *pid;
+	unsigned int i;
+
+	if (tid == -1 && code == -1)
+		return 0;
+	if (tid <= 0 || tid >= PID_MAX_LIMIT || code < -3 || !code)
+		return -EINVAL;
+	if (code > 0 && (cpu <= 0 || cpu >= nr_cpu_ids || !cpu_possible(cpu)))
+		return -EINVAL;
+
+	guard(rcu)();
+	pid = find_vpid(tid);
+	task = pid_task(pid, PIDTYPE_PID);
+	if (!task || !pid_alive(task))
+		return -ESRCH;
+	if (task->flags & PF_KTHREAD)
+		return -EINVAL;
+	for (i = 0; i < set->count; i++)
+		if (set->entries[i].pid == pid)
+			return -EINVAL;
+
+	set->entries[set->count].pid = get_pid(pid);
+	set->entries[set->count++].code = code;
+	return 0;
+}
+
+static char *pipeline_word(char **cursor)
+{
+	if (!*cursor)
+		return NULL;
+	*cursor = skip_spaces(*cursor);
+	return strsep(cursor, " \t\n");
+}
+
+static ssize_t pipeline_write(struct file *file, const char __user *buf,
+			      size_t len, loff_t *pos)
+{
+	struct pipeline_set *set, *old;
+	char text[256], *cursor, *pid, *value;
+	int tid, code, ret;
+	unsigned int pairs = 0;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!len || len >= sizeof(text))
+		return -EINVAL;
+	if (copy_from_user(text, buf, len))
+		return -EFAULT;
+	if (memchr(text, '\0', len))
+		return -EINVAL;
+	text[len] = '\0';
+	cursor = strim(text);
+	set = kzalloc(sizeof(*set), GFP_KERNEL);
+	if (!set)
+		return -ENOMEM;
+	if (strcmp(cursor, "-1")) {
+		while (cursor) {
+			pid = pipeline_word(&cursor);
+			value = pipeline_word(&cursor);
+			if (++pairs > PIPELINE_MAX_TASKS || !value ||
+			    kstrtoint(pid, 10, &tid) || kstrtoint(value, 10, &code)) {
+				ret = -EINVAL;
+				goto fail;
+			}
+			ret = pipeline_add(set, tid, code);
+			if (ret)
+				goto fail;
+		}
+	}
+	if (!set->count) {
+		kfree(set);
+		set = NULL;
+	}
+	mutex_lock(&pipeline_lock);
+	old = rcu_replace_pointer(pipeline, set, lockdep_is_held(&pipeline_lock));
+	mutex_unlock(&pipeline_lock);
+	if (old)
+		call_rcu(&old->rcu, pipeline_retire);
+	return len;
+
+fail:
+	pipeline_free(set);
+	return ret;
+}
+
+static int pipeline_show(struct seq_file *m, void *unused)
+{
+	const struct pipeline_set *set;
+	unsigned int i;
+
+	guard(rcu)();
+	set = rcu_dereference(pipeline);
+	for (i = 0; i < PIPELINE_MAX_TASKS; i++) {
+		int tid = -1, code = -1;
+
+		if (set && i < set->count) {
+			struct pid *pid = set->entries[i].pid;
+
+			if (pid_task(pid, PIDTYPE_PID) && pid_vnr(pid)) {
+				tid = pid_vnr(pid);
+				code = set->entries[i].code;
+			}
+		}
+		seq_printf(m, "%d\t%d%c", tid, code, i == PIPELINE_MAX_TASKS - 1 ? '\n' : '\t');
+	}
+	return 0;
+}
+
+static int pipeline_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, pipeline_show, NULL);
+}
+
+static const struct proc_ops pipeline_ops = {
+	.proc_open = pipeline_open,
+	.proc_read = seq_read,
+	.proc_write = pipeline_write,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
 int __init oplus_hmbird_hints_init(struct proc_dir_entry *dir)
 {
-	if (!proc_create("sched_ddl_enabled", 0600, dir, &ddl_enabled_ops) ||
+	if (!proc_create("pipeline_pids_cpus", 0600, dir, &pipeline_ops) ||
+	    !proc_create("sched_ddl_enabled", 0600, dir, &ddl_enabled_ops) ||
 	    !proc_create("ddl_task", 0600, dir, &ddl_ops) ||
 	    !proc_create_single_data("ddl_sinfo", 0400, dir, ddl_show, &ddl_target))
 		return -ENOMEM;

@@ -9,6 +9,7 @@ struct proc_dir_entry;
 
 #if defined(CONFIG_OPLUS_FEATURE_SCHED_ASSIST) && defined(CONFIG_SCHED_HMBIRD)
 extern bool oplus_ddl_enabled;
+int oplus_pipeline_hint(struct task_struct *task);
 int oplus_hmbird_hints_init(struct proc_dir_entry *dir);
 
 static inline unsigned int oplus_ddl_ms(struct task_struct *p)
@@ -40,10 +41,30 @@ static inline void oplus_ddl_running(struct task_struct *p)
 	}
 }
 #else
+static inline int oplus_pipeline_hint(struct task_struct *task) { return 0; }
 static inline int oplus_hmbird_hints_init(struct proc_dir_entry *dir) { return 0; }
 static inline unsigned int oplus_ddl_ms(struct task_struct *p) { return 0; }
 static inline void oplus_ddl_stamp(struct task_struct *p, u64 deadline) { }
 static inline void oplus_ddl_running(struct task_struct *p) { }
 #endif
+
+#define PIPELINE_UI	200
+#define PIPELINE_TOP	300
+
+static inline int oplus_pipeline_cpu(int code)
+{
+	if (code <= 0)
+		return -1;
+	if (code >= PIPELINE_TOP)
+		return code - PIPELINE_TOP;
+	if (code >= PIPELINE_UI)
+		return code - PIPELINE_UI;
+	return code;
+}
+
+static inline int oplus_pipeline_level(int code)
+{
+	return code == -2 || code == -3 || code >= PIPELINE_UI ? 2 : 1;
+}
 
 #endif
