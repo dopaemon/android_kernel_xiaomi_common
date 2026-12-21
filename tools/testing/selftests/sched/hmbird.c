@@ -24,6 +24,7 @@
 #define ENABLE HB "scx_enable"
 #define PARTIAL HB "partial_ctrl"
 #define GAME HB "game_pid"
+#define POWER HB "power_mode"
 #define WORKERS 8
 
 static int old_partial;
@@ -203,6 +204,7 @@ static bool session_close(void)
 	len = snprintf(text, sizeof(text), "%d\n", getpid());
 	ok = write(fd, text, len) == len && number(ENABLE) == 1 &&
 	     !number(PARTIAL) && number(GAME) == getpid() &&
+	     !set_value(POWER, 0) && number(ENABLE) == 1 &&
 	     number(HB "heartbeat_enable") == 1 &&
 	     set_value(HB "heartbeat_enable", 0) == -EBUSY &&
 	     set_value(GAME, 0) == -EBUSY && write(fd, text, len) == len;
@@ -228,6 +230,31 @@ static bool stale_session(void)
 	ok = write(fd, text, len) == -1 && errno == ENODEV;
 	close(fd);
 	ok = ok && number(ENABLE) == 1;
+	stop_policy();
+	return ok;
+}
+
+static bool power_mode(void)
+{
+	bool ok;
+
+	if (set_value(PARTIAL, 1) || set_value(POWER, 1))
+		return false;
+	owned = true;
+	ok = number(POWER) == 1 && !number(PARTIAL) && number(ENABLE) == 1 &&
+	     !number(GAME) && set_value(GAME, getpid()) == -EBUSY &&
+	     set_value(HB "heartbeat_enable", 1) == -EBUSY && !set_value(POWER, 1);
+	if (set_value(POWER, 0) || number(ENABLE)) {
+		stop_policy();
+		return false;
+	}
+	owned = false;
+	if (number(POWER) || number(PARTIAL) != 1)
+		return false;
+
+	start_policy(1);
+	ok = ok && set_value(POWER, 1) == -EBUSY && !set_value(POWER, 0) &&
+	     number(ENABLE) == 1 && number(PARTIAL) == 1;
 	stop_policy();
 	return ok;
 }
@@ -328,7 +355,7 @@ int main(void)
 		ksft_exit_skip("A scheduler or game profile is already in use\n");
 	fclose(file);
 	atexit(restore);
-	ksft_set_plan(12);
+	ksft_set_plan(13);
 	ksft_test_result(set_value(ENABLE, 2) == -ERANGE &&
 			 set_value(HB "slim_walt/frame_per_sec", 0) == -ERANGE &&
 			 set_value(HB "misfit_ds", 101) == -ERANGE &&
@@ -357,5 +384,6 @@ int main(void)
 	ksft_test_result(thresholds(), "Pressure thresholds reject crossed limits\n");
 	ksft_test_result(load_history(), "All frame policies report a bounded window\n");
 	ksft_test_result(diagnostics(), "Recent SCX transitions are bounded\n");
+	ksft_test_result(power_mode(), "Power hints release only their own scheduler\n");
 	ksft_finished();
 }
