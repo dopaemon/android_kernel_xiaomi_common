@@ -308,7 +308,8 @@ Run it only on an isolated test system, since it changes the system policy::
 The optional hint selftest needs a separate full HMBIRD instance with
 the default 120 Hz target, no other scheduler clients, no active pipeline
 and CPUs 0 to 2 available. It exercises the aligned thread/process ioctls,
-queue selection, invalid updates, affinity and thread exit. In a disposable
+queue selection, invalid updates, affinity, thread exit and the progress
+of level 2 workers competing with a light sleeper. In a disposable
 test VM, after the basic selftest has restored the scheduler::
 
     make -C tools/testing/selftests/sched hmbird_hints

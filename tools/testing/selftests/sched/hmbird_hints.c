@@ -227,6 +227,98 @@ static void test_pipeline(void)
 	ksft_test_result_pass("Pipeline replacement, affinity and thread exit\n");
 }
 
+#define PEERS 3
+
+struct busy_peer {
+	atomic_int tid;
+	atomic_uint progress;
+};
+
+static void *compute(void *arg)
+{
+	struct busy_peer *peer = arg;
+	unsigned int n = 0;
+
+	atomic_store(&peer->tid, syscall(SYS_gettid));
+	while (atomic_load_explicit(&peer->tid, memory_order_relaxed)) {
+		if (!(++n % 4096))
+			atomic_fetch_add_explicit(&peer->progress, 1, memory_order_relaxed);
+	}
+	return NULL;
+}
+
+struct top_counts {
+	unsigned long long leads;
+	unsigned long long pulls;
+};
+
+static struct top_counts top_counts(void)
+{
+	struct top_counts counts = {};
+	FILE *fp = fopen(HB "hmbird_stats", "r");
+	char line[256];
+	int found = 0;
+
+	CHECK(fp);
+	while (fgets(line, sizeof(line), fp)) {
+		if (sscanf(line, "top_wakeups %llu", &counts.leads) == 1)
+			found++;
+		if (sscanf(line, "level 2 target_ns %*u queued %*u served %llu",
+			   &counts.pulls) == 1)
+			found++;
+	}
+	fclose(fp);
+	CHECK(found == 2);
+	return counts;
+}
+
+/* Reproduce a top-app periodic client sharing one CPU with busy peers. */
+static void test_sleepers(void)
+{
+	struct busy_peer peers[PEERS] = {};
+	struct top_counts before, after;
+	unsigned int progress[PEERS];
+	pthread_t threads[PEERS];
+	cpu_set_t old, mask;
+	char hints[128];
+	int len, i;
+
+	CHECK(!sched_getaffinity(0, sizeof(old), &old));
+	CPU_ZERO(&mask);
+	CPU_SET(2, &mask);
+	CHECK(!sched_setaffinity(0, sizeof(mask), &mask));
+	len = snprintf(hints, sizeof(hints), "%d -2", getpid());
+	for (i = 0; i < PEERS; i++) {
+		CHECK(!pthread_create(&threads[i], NULL, compute, &peers[i]));
+		while (!atomic_load(&peers[i].tid))
+			usleep(1000);
+		len += snprintf(hints + len, sizeof(hints) - len, " %d -2",
+				atomic_load(&peers[i].tid));
+		CHECK(len > 0 && len < (int)sizeof(hints));
+	}
+	CHECK(!put(PIPE_NODE, hints));
+	usleep(100000);
+	for (i = 0; i < PEERS; i++)
+		progress[i] = atomic_load(&peers[i].progress);
+	before = top_counts();
+	for (i = 0; i < 60; i++) {
+		usleep(9000);
+		CHECK(sched_getcpu() == 2);
+	}
+	after = top_counts();
+	for (i = 0; i < PEERS; i++)
+		atomic_store(&peers[i].tid, 0);
+	for (i = 0; i < PEERS; i++) {
+		CHECK(!pthread_join(threads[i], NULL));
+		CHECK(atomic_load(&peers[i].progress) != progress[i]);
+	}
+	CHECK(!put(PIPE_NODE, "-1"));
+	CHECK(!sched_setaffinity(0, sizeof(old), &old));
+	CHECK(after.leads > before.leads && after.pulls > before.pulls);
+	CHECK((after.leads - before.leads) * 2 <= after.pulls - before.pulls + 2);
+	ksft_test_result_pass("Bounded light wakes and level 2 worker progress\n");
+}
+
 static void restore(void)
 {
 	put(PIPE_NODE, "-1");
@@ -271,8 +363,9 @@ int main(void)
 		next += used;
 	}
 	atexit(restore);
-	ksft_set_plan(2);
+	ksft_set_plan(3);
 	test_deadline();
 	test_pipeline();
+	test_sleepers();
 	ksft_finished();
 }
