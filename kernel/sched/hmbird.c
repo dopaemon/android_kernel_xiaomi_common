@@ -88,6 +88,7 @@ static struct scx_dispatch_q *hb_queues[HB_LEVELS];
 static DEFINE_MUTEX(hb_control_lock);
 static struct pid __rcu *hb_game;
 static struct file *hb_session;
+static bool hb_power_mode;
 static unsigned int hb_saved_partial;
 static unsigned int hb_fps = 120;
 static unsigned int hb_partial;
@@ -717,6 +718,10 @@ static void hb_exit(struct scx_exit_info *info)
 {
 	hb_record_switch(info->kind);
 	atomic_long_set(&hb_expires, 0);
+	if (hb_power_mode) {
+		WRITE_ONCE(hb_power_mode, false);
+		WRITE_ONCE(hb_partial, hb_saved_partial);
+	}
 	if (hb_session) {
 		struct pid *game;
 
@@ -750,7 +755,7 @@ static int hb_set_game(unsigned int tgid)
 	struct task_struct *task;
 
 	guard(mutex)(&scx_ops_enable_mutex);
-	if (hb_session)
+	if (hb_session || hb_power_mode)
 		return -EBUSY;
 	if (tgid) {
 		next = find_get_pid(tgid);
@@ -771,6 +776,48 @@ static int hb_set_game(unsigned int tgid)
 		put_pid(old);
 	}
 	return 0;
+}
+
+/*
+ * Android Power HAL GAME hints have no TGID. Use the existing top-app
+ * cpuset instead of guessing a PID. vendor_init relays this one bit.
+ * A delayed stop must never tear down a manual session or a BPF policy.
+ */
+static int hb_set_power_mode(bool enable)
+{
+	bool stop;
+	int ret;
+
+	lockdep_assert_held(&hb_control_lock);
+	if (!enable) {
+		mutex_lock(&scx_ops_enable_mutex);
+		stop = hb_power_mode && hmbird_active();
+		if (stop)
+			scx_ops_disable(SCX_EXIT_UNREG);
+		mutex_unlock(&scx_ops_enable_mutex);
+		if (stop)
+			kthread_flush_work(&scx_ops_disable_work);
+		return 0;
+	}
+
+	if (READ_ONCE(hb_power_mode) && scx_ops_enable_state() == SCX_OPS_ENABLED)
+		return 0;
+	if (scx_ops_enable_state() != SCX_OPS_DISABLED || rcu_access_pointer(hb_game))
+		return -EBUSY;
+
+	hb_saved_partial = READ_ONCE(hb_partial);
+	WRITE_ONCE(hb_partial, 0);
+	ret = scx_ops_enable(&hmbird_ops);
+	if (!ret) {
+		guard(mutex)(&scx_ops_enable_mutex);
+		if (hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED)
+			WRITE_ONCE(hb_power_mode, true);
+		else
+			ret = -ENODEV;
+	}
+	if (ret)
+		WRITE_ONCE(hb_partial, hb_saved_partial);
+	return ret;
 }
 
 /* An open session owns only its own SCX registration. */
@@ -880,6 +927,7 @@ enum hb_knob {
 	HB_PANEL, HB_HEARTBEAT_ENABLE, HB_PULSE, HB_TRACK, HB_POLICY, HB_PRIME,
 	HB_WATCHDOG, HB_ISOLATE, HB_RESCUE, HB_APP_ONLY, HB_LOW, HB_HIGH,
 	HB_DEBUG, HB_LOAD_STATS, HB_TICK_DEBUG, HB_GOV_DEBUG, HB_SAVE_GOV,
+	HB_POWER_MODE,
 };
 
 struct hb_control {
@@ -894,6 +942,7 @@ static const struct hb_control hb_controls[] = {
 	{ "scx_enable", HB_ENABLE, 0, 1 },
 	{ "partial_ctrl", HB_PARTIAL, 0, 1 },
 	{ "game_pid", HB_GAME, 0, PID_MAX_LIMIT - 1 },
+	{ "power_mode", HB_POWER_MODE, 0, 1 },
 	{ "heartbeat_enable", HB_HEARTBEAT_ENABLE, 0, 1 },
 	{ "heartbeat", HB_PULSE, 0, UINT_MAX },
 	{ "slim_walt/follow_panel", HB_PANEL, 0, 1 },
@@ -935,6 +984,9 @@ static int hb_control_show(struct seq_file *m, void *unused)
 	switch (ctl->knob) {
 	case HB_ENABLE:
 		value = hmbird_active() && scx_ops_enable_state() == SCX_OPS_ENABLED;
+		break;
+	case HB_POWER_MODE:
+		value = READ_ONCE(hb_power_mode);
 		break;
 	case HB_PARTIAL:
 		value = READ_ONCE(hb_partial);
@@ -1079,6 +1131,9 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 			scx_unregister_owner(&hmbird_ops);
 		}
 		break;
+	case HB_POWER_MODE:
+		ret = hb_set_power_mode(value);
+		break;
 	case HB_PARTIAL:
 		if (hmbird_active())
 			return value == READ_ONCE(hb_partial) ? (ssize_t)count : -EBUSY;
@@ -1101,7 +1156,7 @@ static ssize_t hb_control_write(struct file *file, const char __user *buf,
 		guard(mutex)(&scx_ops_enable_mutex);
 		if (!hmbird_active() || scx_ops_enable_state() != SCX_OPS_ENABLED)
 			return -ENODEV;
-		if (hb_session)
+		if (hb_session || hb_power_mode)
 			return -EBUSY;
 		if (ctl->knob == HB_PULSE) {
 			if (!atomic_long_read(&hb_expires))
@@ -1239,6 +1294,7 @@ static int hb_stats_show(struct seq_file *m, void *unused)
 		   READ_ONCE(hb_partial), hb_current_fps(), READ_ONCE(hb_last_exit));
 	seq_printf(m, "panel_hz %u\nfollow_panel %u\nheartbeat_timeout %u\n",
 		   READ_ONCE(hb_panel_rate), READ_ONCE(hb_follow_panel), READ_ONCE(hb_timeout));
+	seq_printf(m, "power_mode %u\n", READ_ONCE(hb_power_mode));
 	if (hb_debug) {
 		for (i = 0; i < HB_SWITCHES; i++) {
 			struct hb_switch *entry;

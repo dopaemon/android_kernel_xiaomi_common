@@ -65,6 +65,20 @@ scx_enable and partial_ctrl
     tasks. Real-time and deadline scheduling retain their kernel classes.
     The SCX backport's cgroup limitations also apply in full mode.
 
+power_mode
+    The optional Mayfly Power HAL extension relays the logical OR of
+    Android GAME and GAME_LOADING via vendor_init. Write 1 to request a
+    full policy when SCX and the manual game slot are both free. Android
+    supplies no TGID in these hints. The top-app profile continues to
+    identify foreground work. User-selected game sessions remain separate.
+
+    Write 0 to release only a registration started by this control. The
+    previous partial mode is restored. A delayed stop after SysRq cannot
+    stop a new manual registration. The framework owns the lifetime of
+    these hints, with an additional clear on Power HAL exit and restart.
+    The normal SCX stall watchdog remains active. A lost hint from a
+    still-running HAL can be cleared by an administrator with scx_enable.
+
 session
     Open for writing and keep the descriptor open. Write a positive TGID
     once to start a full session and repeat the same TGID on the same
