@@ -9,12 +9,11 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _damon_sysfs
 
-def main():
-    # access two 10 MiB memory regions, 2 second per each
-    sz_region = 10 * 1024 * 1024
-    proc = subprocess.Popen(['./access_memory', '2', '%d' % sz_region, '2000'])
 
-    # Set quota up to 1 MiB per 100 ms
+def measure(sz_region):
+    # Access two regions for two seconds each.
+    proc = subprocess.Popen(['./access_memory', '2', str(sz_region), '2000'])
+
     kdamonds = _damon_sysfs.Kdamonds([_damon_sysfs.Kdamond(
             contexts=[_damon_sysfs.DamonCtx(
                 ops='vaddr',
@@ -37,34 +36,52 @@ def main():
                 )] # contexts
             )]) # kdamonds
 
-    err = kdamonds.start()
-    if err != None:
-        print('kdamond start failed: %s' % err)
-        exit(1)
+    started = False
+    try:
+        err = kdamonds.start()
+        if err is not None:
+            sys.exit('kdamond start failed: %s' % err)
 
-    wss_collected = []
-    nr_quota_exceeds = 0
-    while proc.poll() == None:
-        time.sleep(0.1)
-        err = kdamonds.kdamonds[0].update_schemes_stats()
-        if err != None:
-            print('stats update failed: %s' % err)
-            exit(1)
-    schemes = kdamonds.kdamonds[0].contexts[0].schemes
-    nr_tried_stats = [s.stats.nr_tried for s in schemes]
-    if nr_tried_stats[0] == 0 or nr_tried_stats[1] == 0:
-        print('scheme(s) are not tried')
-        exit(1)
+        started = True
+        while proc.poll() is None:
+            time.sleep(0.1)
+            err = kdamonds.kdamonds[0].update_schemes_stats()
+            if err is not None:
+                sys.exit('stats update failed: %s' % err)
+        if proc.returncode:
+            sys.exit('access_memory failed: %d' % proc.returncode)
+        schemes = kdamonds.kdamonds[0].contexts[0].schemes
+        return [scheme.stats.nr_tried for scheme in schemes]
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+        # The target may exit before its monitor observes the exit.
+        # Stop our monitor before reconfiguring nr_kdamonds.
+        if started:
+            err = kdamonds.kdamonds[0].stop()
+            if err is not None:
+                sys.exit('kdamond stop failed: %s' % err)
 
-    # Because the second scheme was having the apply interval that is ten times
-    # lower than that of the first scheme, the second scheme should be tried
-    # about ten times more frequently than the first scheme.  For possible
-    # timing errors, check if it was at least nine times more frequently tried.
-    ratio = nr_tried_stats[1] / nr_tried_stats[0]
+
+def main():
+    # As in the WSS test, DAMON does not flush the TLB. On CPUs with
+    # large TLBs the 10 MiB workload can yield no reference samples.
+    # Grow the working set only when the ratio is undefined.
+    for mib in (10, 20, 40, 80, 160):
+        reference, fast = measure(mib * 1024 * 1024)
+        print('%d MiB tried: %d / %d' % (mib, fast, reference))
+        if reference:
+            break
+    else:
+        sys.exit('no reference samples up to 160 MiB')
+
+    # A 10 ms scheme should run ten times as often as the 100 ms one.
+    # Retain the timing tolerance and fail any measured ratio below 9.
+    ratio = fast / reference
     if ratio < 9:
-        print('%d / %d = %f (< 9)' %
-              (nr_tried_stats[1], nr_tried_stats[0], ratio))
-        exit(1)
+        sys.exit('%d / %d = %f (< 9)' % (fast, reference, ratio))
+
 
 if __name__ == '__main__':
     main()
