@@ -10,6 +10,12 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _damon_sysfs
 
 
+def read_snapshots(scheme):
+    path = os.path.join(scheme.sysfs_dir(), 'stats', 'nr_snapshots')
+    with open(path) as f:
+        return int(f.read())
+
+
 def measure(sz_region):
     # Access two regions for two seconds each.
     proc = subprocess.Popen(['./access_memory', '2', str(sz_region), '2000'])
@@ -51,6 +57,10 @@ def measure(sz_region):
         if proc.returncode:
             sys.exit('access_memory failed: %d' % proc.returncode)
         schemes = kdamonds.kdamonds[0].contexts[0].schemes
+        # nr_tried counts matching regions. nr_snapshots directly counts
+        # completed scheme passes, even when no region matched.
+        snapshots = [read_snapshots(s) for s in schemes]
+        check_ratio('snapshots', *snapshots)
         return [scheme.stats.nr_tried for scheme in schemes]
     finally:
         if proc.poll() is None:
@@ -64,23 +74,27 @@ def measure(sz_region):
                 sys.exit('kdamond stop failed: %s' % err)
 
 
+def check_ratio(name, reference, fast):
+    print('%s: %d / %d' % (name, fast, reference))
+    if not reference or fast < 9 * reference:
+        sys.exit('%s: expected at least nine fast passes per reference' % name)
+
+
 def main():
     # As in the WSS test, DAMON does not flush the TLB. On CPUs with
-    # large TLBs the 10 MiB workload can yield no reference samples.
+    # large TLBs a 10 MiB workload can yield very few reference samples.
     # Grow the working set only when the ratio is undefined.
-    for mib in (10, 20, 40, 80, 160):
+    for mib in (20, 40, 80, 160):
         reference, fast = measure(mib * 1024 * 1024)
-        print('%d MiB tried: %d / %d' % (mib, fast, reference))
         if reference:
             break
+        print('%d MiB: no reference samples' % mib)
     else:
         sys.exit('no reference samples up to 160 MiB')
 
-    # A 10 ms scheme should run ten times as often as the 100 ms one.
-    # Retain the timing tolerance and fail any measured ratio below 9.
-    ratio = fast / reference
-    if ratio < 9:
-        sys.exit('%d / %d = %f (< 9)' % (fast, reference, ratio))
+    # The 10 ms scheme should run ten times as often as the 100 ms one.
+    # Retain the original timing tolerance on matching regions as well.
+    check_ratio('tried regions', reference, fast)
 
 
 if __name__ == '__main__':
