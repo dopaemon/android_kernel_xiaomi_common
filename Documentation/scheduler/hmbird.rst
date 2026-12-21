@@ -299,6 +299,49 @@ test VM, after the basic selftest has restored the scheduler::
     HMBIRD_TEST=1 tools/testing/selftests/sched/hmbird_hints
     sh tools/sched_ext/hmbird.sh off
 
+Measuring a game on LineageOS
+-----------------------------
+
+The kernel counters show scheduling decisions. Measure the app separately
+on a physical device with Perfetto. Use the same scene and display settings,
+start each run at a similar temperature and alternate the order of the two
+policies across repetitions. Confirm the active scheduler with the read-only
+check before and after each capture. Avoid changing any power or thermal
+settings between runs. Keep traces private as they contain process names.
+
+Run the following from the kernel checkout on the host with an authorized
+ADB connection. Each recording takes 15 seconds. Use a distinct filename
+for each capture, for example base and hmbird. In a separate administrative
+shell, run the desired session before starting the hmbird capture. If the
+Power HAL supplies game hints, check actual policy ownership before using
+a capture as a baseline. Use a matching build without automatic hints if
+necessary. Never assume that closing a shell ended a HAL-owned request::
+
+    name=base
+    adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/$name.pftrace \
+        < tools/sched_ext/hmbird.pbtxt
+    adb pull /data/misc/perfetto-traces/$name.pftrace
+
+With Perfetto trace_processor_shell v60 on the host, run::
+
+    python3 tools/sched_ext/hmbird-trace.py com.example.game base.pftrace hmbird.pftrace
+    python3 tools/sched_ext/hmbird-trace.py --thread RenderThread com.example.game base.pftrace hmbird.pftrace
+
+Use the exact Android process name. The runnable rows describe completed
+runnable intervals, including preemption, on the main thread by default.
+The surface rows count completed Android FrameTimeline slices per layer
+and report duration percentiles in milliseconds excluding dropped frames.
+The app_missed and dropped columns count the corresponding flags. These
+counts can overlap. Multiple layers can share a frame token, so do not
+sum across layers. These durations measure the app frame timeline.
+Use a presentation trace for display refresh intervals. Some games or surfaces may have
+no FrameTimeline events. The command exits nonzero on missing samples
+or trace errors and data loss. Discard incomplete captures.
+
+See the Perfetto documentation on
+`FrameTimeline <https://perfetto.dev/docs/data-sources/frametimeline>`_
+and `trace analysis <https://perfetto.dev/docs/quickstart/trace-analysis>`_.
+
 Public interface references for the OnePlus 13 Android 16 release are
 include/linux/sched/hmbird.h in OnePlusOSS/android_kernel_common_oneplus_sm8750
 at e1b346b6b4f4096eb342ae3684838a942fd6f6c4 and

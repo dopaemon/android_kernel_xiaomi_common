@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Short Android trace for scheduling latency and SurfaceFlinger frame timing.
+duration_ms: 15000
+buffers { size_kb: 65536 fill_policy: DISCARD }
+buffers { size_kb: 8192 fill_policy: DISCARD }
+data_sources {
+  config {
+    name: "linux.ftrace"
+    target_buffer: 0
+    ftrace_config {
+      ftrace_events: "sched/sched_switch"
+      ftrace_events: "sched/sched_waking"
+      ftrace_events: "sched/sched_process_exit"
+      ftrace_events: "task/task_newtask"
+      ftrace_events: "task/task_rename"
+      ftrace_events: "power/cpu_frequency"
+      ftrace_events: "power/cpu_idle"
+      compact_sched { enabled: true }
+    }
+  }
+}
+data_sources {
+  config {
+    name: "linux.process_stats"
+    target_buffer: 1
+    process_stats_config { scan_all_processes_on_start: true }
+  }
+}
+data_sources {
+  config {
+    name: "android.surfaceflinger.frametimeline"
+    target_buffer: 1
+  }
+}
