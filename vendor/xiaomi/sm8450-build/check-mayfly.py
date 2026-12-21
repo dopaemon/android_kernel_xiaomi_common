@@ -77,7 +77,7 @@ def check_config(config):
     enabled = set(config.splitlines())
     required = """
         ARCH_WAIPIO ARCH_CAPE ARM64_4K_PAGES CPUSETS SCHED_CLASS_EXT SCHED_HMBIRD
-        SCHED_BORE SCHED_HRTICK CPU_FREQ_LIMIT_STATS CPU_FREQ_GOV_SCHEDUTIL
+        SCHED_BORE SCHED_HRTICK SCHED_THERMAL_APPS CPU_FREQ_LIMIT_STATS CPU_FREQ_GOV_SCHEDUTIL
         OPLUS_FEATURE_SCHED_ASSIST OPLUS_FEATURE_GAME_OPT QCOM_PANEL_EVENT_NOTIFIER=m
         SCHED_WALT=m ARM_QCOM_CPUFREQ_HW=m OPLUS_BINDER_STRATEGY XIAOMI_BINDER_PRIO
         OPLUS_FEATURE_ZRAM_OPT OPLUS_SYNC_FENCE OPLUS_FEATURE_HANS_FREEZE
@@ -108,7 +108,8 @@ def check_modules(modules, symvers, release):
     if 'module_layout' not in exports:
         raise ValueError(f'{symvers} lacks module_layout')
     links = {
-        'sched-walt.ko': {'hmbird_cpu_util', 'cpufreq_stats_record_boost'},
+        'sched-walt.ko': {'hmbird_cpu_util', 'cpufreq_stats_record_boost',
+                          'thermal_apps_enabled', 'thermal_apps_limit_util'},
         'panel_event_notifier.ko': {'hmbird_panel_refresh'},
     }
     missing = links.keys() - modules.keys()
