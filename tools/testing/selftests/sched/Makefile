@@ -9,7 +9,7 @@ CFLAGS += -O2 -Wall -g -I./ $(KHDR_INCLUDES) -Wl,-rpath=./ \
 LDLIBS += -lpthread
 
 TEST_GEN_FILES := cs_prctl_test
-TEST_GEN_PROGS := hmbird
+TEST_GEN_PROGS := hmbird hmbird_hints
 TEST_PROGS := cs_prctl_test
 
 include ../lib.mk

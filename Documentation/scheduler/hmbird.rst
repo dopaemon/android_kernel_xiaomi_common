@@ -288,6 +288,17 @@ Run it only on an isolated test system, since it changes the system policy::
     make -C tools/testing/selftests/sched hmbird
     HMBIRD_TEST=1 tools/testing/selftests/sched/hmbird
 
+The optional hint selftest needs a separate full HMBIRD instance with
+the default 120 Hz target, no other scheduler clients, no active pipeline
+and CPUs 0 to 2 available. It exercises the aligned thread/process ioctls,
+queue selection, invalid updates, affinity and thread exit. In a disposable
+test VM, after the basic selftest has restored the scheduler::
+
+    make -C tools/testing/selftests/sched hmbird_hints
+    sh tools/sched_ext/hmbird.sh on
+    HMBIRD_TEST=1 tools/testing/selftests/sched/hmbird_hints
+    sh tools/sched_ext/hmbird.sh off
+
 Public interface references for the OnePlus 13 Android 16 release are
 include/linux/sched/hmbird.h in OnePlusOSS/android_kernel_common_oneplus_sm8750
 at e1b346b6b4f4096eb342ae3684838a942fd6f6c4 and
