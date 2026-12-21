@@ -31,3 +31,64 @@ python3 kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-devicetrees/tools/valida
 The validator checks bindings consumed by the drivers and supports optional
 firmware and working-device baselines. It does not replace hardware testing
 or full dt-schema validation.
+
+## LineageOS game hints on Mayfly
+
+The kernel boots with HMBIRD inactive. The manual session controller works
+independently of the device changes. See
+[HMBIRD on Android 6.6](../../../Documentation/scheduler/hmbird.rst) for
+the required privileges and recovery controls.
+
+For automatic game hints, the companion [device patch](mayfly-power.patch)
+targets `cupid-development/android_device_xiaomi_mayfly` at
+`7428d6999fbc9298c6f6b8ba58efbbb89d7764b4` on `lineage-24.0-6.6`.
+Apply it only in the device repository. Point `kernel` at this fork's
+checkout, including the matching HMBIRD changes, in the platform workspace.
+The manifest above points at upstream projects by default. A fresh sync
+of that manifest alone will not include local commits.
+
+From the LineageOS root on a clean device checkout, with Git signing configured
+
+```sh
+kernel="$PWD/kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel"
+patch="$kernel/vendor/xiaomi/sm8450-build/mayfly-power.patch"
+git -C device/xiaomi/mayfly apply --check "$patch"
+git -C device/xiaomi/mayfly am -S -s "$patch"
+export TARGET_MAYFLY_HMBIRD=true
+source build/envsetup.sh
+breakfast mayfly
+m bacon
+```
+
+The flag selects the QTI Power HAL mode extension, init rules and vendor
+policy together. Leave it unset when building for the stock kernel or a
+different device. Keep the same value through product selection and build.
+Integration targets `LineageOS/android_vendor_qcom_opensource_power` at
+`a6984e1ec7774cbd1956346b1f74d8b578138729`. Only one
+`qtipower.mode_ext_lib` can be selected at a time.
+
+The HAL forwards GAME and GAME_LOADING through a nonpersistent vendor
+property. Either active hint keeps the request asserted. After boot,
+vendor init writes the request to `/proc/hmbird_sched/power_mode`. Service
+exit or restart clears it. Existing SCX policies and manual profiles have
+priority. A rejected request requires another game hint to retry. These
+hints carry no PID. The scheduler follows the Android top-app cpuset.
+For explicit render-group telemetry use a manual session on a free policy.
+
+With an authorized administrative shell, inspect these values before,
+during and after a game that reports Android game mode
+
+```sh
+getprop vendor.power.hmbird.active
+cat /proc/hmbird_sched/power_mode
+cat /sys/kernel/sched_ext/root/ops
+cat /proc/hmbird_sched/hmbird_stats
+cat /proc/hmbird_sched/cpu_cluster_masks
+```
+
+The property reports the request. Confirm ownership using `power_mode` and
+`root/ops`. After the last hint clears, `power_mode` should read 0. If the
+framework fails to signal an exit, an administrator can stop HMBIRD with
+`echo 0 > /proc/hmbird_sched/scx_enable`. Keep SELinux enforcing. Check
+the built vendor init file, the HAL selection and device policy if the
+property changes while the scheduler remains inactive.

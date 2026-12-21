@@ -1,0 +1,159 @@
+From ddfb7561b7c94dc1a4fd690c41af7489bb718652 Mon Sep 17 00:00:00 2001
+From: dopaemon <polarisdp@gmail.com>
+Date: Mon, 21 Dec 2026 06:58:41 +0700
+Subject: [PATCH] mayfly: relay Android game hints to HMBIRD via vendor init
+
+Use QTI Power HAL's optional mode extension for GAME and GAME_LOADING.
+Publish their union as a nonpersistent private vendor property. Clear
+the request on HAL exit or restart. Scope the proc permission to the
+power_mode node and leave the HAL's capabilities unchanged.
+
+Enable the integration with TARGET_MAYFLY_HMBIRD=true when building
+the device alongside the matching kernel.
+
+Signed-off-by: dopaemon <polarisdp@gmail.com>
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 8ead96a..c78ba02 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -15,6 +15,11 @@ include device/xiaomi/sm8450-common/BoardConfigCommon.mk
+ # Audio
+ AUDIO_FEATURE_ENABLED_ULTRASOUND_PROXIMITY := true
+
++# Scheduler controls
++ifeq ($(TARGET_MAYFLY_HMBIRD),true)
++BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
++endif
++
+ # Properties
+ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/properties/system.prop
+ TARGET_VENDOR_PROP += $(DEVICE_PATH)/properties/vendor.prop
+diff --git a/device.mk b/device.mk
+index 7a2dedc..e3759af 100644
+--- a/device.mk
++++ b/device.mk
+@@ -30,6 +30,12 @@ PRODUCT_PACKAGES += \
+     SystemUIResMayfly \
+     WifiResMayfly
+
++# Use the QTI Power HAL extension only with the matching Mayfly kernel.
++ifeq ($(TARGET_MAYFLY_HMBIRD),true)
++$(call soong_config_set,qtipower,mode_ext_lib,//device/xiaomi/mayfly:libpower-mode-mayfly)
++PRODUCT_COPY_FILES += $(LOCAL_PATH)/power/init.mayfly.hmbird.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.mayfly.hmbird.rc
++endif
++
+ # PowerShare
+ PRODUCT_PACKAGES += \
+     vendor.lineage.powershare-service.default
+diff --git a/power/Android.bp b/power/Android.bp
+new file mode 100644
+index 0000000..3b3f4b1
+--- /dev/null
++++ b/power/Android.bp
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: Apache-2.0
++
++cc_library_static {
++    name: "libpower-mode-mayfly",
++    defaults: ["android.hardware.power-ndk_shared"],
++    vendor: true,
++    srcs: ["PowerMode.cpp"],
++    shared_libs: ["libbase", "liblog"],
++    cflags: ["-Wall", "-Wextra", "-Werror"],
++}
+diff --git a/power/PowerMode.cpp b/power/PowerMode.cpp
+new file mode 100644
+index 0000000..ade394f
+--- /dev/null
++++ b/power/PowerMode.cpp
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: Apache-2.0
++
++#include <aidl/android/hardware/power/Mode.h>
++#include <android-base/logging.h>
++#include <android-base/properties.h>
++
++#include <mutex>
++
++namespace aidl::android::hardware::power::impl {
++namespace {
++
++constexpr char kProperty[] = "vendor.power.hmbird.active";
++std::mutex modeLock;
++bool game;
++bool loading;
++
++}  // namespace
++
++bool isDeviceSpecificModeSupported(Mode type, bool* supported) {
++    if (type != Mode::GAME && type != Mode::GAME_LOADING) {
++        return false;
++    }
++    *supported = true;
++    return true;
++}
++
++bool setDeviceSpecificMode(Mode type, bool enabled) {
++    if (type != Mode::GAME && type != Mode::GAME_LOADING) {
++        return false;
++    }
++
++    // The framework may end GAME_LOADING while GAME is still asserted.
++    // vendor_init owns the single scheduler write, without granting the
++    // Power HAL general access to /proc or additional capabilities.
++    std::lock_guard<std::mutex> lock(modeLock);
++    (type == Mode::GAME ? game : loading) = enabled;
++    if (!::android::base::SetProperty(kProperty, game || loading ? "1" : "0")) {
++        LOG(ERROR) << "Cannot update " << kProperty;
++    }
++    return true;
++}
++
++}  // namespace aidl::android::hardware::power::impl
+diff --git a/power/init.mayfly.hmbird.rc b/power/init.mayfly.hmbird.rc
+new file mode 100644
+index 0000000..2beccdf
+--- /dev/null
++++ b/power/init.mayfly.hmbird.rc
+@@ -0,0 +1,13 @@
++# SPDX-License-Identifier: Apache-2.0
++# A hint received early in boot is re-evaluated when boot completes.
++on property:vendor.power.hmbird.active=1 && property:sys.boot_completed=1 && property:init.svc.vendor.power=running
++    write /proc/hmbird_sched/power_mode 1
++
++on property:vendor.power.hmbird.active=0
++    write /proc/hmbird_sched/power_mode 0
++
++on property:init.svc.vendor.power=stopped
++    setprop vendor.power.hmbird.active 0
++
++on property:init.svc.vendor.power=restarting
++    setprop vendor.power.hmbird.active 0
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+new file mode 100644
+index 0000000..a186921
+--- /dev/null
++++ b/sepolicy/vendor/genfs_contexts
+@@ -0,0 +1 @@
++genfscon proc /hmbird_sched/power_mode u:object_r:vendor_mayfly_hmbird_mode:s0
+diff --git a/sepolicy/vendor/hmbird.te b/sepolicy/vendor/hmbird.te
+new file mode 100644
+index 0000000..53f3f45
+--- /dev/null
++++ b/sepolicy/vendor/hmbird.te
+@@ -0,0 +1,7 @@
++# SPDX-License-Identifier: Apache-2.0
++vendor_internal_prop(vendor_mayfly_hmbird_prop)
++set_prop(hal_power_default, vendor_mayfly_hmbird_prop)
++set_prop(vendor_init, vendor_mayfly_hmbird_prop)
++
++type vendor_mayfly_hmbird_mode, fs_type, proc_type;
++allow vendor_init vendor_mayfly_hmbird_mode:file { open write };
+diff --git a/sepolicy/vendor/property_contexts b/sepolicy/vendor/property_contexts
+new file mode 100644
+index 0000000..30e5a91
+--- /dev/null
++++ b/sepolicy/vendor/property_contexts
+@@ -0,0 +1 @@
++vendor.power.hmbird.active u:object_r:vendor_mayfly_hmbird_prop:s0 exact enum 0 1
