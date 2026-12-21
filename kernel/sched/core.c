@@ -6995,6 +6995,10 @@ static void __sched notrace __schedule(unsigned int sched_mode)
 		psi_account_irqtime(rq, prev, next);
 		psi_sched_switch(prev, next, !task_on_rq_queued(prev));
 
+#ifdef CONFIG_SCHED_THERMAL_APPS
+		if (static_branch_unlikely(&thermal_apps_enabled))
+			thermal_apps_switch(prev, next);
+#endif
 		trace_sched_switch(sched_mode & SM_MASK_PREEMPT, prev, next, prev_state);
 
 		/* Also unlocks the rq: */

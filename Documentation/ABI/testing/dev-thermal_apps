@@ -3,83 +3,53 @@ Date:		December 2026
 KernelVersion:	6.6 (Mayfly)
 Description:
 		CONFIG_SCHED_THERMAL_APPS registers a misc character device
-		for Android CPU placement and demand control. The device mode
-		is 0600. Opening, reading and writing require CAP_SYS_ADMIN
-		in the initial user namespace. Android SELinux policy also
-		applies. Each write carries one command. An optional final
-		newline is accepted.
+		for an Android CPU performance list. The device mode is 0600.
+		Opening, reading and writing require CAP_SYS_ADMIN in the
+		initial user namespace. Android SELinux policy also applies.
 
-		The initial policy is empty with a default of 100. Rules
-		live in RAM. Install them after /data is available. For
-		example, from a privileged shell::
+		In a privileged shell after /data becomes available::
 
 		    echo com.termux > /dev/thermal_apps
 		    cat /dev/thermal_apps
 		    echo -com.termux > /dev/thermal_apps
 
-		Commands
+		Write one package per command. A leading minus removes that
+		package. Repeating an addition refreshes the mapping without
+		adding a duplicate. The optional USER: prefix selects another
+		Android user, for example 10:com.termux or -10:com.termux.
+		The default user is 0. Writing clear empties the list. The
+		device rejects numeric performance settings and default rules.
 
-		``[+][USER:]PACKAGE [PERCENT]``
-			Add or update a rule. USER defaults to Android user 0.
-			PERCENT is an integer from 1 through 100, default 100.
-			For example, ``10:com.termux 60`` applies to user 10.
+		Reads return one active package per line, in unspecified
+		order. Only secondary users have a USER: prefix. Reopen the
+		device for a new snapshot. An empty list reads as EOF. The
+		list is kept in memory and starts empty after a reboot.
 
-		``-[USER:]PACKAGE``
-			Remove the rule, including a stale entry.
+		When a listed normal task runs, schedutil and WALT request
+		full CPU demand at governor updates. On wakeup, the fair
+		scheduler and HMBIRD prefer a faster eligible idle CPU based
+		on available capacity. The list does not pin tasks or hold
+		a frequency floor while a package sleeps. Removing a package
+		stops its requests on subsequent governor samples. Other
+		UIDs contribute their usual demand.
 
-		``default PERCENT``
-			Set the fallback for ordinary Android app UIDs. For
-			example, after ``default 70`` and ``com.termux``,
-			Termux keeps its normal demand while unlisted apps
-			can have their demand reduced under thermal pressure.
+		Each cluster shares its clock. A request can affect other
+		tasks on that cluster. CPU affinity, utilization clamps,
+		governor timing, thermal limits and firmware still constrain
+		actual performance. GPU and device cooling controls are
+		unchanged.
 
-		``clear``
-			Remove all entries and restore the default of 100.
-
-		An explicit 100 rule exempts that UID from this demand
-		reduction. When the selected CPU has lost capacity, the
-		fair scheduler and HMBIRD may choose an allowed idle CPU
-		with more available capacity on wakeup. Both architectural
-		thermal pressure and cpufreq policy ceilings count for
-		placement. Other sources, such as power saving, can also
-		lower a policy ceiling. The default alone never enables
-		steering. Affinity, CPU hotplug and vendor halts still apply.
-
-		Values below 100 limit the normal task demand supplied to
-		schedutil and WALT to that percentage of the CPU's original
-		capacity. This requires reported thermal pressure and a
-		single runnable task on that CPU. Mixed runqueues are skipped.
-		Governor boosts, utilization clamps, other CPUs in the policy
-		and the available frequency steps can affect the final clock.
-		There is no frequency guarantee. This interface leaves shared
-		CPU limits, GPU limits, thermal zones, trips and firmware
-		protection intact.
-
-		Package names use dot-separated ASCII identifiers starting
-		with a letter. Each subsequent character can be a letter,
-		digit or underscore. The maximum name length is 255 bytes.
+		A package consists of dot-separated ASCII identifiers
+		starting with a letter. Subsequent characters can be letters,
+		digits or underscores. The maximum length is 255 bytes.
 		Registration resolves /data/user_de/USER/PACKAGE and checks
 		the directory owner against the user and app ID range
-		10000 through 19999. A missing directory gives ENOENT.
-		The rule follows the full real UID, including child programs
-		and packages sharing that UID. Processes using an isolated
-		UID are separate. Registering a second live package for an
-		already registered UID gives EEXIST. There are 64 entries,
-		including stale entries. Adding another gives ENOSPC.
+		10000 through 19999. The full real UID matches child programs
+		and packages sharing that UID. Isolated UIDs are separate.
+		Moving or deleting the watched directory, changing its owner
+		or unmounting its filesystem invalidates the mapping. Add the
+		package again after a reinstall.
 
-		Reopen the device to read a fresh snapshot. For example::
-
-		    version 1
-		    default 100
-		    app 0 com.termux 10123 100 active
-		    redirects 12
-		    limits 5
-
-		Each app record contains the Android user, package, full UID,
-		percentage and state. Record order is unspecified. A watched
-		directory removal, move, owner change or filesystem unmount
-		makes the rule stale. Stale rules cease to match. Write the
-		package name again after reinstall to resolve the new owner.
-		The two system-wide counters report alternative CPU choices
-		and reduced utilization samples since boot. Clearing rules
-		preserves the counters.
+		A missing directory or removal of an unknown package returns
+		ENOENT. A second package with the same registered UID returns
+		EEXIST. The list holds 64 entries. Exceeding it returns ENOSPC.

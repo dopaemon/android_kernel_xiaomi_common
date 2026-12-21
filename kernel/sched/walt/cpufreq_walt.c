@@ -85,6 +85,9 @@ struct waltgov_policy {
 
 struct waltgov_cpu {
 	struct waltgov_callback	cb;
+#ifdef CONFIG_SCHED_THERMAL_APPS
+	struct update_util_data	app_update;
+#endif
 	struct waltgov_policy	*wg_policy;
 	unsigned int		cpu;
 	struct walt_cpu_load	walt_load;
@@ -1535,6 +1538,17 @@ static void waltgov_exit(struct cpufreq_policy *policy)
 	cpufreq_disable_fast_switch(policy);
 }
 
+#ifdef CONFIG_SCHED_THERMAL_APPS
+static void waltgov_app_update(struct update_util_data *data, u64 time, unsigned int flags)
+{
+	struct waltgov_cpu *wg_cpu = container_of(data, struct waltgov_cpu, app_update);
+
+	/* All other updates continue to use WALT window accounting. */
+	if (flags & SCHED_CPUFREQ_APP)
+		waltgov_run_callback(cpu_rq(wg_cpu->cpu), WALT_CPUFREQ_BOOST_UPDATE_BIT);
+}
+#endif
+
 static int waltgov_start(struct cpufreq_policy *policy)
 {
 	struct waltgov_policy *wg_policy = policy->governor_data;
@@ -1563,6 +1577,9 @@ static int waltgov_start(struct cpufreq_policy *policy)
 		struct waltgov_cpu *wg_cpu = &per_cpu(waltgov_cpu, cpu);
 
 		waltgov_add_callback(cpu, &wg_cpu->cb, waltgov_update_freq);
+#ifdef CONFIG_SCHED_THERMAL_APPS
+		cpufreq_add_update_util_hook(cpu, &wg_cpu->app_update, waltgov_app_update);
+#endif
 	}
 
 	waltgov_disabled = false;
@@ -1574,8 +1591,12 @@ static void waltgov_stop(struct cpufreq_policy *policy)
 	struct waltgov_policy *wg_policy = policy->governor_data;
 	unsigned int cpu;
 
-	for_each_cpu(cpu, policy->cpus)
+	for_each_cpu(cpu, policy->cpus) {
+#ifdef CONFIG_SCHED_THERMAL_APPS
+		cpufreq_remove_update_util_hook(cpu);
+#endif
 		waltgov_remove_callback(cpu);
+	}
 
 	synchronize_rcu();
 

@@ -27,7 +27,7 @@ userspace protocols and performance of the original Fengchi stack are unknown.
 | CPU demand | Five frames of history, thermal pressure and CPU capacity feed the policy. WALT and schedutil remain available. No governor is replaced on activation. |
 | GameOpt | Runtime accounting includes SCX tasks. An explicitly selected game can own process-group telemetry. No PID is guessed for a HAL hint. |
 | Frequency limits | Per-policy scaling_min_freq_limit bounds the userspace minimum request. cpufreq_health reports floor and ceiling history, OPP voltages and WALT boost intervals. |
-| Per-app CPU policy | [`/dev/thermal_apps`](../../../Documentation/ABI/testing/dev-thermal_apps) accepts Android package names. It can steer a wakeup away from a capped CPU or reduce demand under thermal pressure. The initial list is empty. |
+| Per-app CPU policy | [`/dev/thermal_apps`](../../../Documentation/ABI/testing/dev-thermal_apps) accepts a package name to request full CPU demand while it runs. Prefix the name with a minus to remove it. Shared thermal limits remain in force. |
 | Synchronization | /dev/oplus_sync provides privileged software timelines using the existing Linux sync framework. |
 | Memory | UKSM, MGLRU, UX memory helpers, dynamic readahead, proactive compaction and global reclaim tuning under /proc/oplus_mem. |
 | Compressed swap | zram.ko stays in system_dlkm with LZ4 as the primary compressor. Packed backing blocks are an independent implementation. Packing is opt-in per device with an appropriate backing device. |

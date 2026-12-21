@@ -109,7 +109,7 @@ def check_modules(modules, symvers, release):
         raise ValueError(f'{symvers} lacks module_layout')
     links = {
         'sched-walt.ko': {'hmbird_cpu_util', 'cpufreq_stats_record_boost',
-                          'thermal_apps_enabled', 'thermal_apps_limit_util'},
+                          'thermal_apps_enabled', 'thermal_apps_boost_util'},
         'panel_event_notifier.ko': {'hmbird_panel_refresh'},
     }
     missing = links.keys() - modules.keys()

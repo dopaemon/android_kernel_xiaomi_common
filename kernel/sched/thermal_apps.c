@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Android package-specific CPU policies. Never change a cooling request. */
+/* Request full CPU performance for listed Android UIDs within policy limits. */
 #include <linux/ctype.h>
 #include <linux/fs_struct.h>
 #include <linux/fsnotify_backend.h>
@@ -8,6 +8,7 @@
 #include <linux/sched/cputime.h>
 #include <linux/sched/thermal_apps.h>
 #include <linux/seq_file.h>
+#include <linux/workqueue.h>
 
 #include "sched.h"
 
@@ -22,7 +23,6 @@ struct app_rule {
 	struct hlist_node node;
 	struct rcu_head rcu;
 	uid_t uid;
-	unsigned int percent;
 	bool stale;
 	char name[];
 };
@@ -33,10 +33,9 @@ static DEFINE_HASHTABLE(apps, 6);
 static DEFINE_MUTEX(app_lock);
 static struct fsnotify_group *app_group;
 static unsigned int nr_apps;
-static unsigned int default_percent = 100;
 static DEFINE_PER_CPU(unsigned int, app_freq_scale);
-static DEFINE_PER_CPU(unsigned long, app_redirects);
-static DEFINE_PER_CPU(unsigned long, app_limits);
+static void app_prune(struct work_struct *work);
+static DECLARE_WORK(app_prune_work, app_prune);
 
 /*
  * Track resolved policy ceilings, including Xiaomi userspace cooling.
@@ -77,38 +76,49 @@ static bool app_uid(uid_t uid)
 	return appid >= FIRST_APP && appid <= LAST_APP && uid <= INT_MAX;
 }
 
-/* Zero means no entry. Rules use the full UID, including the Android user. */
-static unsigned int app_percent(uid_t uid)
+/* Match the full UID of the task, including the Android user. Caller holds RCU. */
+static bool app_listed(struct task_struct *p)
 {
 	struct app_rule *rule;
+	uid_t uid;
 
+	if (READ_ONCE(p->policy) != SCHED_NORMAL || READ_ONCE(p->flags) & PF_KTHREAD ||
+	    is_idle_task(p))
+		return false;
+	uid = __kuid_val(task_uid(p));
 	hash_for_each_possible_rcu(apps, rule, node, uid) {
 		if (rule->uid == uid && !READ_ONCE(rule->stale))
-			return READ_ONCE(rule->percent);
+			return true;
 	}
-	return 0;
+	return false;
+}
+
+/*
+ * Enqueue can sample the old task and short bursts may end before the
+ * next tick. Notify the governor once rq->curr names the incoming task.
+ */
+void thermal_apps_switch(struct task_struct *prev, struct task_struct *next)
+{
+	guard(rcu)();
+	if (app_listed(prev) != app_listed(next))
+		cpufreq_update_util(this_rq(), SCHED_CPUFREQ_APP);
 }
 
 int thermal_apps_pick_cpu(struct task_struct *p, int target, const struct cpumask *idle)
 {
-	unsigned long orig, best_cap, ceiling;
+	unsigned long best_cap, ceiling;
 	int cpu, best = target;
 
-	if (target < 0 || target >= nr_cpu_ids || p->policy != SCHED_NORMAL ||
-	    p->flags & PF_KTHREAD)
-		return target;
-
-	orig = arch_scale_cpu_capacity(target);
-	best_cap = app_capacity(target);
-	if (best_cap >= orig)
+	if (target < 0 || target >= nr_cpu_ids)
 		return target;
 
 	guard(rcu)();
-	if (app_percent(__kuid_val(task_uid(p))) != 100)
+	if (!app_listed(p))
 		return target;
 
-	/* Stop looking once the original capacity or the task clamp is met. */
-	ceiling = min(orig, uclamp_eff_value(p, UCLAMP_MAX));
+	/* Prefer the fastest eligible idle CPU even before throttling starts. */
+	ceiling = uclamp_eff_value(p, UCLAMP_MAX);
+	best_cap = app_capacity(target);
 	if (best_cap >= ceiling)
 		return target;
 
@@ -118,59 +128,42 @@ int thermal_apps_pick_cpu(struct task_struct *p, int target, const struct cpumas
 		if (cpu == target || (idle && !cpumask_test_cpu(cpu, idle)) ||
 		    !available_idle_cpu(cpu) || !thermal_apps_cpu_allowed(p, cpu))
 			continue;
-		cap = min(ceiling, app_capacity(cpu));
+		cap = app_capacity(cpu);
 		if (cap > best_cap) {
 			best = cpu;
 			best_cap = cap;
-			if (cap == ceiling)
+			if (cap >= ceiling)
 				break;
 		}
 	}
-	if (best != target)
-		this_cpu_inc(app_redirects);
 	return best;
 }
 
 /*
- * Limit only the individual CPU's input, before shared policy aggregation.
- * Never clamp a mixed runqueue or increase the original utilization.
+ * Sample the running task, including when the governor aggregates a remote
+ * CPU. Never store a floor in the shared cpufreq policy or in a task.
  */
-unsigned long thermal_apps_limit_util(int cpu, unsigned long util)
+unsigned long thermal_apps_boost_util(int cpu, unsigned long util)
 {
 	struct rq *rq = cpu_rq(cpu);
-	unsigned long cap, limit;
+	unsigned long cap = arch_scale_cpu_capacity(cpu);
 	struct task_struct *p;
-	unsigned int percent;
-	uid_t uid;
 
-	if (!util || !arch_scale_thermal_pressure(cpu) || READ_ONCE(rq->nr_running) != 1)
+	if (util >= cap)
 		return util;
 
 	guard(rcu)();
 	p = rcu_dereference(rq->curr);
-	if (!p || READ_ONCE(p->policy) != SCHED_NORMAL || READ_ONCE(p->flags) & PF_KTHREAD ||
-	    READ_ONCE(p->on_rq) != TASK_ON_RQ_QUEUED || is_idle_task(p))
+	if (!p || READ_ONCE(p->on_rq) != TASK_ON_RQ_QUEUED || !app_listed(p))
 		return util;
-	uid = __kuid_val(task_uid(p));
-	if (!app_uid(uid))
-		return util;
-	percent = app_percent(uid);
-	if (!percent)
-		percent = READ_ONCE(default_percent);
-	if (percent == 100)
-		return util;
-	cap = arch_scale_cpu_capacity(cpu);
-	limit = cap * percent / 100;
-	if (util <= limit)
-		return util;
-	this_cpu_inc(app_limits);
-	return limit;
+
+	return max(util, min(cap, uclamp_eff_value(p, UCLAMP_MAX)));
 }
-EXPORT_SYMBOL_GPL(thermal_apps_limit_util);
+EXPORT_SYMBOL_GPL(thermal_apps_boost_util);
 
 /*
  * A removed or renamed package directory must not pass a rule to a new
- * owner of the old UID. Keep a stale record visible until re-added.
+ * owner of the old UID. Stop matching immediately and unhook it off-path.
  */
 static int app_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode,
 		     struct inode *dir, const struct qstr *name, u32 cookie)
@@ -178,8 +171,10 @@ static int app_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode,
 	struct app_rule *rule = container_of(mark, struct app_rule, mark);
 
 	if (mask & (FS_DELETE_SELF | FS_MOVE_SELF | FS_UNMOUNT) ||
-	    !inode || __kuid_val(READ_ONCE(inode->i_uid)) != rule->uid)
+	    !inode || __kuid_val(READ_ONCE(inode->i_uid)) != rule->uid) {
 		WRITE_ONCE(rule->stale, true);
+		schedule_work(&app_prune_work);
+	}
 	return 0;
 }
 
@@ -224,8 +219,7 @@ static bool app_name_valid(const char *name)
  * Resolve the package's device-encrypted data directory in the init
  * namespace. Never parse task names or touch a filesystem in the scheduler.
  */
-static struct app_rule *app_resolve(const char *name, unsigned int user,
-				    unsigned int percent)
+static struct app_rule *app_resolve(const char *name, unsigned int user)
 {
 	char path[APP_NAME_MAX + 32];
 	struct app_rule *rule;
@@ -254,7 +248,6 @@ static struct app_rule *app_resolve(const char *name, unsigned int user,
 	}
 	memcpy(rule->name, name, size);
 	rule->uid = __kuid_val(READ_ONCE(inode->i_uid));
-	rule->percent = percent;
 	fsnotify_init_mark(&rule->mark, app_group);
 	rule->mark.mask = FS_MOVE_SELF | FS_DELETE_SELF | FS_UNMOUNT | FS_ATTRIB;
 	ret = fsnotify_add_inode_mark(&rule->mark, inode, 0);
@@ -292,7 +285,23 @@ static void app_remove(struct app_rule *rule)
 	app_drop(rule);
 }
 
-static int app_change(char *name, unsigned int percent, bool remove)
+/* fsnotify callbacks can run while holding filesystem locks. */
+static void app_prune(struct work_struct *work)
+{
+	struct app_rule *rule;
+	struct hlist_node *tmp;
+	unsigned int bkt;
+
+	guard(mutex)(&app_lock);
+	hash_for_each_safe(apps, bkt, tmp, rule, node) {
+		if (READ_ONCE(rule->stale))
+			app_remove(rule);
+	}
+	if (!nr_apps)
+		static_branch_disable(&thermal_apps_enabled);
+}
+
+static int app_change(char *name, bool remove)
 {
 	struct app_rule *rule, *other, *old = NULL;
 	unsigned int user = 0, bkt;
@@ -322,7 +331,7 @@ static int app_change(char *name, unsigned int percent, bool remove)
 	}
 	if (!old && nr_apps == APP_LIMIT)
 		return -ENOSPC;
-	rule = app_resolve(name, user, percent);
+	rule = app_resolve(name, user);
 	if (IS_ERR(rule))
 		return PTR_ERR(rule);
 	/* Multiple packages can share a UID. Never silently replace a sibling. */
@@ -343,31 +352,16 @@ static int app_command(char *cmd)
 {
 	struct app_rule *rule;
 	struct hlist_node *tmp;
-	unsigned int percent = 100, bkt;
-	char *value;
+	unsigned int bkt;
 
 	if (!strcmp(cmd, "clear")) {
 		hash_for_each_safe(apps, bkt, tmp, rule, node)
 			app_remove(rule);
-		WRITE_ONCE(default_percent, 100);
 		return 0;
 	}
-
-	value = strchr(cmd, ' ');
-	if (value) {
-		*value++ = 0;
-		if (kstrtouint(value, 10, &percent) || !percent || percent > 100)
-			return -EINVAL;
-		if (!strcmp(cmd, "default")) {
-			WRITE_ONCE(default_percent, percent);
-			return 0;
-		}
-		if (*cmd == '-')
-			return -EINVAL;
-	}
 	if (*cmd == '-')
-		return app_change(cmd + 1, 0, true);
-	return app_change(*cmd == '+' ? cmd + 1 : cmd, percent, false);
+		return app_change(cmd + 1, true);
+	return app_change(cmd, false);
 }
 
 static ssize_t app_write(struct file *file, const char __user *buf, size_t count,
@@ -390,7 +384,7 @@ static ssize_t app_write(struct file *file, const char __user *buf, size_t count
 	ret = app_command(strim(text));
 	if (ret)
 		return ret;
-	if (nr_apps || default_percent < 100)
+	if (nr_apps)
 		static_branch_enable(&thermal_apps_enabled);
 	else
 		static_branch_disable(&thermal_apps_enabled);
@@ -400,22 +394,18 @@ static ssize_t app_write(struct file *file, const char __user *buf, size_t count
 static int app_show(struct seq_file *m, void *v)
 {
 	struct app_rule *rule;
-	unsigned long redirects = 0, limits = 0;
 	unsigned int bkt;
-	int cpu;
 
 	guard(mutex)(&app_lock);
-	seq_printf(m, "version 1\ndefault %u\n", default_percent);
 	hash_for_each(apps, bkt, rule, node) {
-		seq_printf(m, "app %u %s %u %u %s\n", rule->uid / USER_RANGE,
-			   rule->name, rule->uid, rule->percent,
-			   READ_ONCE(rule->stale) ? "stale" : "active");
+		unsigned int user = rule->uid / USER_RANGE;
+
+		if (READ_ONCE(rule->stale))
+			continue;
+		if (user)
+			seq_printf(m, "%u:", user);
+		seq_printf(m, "%s\n", rule->name);
 	}
-	for_each_possible_cpu(cpu) {
-		redirects += READ_ONCE(per_cpu(app_redirects, cpu));
-		limits += READ_ONCE(per_cpu(app_limits, cpu));
-	}
-	seq_printf(m, "redirects %lu\nlimits %lu\n", redirects, limits);
 	return 0;
 }
 
