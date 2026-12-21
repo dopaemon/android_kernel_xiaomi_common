@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
@@ -109,11 +110,20 @@ pkg_install(
     destdir = "out/xiaomi_sm8450/dist",
 )
 
+# LineageOS kernel.mk uses this name for both system staging and vendor
+# exclusion. Keep the original name for standalone packaging tools.
+copy_file(
+    name = "sm8450_system_dlkm_load",
+    src = "//vendor/xiaomi/sm8450-kernel:gki_system_dlkm_modules_arm64",
+    out = "system_dlkm.modules.load",
+)
+
 pkg_files(
     name = "sm8450_dist_files",
     srcs = [
         "//vendor/xiaomi/sm8450-kernel:waipio_perf",
         ":modules_install",
+        ":sm8450_system_dlkm_load",
         ":sm8450_uapi_headers_dist_files",
         # Standalone (non-GKI) build: Image and all in-tree modules come from
         # waipio_perf; the GKI module list says which go to system_dlkm.

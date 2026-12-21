@@ -208,6 +208,9 @@ def check_dist(dist, lists):
     print('Cape base and Mayfly board ID present')
     modules = {p.name: p for p in dist.glob('*.ko')}
     system = names(dist / 'gki_system_dlkm_modules_arm64')
+    if ((dist / 'system_dlkm.modules.load').read_bytes() !=
+            (dist / 'gki_system_dlkm_modules_arm64').read_bytes()):
+        raise ValueError('LineageOS and standalone system module lists differ')
     if 'zram.ko' not in system or 'spadfs.ko' not in modules:
         raise ValueError('Missing zram in system_dlkm or SPADFS in the module set')
     isolated = {'system_dlkm': system}
