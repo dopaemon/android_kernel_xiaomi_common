@@ -5506,9 +5506,9 @@ void xm_charger_debug_info_print_work(struct work_struct *work)
 
 		interval = CHARGING_PERIOD_S;
 		schedule_delayed_work(&bcdev->charger_debug_info_print_work, interval * HZ);
-		bcdev->debug_work_en = 1;
+		WRITE_ONCE(bcdev->debug_work_en, true);
 	} else {
-		bcdev->debug_work_en = 0;
+		WRITE_ONCE(bcdev->debug_work_en, false);
 	}
 
 }
@@ -5526,6 +5526,8 @@ static int add_xiaomi_uevent(const struct device *dev, struct kobj_uevent_env *e
 	int val;
 #endif
 #endif
+	if (!bcdev)
+		return 0;
 	prop_buf = (char *)get_zeroed_page(GFP_KERNEL);
 	if (!prop_buf)
 		return 0;

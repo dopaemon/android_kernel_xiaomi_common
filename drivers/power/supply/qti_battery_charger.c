@@ -369,12 +369,11 @@ static void battery_chg_state_cb(void *priv, enum pmic_glink_state state)
 	atomic_set(&bcdev->state, state);
 	if (state == PMIC_GLINK_STATE_DOWN)
 		atomic_inc(&bcdev->link_generation);
-	up_write(&bcdev->state_sem);
-
 	if (state == PMIC_GLINK_STATE_UP)
 		schedule_work(&bcdev->subsys_up_work);
 	else if (state == PMIC_GLINK_STATE_DOWN)
 		bcdev->notify_en = false;
+	up_write(&bcdev->state_sem);
 }
 
 /**
@@ -1107,14 +1106,20 @@ static int battery_chg_callback(void *priv, void *data, size_t len)
 		up_read(&bcdev->state_sem);
 		return 0;
 	}
-	up_read(&bcdev->state_sem);
-
 	if (hdr->opcode == BC_NOTIFY_IND)
 		handle_notification(bcdev, data, len);
 	else
 		handle_message(bcdev, data, len);
+	up_read(&bcdev->state_sem);
 
 	return 0;
+}
+
+static void battery_chg_schedule_debug(struct battery_chg_dev *bcdev)
+{
+	guard(rwsem_read)(&bcdev->state_sem);
+	if (bcdev->initialized && !READ_ONCE(bcdev->debug_work_en))
+		schedule_delayed_work(&bcdev->charger_debug_info_print_work, 5 * HZ);
 }
 
 int wls_psy_get_prop(struct power_supply *psy,
@@ -1145,8 +1150,8 @@ int wls_psy_get_prop(struct power_supply *psy,
 	if (prop == POWER_SUPPLY_PROP_ONLINE) {
 		if (pval->intval == 1 && bcdev->report_power_absent)
 			pval->intval = 0;
-		if (bcdev->debug_work_en == 0 && pval->intval == 1)
-			schedule_delayed_work(&bcdev->charger_debug_info_print_work, 5 * HZ);
+		if (pval->intval == 1)
+			battery_chg_schedule_debug(bcdev);
 	}
 
 	return 0;
@@ -1316,8 +1321,8 @@ int usb_psy_get_prop(struct power_supply *psy,
 		if (bcdev->report_connector_temp)
 			pval->intval = 0;
 #endif
-		if (bcdev->debug_work_en == 0 && pval->intval == 1)
-			schedule_delayed_work(&bcdev->charger_debug_info_print_work, 5 * HZ);
+		if (pval->intval == 1)
+			battery_chg_schedule_debug(bcdev);
 	}
 
 	return 0;
@@ -1828,12 +1833,20 @@ static int power_supply_read_temp(struct thermal_zone_device *tzd,
 static struct thermal_zone_device_ops psy_tzd_ops = {
 	.get_temp = power_supply_read_temp,
 };
+
+static void xm_unregister_battery_zone(void *data)
+{
+	thermal_zone_device_unregister(data);
+}
 #endif
 
 static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
 {
 	struct power_supply_config psy_cfg = {};
+#if defined(CONFIG_BQ_FUEL_GAUGE)
+	struct thermal_zone_device *zone;
 	struct power_supply *psy;
+#endif
 	int rc;
 
 	psy_cfg.drv_data = bcdev;
@@ -1851,10 +1864,21 @@ static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
 		pr_err("Failed to register battery power supply, rc=%d\n", rc);
 		return rc;
 	}
-	psy = bcdev->psy_list[PSY_TYPE_BATTERY].psy;
 #if defined(CONFIG_BQ_FUEL_GAUGE)
-	psy->tzd = thermal_tripless_zone_device_register(psy->desc->name,
-					psy, &psy_tzd_ops, NULL);
+	/*
+	 * The power supply core owns psy->tzd on Waipio. Keep both
+	 * registrations alive until their respective owners tear down.
+	 */
+	psy = bcdev->psy_list[PSY_TYPE_BATTERY].psy;
+	zone = thermal_tripless_zone_device_register(psy->desc->name, psy,
+						     &psy_tzd_ops, NULL);
+	if (IS_ERR(zone)) {
+		dev_warn(bcdev->dev, "Battery thermal sensor unavailable: %pe\n", zone);
+	} else {
+		rc = devm_add_action_or_reset(bcdev->dev, xm_unregister_battery_zone, zone);
+		if (rc)
+			return rc;
+	}
 #endif
 
 	psy_cfg.attr_grp = NULL;
@@ -3233,6 +3257,35 @@ static const struct thermal_cooling_device_ops battery_tcd_ops = {
 	.set_cur_state = battery_chg_set_cur_charge_cntl_limit,
 };
 
+static void battery_chg_disconnect(struct battery_chg_dev *bcdev)
+{
+	/* First restore any FCC vote while the DSP can still acknowledge it. */
+	xm_bypass_charge_stop(bcdev);
+	unregister_reboot_notifier(&bcdev->reboot_notifier);
+	unregister_reboot_notifier(&bcdev->shutdown_notifier);
+	if (bcdev->notifier_cookie)
+		panel_event_notifier_unregister(bcdev->notifier_cookie);
+
+	/* Let an outstanding property transaction finish before closing RX. */
+	scoped_guard(mutex, &bcdev->rw_lock) {
+		guard(rwsem_write)(&bcdev->state_sem);
+		bcdev->initialized = false;
+		atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
+	}
+
+	cancel_work_sync(&bcdev->subsys_up_work);
+	cancel_work_sync(&bcdev->usb_type_work);
+	cancel_work_sync(&bcdev->battery_check_work);
+	cancel_work_sync(&bcdev->pen_notifier_work);
+	cancel_work_sync(&bcdev->current_battery_level_notifier_work);
+	cancel_delayed_work_sync(&bcdev->xm_prop_change_work);
+	cancel_delayed_work_sync(&bcdev->charger_debug_info_print_work);
+#if defined(CONFIG_BQ_FG_UPDATE)
+	cancel_delayed_work_sync(&bcdev->batt_update_work);
+#endif
+	pmic_glink_unregister_client(bcdev->client);
+}
+
 static int battery_chg_probe(struct platform_device *pdev)
 {
 	struct battery_chg_dev *bcdev;
@@ -3319,10 +3372,6 @@ static int battery_chg_probe(struct platform_device *pdev)
 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_UP);
 	bcdev->dev = dev;
 
-	rc = battery_chg_register_panel_notifier(bcdev);
-	if (rc < 0)
-		return rc;
-
 	client_data.id = MSG_OWNER_BC;
 	client_data.name = "battery_charger";
 	client_data.msg_cb = battery_chg_callback;
@@ -3335,7 +3384,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 		if (rc != -EPROBE_DEFER)
 			dev_err(dev, "Error in registering with pmic_glink %d\n",
 				rc);
-		goto reg_error;
+		return rc;
 	}
 
 	down_write(&bcdev->state_sem);
@@ -3403,12 +3452,13 @@ static int battery_chg_probe(struct platform_device *pdev)
 	device_init_wakeup(bcdev->dev, true);
 	schedule_work(&bcdev->usb_type_work);
 	schedule_delayed_work(&bcdev->charger_debug_info_print_work, 5 * HZ);
-	bcdev->debug_work_en = 1;
+	WRITE_ONCE(bcdev->debug_work_en, true);
 
 	bcdev->shutdown_delay_en = true;
 	bcdev->slave_fg_verify_flag = false;
 	bcdev->battery_auth = false;
 	bcdev->slave_battery_auth = false;
+	bcdev->original_type = dev->type;
 	dev->type = &dev_type_xiaomi_uevent;
 #if defined(CONFIG_OF) && defined(CONFIG_DRM_PANEL)
 	INIT_WORK(&bcdev->notify_blankstate_work, notify_blankstate_changed_work);
@@ -3435,23 +3485,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 
 	return 0;
 error:
-	xm_bypass_charge_stop(bcdev);
-	down_write(&bcdev->state_sem);
-	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
-	bcdev->initialized = false;
-	up_write(&bcdev->state_sem);
-
-	pmic_glink_unregister_client(bcdev->client);
-	cancel_work_sync(&bcdev->usb_type_work);
-	cancel_work_sync(&bcdev->subsys_up_work);
-	cancel_work_sync(&bcdev->battery_check_work);
-	complete(&bcdev->ack);
-	unregister_reboot_notifier(&bcdev->reboot_notifier);
-	unregister_reboot_notifier(&bcdev->shutdown_notifier);
-reg_error:
-	if (bcdev->notifier_cookie)
-		panel_event_notifier_unregister(bcdev->notifier_cookie);
-
+	battery_chg_disconnect(bcdev);
 	return rc;
 }
 
@@ -3459,39 +3493,29 @@ static int battery_chg_remove(struct platform_device *pdev)
 {
 	struct battery_chg_dev *bcdev = platform_get_drvdata(pdev);
 
-	xm_bypass_charge_stop(bcdev);
-	down_write(&bcdev->state_sem);
-	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
-	bcdev->initialized = false;
-	up_write(&bcdev->state_sem);
-
-	if (bcdev->notifier_cookie)
-		panel_event_notifier_unregister(bcdev->notifier_cookie);
-
-	device_init_wakeup(bcdev->dev, false);
+	/* KOBJ_UNBIND is sent after the driver data has been cleared. */
+	pdev->dev.type = bcdev->original_type;
 	debugfs_remove_recursive(bcdev->debugfs_dir);
-	class_unregister(&bcdev->battery_class);
-	pmic_glink_unregister_client(bcdev->client);
-	cancel_work_sync(&bcdev->subsys_up_work);
-	cancel_work_sync(&bcdev->usb_type_work);
-	cancel_work_sync(&bcdev->battery_check_work);
-	unregister_reboot_notifier(&bcdev->reboot_notifier);
-	unregister_reboot_notifier(&bcdev->shutdown_notifier);
-
-#if defined(CONFIG_OF) && defined(CONFIG_DRM_PANEL)
-	if (active_panel && !IS_ERR(cookie)) {
-		panel_event_notifier_unregister(cookie);
-	} else {
-		printk(KERN_ERR "%s:main panel_event_notifier_unregister falt\n", __func__);
-	}
-	if(bcdev->support_dual_panel) {
-		if(active_panel_sec && !IS_ERR(cookie1)) {
-			panel_event_notifier_unregister(cookie1);
-		} else {
-			printk(KERN_ERR "%s:flip panel_event_notifier_unregister falt\n", __func__);
-		}
-	}
+#ifndef CONFIG_MI_CHARGER_M81
+	charger_unreg_notifier(&bcdev->chg_nb);
 #endif
+#if defined(CONFIG_OF) && defined(CONFIG_DRM_PANEL)
+	cancel_delayed_work_sync(&bcdev->panel_notify_register_work);
+	if (bcdev->support_dual_panel)
+		cancel_delayed_work_sync(&bcdev->panel_sec_notify_register_work);
+	if (!IS_ERR_OR_NULL(cookie))
+		panel_event_notifier_unregister(cookie);
+	if (!IS_ERR_OR_NULL(cookie1))
+		panel_event_notifier_unregister(cookie1);
+	cookie = NULL;
+	cookie1 = NULL;
+	active_panel = NULL;
+	active_panel_sec = NULL;
+	cancel_work_sync(&bcdev->notify_blankstate_work);
+#endif
+	battery_chg_disconnect(bcdev);
+	class_unregister(&bcdev->battery_class);
+	device_init_wakeup(bcdev->dev, false);
 
 	return 0;
 }
