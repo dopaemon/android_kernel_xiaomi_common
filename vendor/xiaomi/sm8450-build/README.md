@@ -99,8 +99,10 @@ verify firmware compatibility, module signatures or boot on a physical device.
 
 ## LineageOS game hints on Mayfly
 
-The kernel boots with HMBIRD inactive. The manual session controller works
-independently of the device changes. See
+Mayfly starts full HMBIRD at boot. Use `hmbird_boot=0` on the kernel
+command line to skip automatic startup, or run
+`echo 0 > /proc/hmbird_sched/scx_enable` as an administrator before
+using a session controller or handing ownership to the Power HAL. See
 [HMBIRD on Android 6.6](../../../Documentation/scheduler/hmbird.rst) for
 the required privileges and recovery controls.
 

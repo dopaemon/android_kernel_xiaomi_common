@@ -35,12 +35,13 @@ userspace protocols and performance of the original Fengchi stack are unknown.
 | Network | BBR3 and FQ are kernel defaults. FQ-CoDel, BBR, BBRplus, Brutal, ipset, IPVLAN, IPVTAP and MACVTAP are available. |
 | Thermal and charging | The Xiaomi thermal_message sensor files report board temperatures. Battery, charger, gauge and cooling drivers retain their hardware limits and calibration. |
 
-The manual scheduler and the Power HAL share the SCX instance. Use
-`sh hmbird.sh check` in an authorized administrative shell to inspect
+The Waipio performance configuration starts full HMBIRD at boot.
+The boot policy, manual sessions and the Power HAL share one SCX instance.
+Use `sh hmbird.sh check` in an authorized administrative shell to inspect
 ownership, the refresh rate and CPU policy topology. The output
 of `getprop vendor.power.hmbird.active` expresses a request from the HAL.
 The value of `/proc/hmbird_sched/power_mode` identifies a request actually
-owned by the HAL. A manual session can own HMBIRD with power_mode equal to 0.
+owned by the HAL. Boot and manual registrations have power_mode equal to 0.
 
 ## Configuration choices
 
