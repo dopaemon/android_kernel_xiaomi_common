@@ -102,13 +102,14 @@ static int xm_bypass_allowed(struct battery_chg_dev *bcdev)
 	if (rc || val)
 		return rc ?: -EBUSY;
 	if (bcdev->support_reverse_chg) {
-		rc = xm_read(bcdev, PSY_TYPE_XM, XM_PROP_REVERSE_CHG_MODE, &val);
-		if (rc || val)
-			return rc ?: -EBUSY;
+		/* WLS boost has a common ID across the different Xiaomi XM layouts. */
 		rc = xm_read(bcdev, PSY_TYPE_WLS, WLS_BOOST_EN, &val);
 		if (rc || val)
 			return rc ?: -EBUSY;
 	}
+	rc = xm_read(bcdev, PSY_TYPE_XM, XM_PROP_VBUS_DISABLE, &val);
+	if (rc || val)
+		return rc ?: -EBUSY;
 	rc = xm_read(bcdev, PSY_TYPE_XM, XM_PROP_INPUT_SUSPEND, &val);
 	if (rc || val)
 		return rc ?: -EBUSY;
@@ -208,6 +209,11 @@ static int xm_bypass_enable(struct battery_chg_dev *bcdev)
 		if (rc == -ENODATA || rc == -EBUSY)
 			return rc;
 		bcdev->bypass_state = XM_BYPASS_RELEASING;
+		if (rc)
+			goto release;
+
+		/* Losing input during the SET can itself make FCC read as zero. */
+		rc = xm_bypass_allowed(bcdev);
 		if (rc)
 			goto release;
 	}
