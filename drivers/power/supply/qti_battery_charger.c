@@ -188,58 +188,72 @@ static int battery_chg_fw_write(struct battery_chg_dev *bcdev, void *data,
 	return rc;
 }
 
-int battery_chg_write(struct battery_chg_dev *bcdev, void *data,
-				int len)
+/*
+ * Telemetry clients may use the last cached value while the DSP is down.
+ * Charging control, on the other hand, needs a reply to this property on
+ * this connection. Never hold state_sem across a wait for a GLINK callback.
+ */
+static int battery_chg_xfer(struct battery_chg_dev *bcdev, void *data, int len,
+			    u32 expected, u32 *result)
 {
-	int rc;
+	int generation, rc;
 
-	/*
-	 * When the subsystem goes down, it's better to return the last
-	 * known values until it comes back up. Hence, return 0 so that
-	 * pmic_glink_write() is not attempted until pmic glink is up.
-	 */
-	down_read(&bcdev->state_sem);
-	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_DOWN) {
-		pr_debug("glink state is down\n");
-		up_read(&bcdev->state_sem);
-		return 0;
+	guard(mutex)(&bcdev->rw_lock);
+	scoped_guard(rwsem_read, &bcdev->state_sem) {
+		generation = atomic_read(&bcdev->link_generation);
+		if (atomic_read(&bcdev->state) != PMIC_GLINK_STATE_UP)
+			return expected ? -ENOTCONN : 0;
 	}
-	up_read(&bcdev->state_sem);
+	if (bcdev->debug_battery_detected && bcdev->block_tx)
+		return expected ? -EBUSY : 0;
 
-	if (bcdev->debug_battery_detected && bcdev->block_tx) {
-		return 0;
-	}
-
-	mutex_lock(&bcdev->rw_lock);
 	reinit_completion(&bcdev->ack);
 	bcdev->error_prop = false;
+	WRITE_ONCE(bcdev->strict_reply, expected);
 	rc = pmic_glink_write(bcdev->client, data, len);
-	if (!rc) {
-		rc = wait_for_completion_timeout(&bcdev->ack,
-					msecs_to_jiffies(BC_WAIT_TIME_MS));
-		if (!rc) {
-			pr_err("Error, timed out sending message\n");
-			mutex_unlock(&bcdev->rw_lock);
-			return -ETIMEDOUT;
-		}
-		rc = 0;
-
-		/*
-		 * In case the opcode used is not supported, the remote
-		 * processor might ack it immediately with a return code indicating
-		 * an error. This additional check is to check if such an error has
-		 * happened and return immediately with error in that case. This
-		 * avoids wasting time waiting in the above timeout condition for this
-		 * type of error.
-		 */
-		if (bcdev->error_prop) {
-			bcdev->error_prop = false;
-			rc = -ENODATA;
-		}
+	if (!rc && !wait_for_completion_timeout(&bcdev->ack,
+					       msecs_to_jiffies(BC_WAIT_TIME_MS))) {
+		pr_err_ratelimited("Timed out sending message\n");
+		rc = -ETIMEDOUT;
 	}
-	mutex_unlock(&bcdev->rw_lock);
+	WRITE_ONCE(bcdev->strict_reply, 0);
+	if (rc)
+		return rc;
+	if (expected && (generation != atomic_read(&bcdev->link_generation) ||
+			 atomic_read(&bcdev->state) != PMIC_GLINK_STATE_UP))
+		return -ENOTCONN;
+	if (bcdev->error_prop) {
+		bcdev->error_prop = false;
+		return -ENODATA;
+	}
+	if (result)
+		*result = bcdev->strict_value;
+	return 0;
+}
 
-	return rc;
+int battery_chg_write(struct battery_chg_dev *bcdev, void *data, int len)
+{
+	return battery_chg_xfer(bcdev, data, len, 0, NULL);
+}
+
+int battery_chg_xfer_property(struct battery_chg_dev *bcdev, enum psy_type type,
+			      u32 id, bool set, u32 *value)
+{
+	struct psy_state *pst = &bcdev->psy_list[type];
+	struct battery_charger_req_msg req = {
+		.hdr.owner = MSG_OWNER_BC,
+		.hdr.type = MSG_TYPE_REQ_RESP,
+		.hdr.opcode = set ? pst->opcode_set : pst->opcode_get,
+		.property_id = id,
+		.value = set ? *value : 0,
+	};
+
+	if (id >= pst->prop_count || id > U16_MAX)
+		return -EOPNOTSUPP;
+
+	return battery_chg_xfer(bcdev, &req, sizeof(req),
+				(req.hdr.opcode << 16) | id,
+				set ? NULL : value);
 }
 
 int write_property_id(struct battery_chg_dev *bcdev,
@@ -353,6 +367,8 @@ static void battery_chg_state_cb(void *priv, enum pmic_glink_state state)
 		return;
 	}
 	atomic_set(&bcdev->state, state);
+	if (state == PMIC_GLINK_STATE_DOWN)
+		atomic_inc(&bcdev->link_generation);
 	up_write(&bcdev->state_sem);
 
 	if (state == PMIC_GLINK_STATE_UP)
@@ -505,7 +521,17 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 	struct wireless_fw_update_status *fw_update_msg;
 	struct wireless_fw_get_version_resp *fw_ver_msg;
 	struct psy_state *pst;
+	u32 expected = READ_ONCE(bcdev->strict_reply);
 	bool ack_set = false;
+
+	/* A late response to a different request must not satisfy this wait. */
+	if (expected && resp_msg->hdr.opcode != BC_WLS_FW_PUSH_BUF_RESP &&
+	    resp_msg->hdr.opcode != BC_WLS_FW_UPDATE_STATUS_RESP) {
+		if (len != sizeof(*resp_msg) || resp_msg->hdr.opcode != (expected >> 16) ||
+		    resp_msg->property_id != (expected & 0xffff))
+			return;
+		bcdev->strict_value = resp_msg->value;
+	}
 
 	switch (resp_msg->hdr.opcode) {
 	case BC_BATTERY_STATUS_GET:
@@ -1059,6 +1085,9 @@ static int battery_chg_callback(void *priv, void *data, size_t len)
 {
 	struct pmic_glink_hdr *hdr = data;
 	struct battery_chg_dev *bcdev = priv;
+
+	if (len < sizeof(*hdr))
+		return -EINVAL;
 
 	pr_debug("owner: %u type: %u opcode: %#x len: %zu\n", hdr->owner,
 		hdr->type, hdr->opcode, len);
@@ -3245,6 +3274,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 	bcdev->psy_list[PSY_TYPE_XM].version =
 		devm_kzalloc(&pdev->dev, MAX_STR_LEN, GFP_KERNEL);
 
+	atomic_set(&bcdev->link_generation, 0);
 	mutex_init(&bcdev->rw_lock);
 	mutex_init(&bcdev->bypass_lock);
 	init_rwsem(&bcdev->state_sem);

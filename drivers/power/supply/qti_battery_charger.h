@@ -592,6 +592,10 @@ struct battery_chg_dev {
 	struct mutex			rw_lock;
 	struct rw_semaphore		state_sem;
 	struct completion		ack;
+	/* Only set for control transactions which must not use cached data. */
+	u32				strict_reply;
+	u32				strict_value;
+	atomic_t			link_generation;
 	struct completion		fw_buf_ack;
 	struct completion		fw_update_ack;
 	struct psy_state		psy_list[PSY_TYPE_MAX];
@@ -683,6 +687,8 @@ enum charger_notifier_events {
 	 THERMAL_BOARD_TEMP = 0,
 };
 
+int battery_chg_xfer_property(struct battery_chg_dev *bcdev, enum psy_type type,
+			      u32 id, bool set, u32 *value);
 void xm_bypass_charge_work(struct work_struct *work);
 void xm_bypass_charge_stop(struct battery_chg_dev *bcdev);
 
