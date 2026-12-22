@@ -74,30 +74,18 @@ void attach_tasks_core(struct list_head *tasks, struct rq *rq)
  * Migrate all tasks from the rq, sleeping tasks will be migrated by
  * try_to_wake_up()->select_task_rq().
  *
- * Called with rq->__lock held even though we'er in stop_machine() and
- * there's no concurrency possible, we hold the required locks anyway
- * because of lock validation efforts.
- *
- * The function will skip CPU pinned kthreads.
+ * Called with the source rq locked by its CPU stopper. Other CPUs can
+ * still move queued tasks while we drop the lock to take p->pi_lock.
  */
 static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 {
 	struct rq *rq = dead_rq;
 	struct task_struct *next, *stop = rq->stop;
-	LIST_HEAD(percpu_kthreads);
-	unsigned int num_pinned_kthreads = 1;
+	LIST_HEAD(pinned);
 	struct rq_flags orf = *rf;
 	int dest_cpu;
 
-	/*
-	 * Fudge the rq selection such that the below task selection loop
-	 * doesn't get stuck on the currently eligible stop task.
-	 *
-	 * We're currently inside stop_machine() and the rq is either stuck
-	 * in the stop_machine_cpu_stop() loop, or we're executing this code,
-	 * either way we should never end up calling schedule() until we're
-	 * done here.
-	 */
+	/* Exclude the currently running stopper from migration selection. */
 	rq->stop = NULL;
 
 	/*
@@ -112,75 +100,56 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 	orf.clock_update_flags |= RQCF_UPDATED;
 #endif
 
-	for (;;) {
-		/*
-		 * There's this thread running, bail when that's the only
-		 * remaining thread:
-		 */
-		if (rq->nr_running == 1)
+	/* The stopper itself counts towards nr_running. */
+	while (rq->nr_running > 1) {
+		next = pick_migrate_task(rq);
+		/* Runnable accounting does not guarantee a migration candidate. */
+		if (!next || next == rq->idle || next == stop)
 			break;
 
-		next = pick_migrate_task(rq);
-
-		/*
-		 * Argh ... no iterator for tasks, we need to remove the
-		 * kthread from the run-queue to continue.
-		 */
-
-		if (is_per_cpu_kthread(next)) {
-			detach_one_task_core(next, rq, &percpu_kthreads);
-			num_pinned_kthreads += 1;
+		/* Keep pinned tasks aside until all movable tasks are drained. */
+		if (is_per_cpu_kthread(next) || is_migration_disabled(next)) {
+			detach_one_task_core(next, rq, &pinned);
 			continue;
 		}
 
-		/*
-		 * Rules for changing task_struct::cpus_mask are holding
-		 * both pi_lock and rq->__lock, such that holding either
-		 * stabilizes the mask.
-		 *
-		 * Drop rq->__lock is not quite as disastrous as it usually is
-		 * because !cpu_active at this point, which means load-balance
-		 * will not interfere. Also, stop-machine.
-		 */
+		/* A remote SCX dispatch can move the task and let it exit. */
+		get_task_struct(next);
 		rq_unlock(rq, rf);
 		raw_spin_lock(&next->pi_lock);
 		raw_spin_rq_lock(rq);
 		rq_repin_lock(rq, rf);
 
-		/*
-		 * Since we're inside stop-machine, _nothing_ should have
-		 * changed the task, WARN if weird stuff happened, because in
-		 * that case the above rq->__lock drop is a fail too.
-		 */
+		/* Revalidate ownership under both locks. */
 		if (task_rq(next) != rq || !task_on_rq_queued(next)) {
 			raw_spin_unlock(&next->pi_lock);
+			put_task_struct(next);
 			continue;
 		}
 
-		/* Find suitable destination for @next */
-		dest_cpu = select_fallback_rq(dead_rq->cpu, next);
+		if (!is_migration_disabled(next)) {
+			dest_cpu = select_fallback_rq(dead_rq->cpu, next);
+			if (dest_cpu != cpu_of(rq))
+				rq = __migrate_task(rq, rf, next, dest_cpu);
+		}
 
-		if (cpu_of(rq) != dest_cpu && !is_migration_disabled(next)) {
-			/* only perform a required migration */
-			rq = __migrate_task(rq, rf, next, dest_cpu);
-
-			if (rq != dead_rq) {
-				rq_unlock(rq, rf);
-				rq = dead_rq;
-				*rf = orf;
-				raw_spin_rq_lock(rq);
-				rq_repin_lock(rq, rf);
-			}
+		if (rq == dead_rq) {
+			/* Pinned or destination no longer accepting this task. */
+			detach_one_task_core(next, rq, &pinned);
 		} else {
-			detach_one_task_core(next, rq, &percpu_kthreads);
-			num_pinned_kthreads += 1;
+			rq_unlock(rq, rf);
+			rq = dead_rq;
+			*rf = orf;
+			raw_spin_rq_lock(rq);
+			rq_repin_lock(rq, rf);
 		}
 
 		raw_spin_unlock(&next->pi_lock);
+		put_task_struct(next);
 	}
 
-	if (num_pinned_kthreads > 1)
-		attach_tasks_core(&percpu_kthreads, rq);
+	if (!list_empty(&pinned))
+		attach_tasks_core(&pinned, rq);
 
 	rq->stop = stop;
 }
@@ -263,15 +232,13 @@ static int __ref try_drain_rqs(void *data)
 			continue;
 		}
 
+		/* A new pause of the same CPU during drain needs another pass. */
 		cpumask_copy(&local_cpus, cpus_ptr);
+		cpumask_clear(cpus_ptr);
 		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
 
 		for_each_cpu(cpu, &local_cpus)
 			cpu_drain_rq(cpu);
-
-		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
-		cpumask_andnot(cpus_ptr, cpus_ptr, &local_cpus);
-		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
 	}
 
 	return 0;

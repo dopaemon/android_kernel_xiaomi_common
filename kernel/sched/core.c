@@ -9860,7 +9860,26 @@ struct task_struct *pick_migrate_task(struct rq *rq)
 	const struct sched_class *class;
 	struct task_struct *next;
 
-	for_each_class(class) {
+	lockdep_assert_rq_held(rq);
+	for_class_range(class, __sched_class_highest, &idle_sched_class) {
+#ifdef CONFIG_SCHED_CLASS_EXT
+		if (class == &ext_sched_class) {
+			struct sched_ext_entity *scx;
+
+			/*
+			 * The stopper wants a task owned by this rq. SCX's
+			 * pick_next_task() only sees the local DSQ and balance()
+			 * could pull work onto the CPU we are draining. The
+			 * watchdog list tracks all queued, non-running SCX tasks
+			 * on this rq, including those on shared DSQs.
+			 */
+			scx = list_first_entry_or_null(&rq->scx->watchdog_list,
+						       struct sched_ext_entity, watchdog_node);
+			if (scx)
+				return scx->task;
+			continue;
+		}
+#endif
 		next = class->pick_next_task(rq);
 		if (next) {
 			next->sched_class->put_prev_task(rq, next);
@@ -9868,8 +9887,8 @@ struct task_struct *pick_migrate_task(struct rq *rq)
 		}
 	}
 
-	/* The idle class should always have a runnable task */
-	BUG();
+	/* Preserve the idle sentinel without actually entering idle. */
+	return rq->idle;
 }
 EXPORT_SYMBOL_GPL(pick_migrate_task);
 
