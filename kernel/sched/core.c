@@ -9880,11 +9880,15 @@ struct task_struct *pick_migrate_task(struct rq *rq)
 			continue;
 		}
 #endif
-		next = class->pick_next_task(rq);
-		if (next) {
-			next->sched_class->put_prev_task(rq, next);
+		/*
+		 * Inspect the queue without switching to the candidate.
+		 * In particular, set_next_task_rt/dl() can queue balance
+		 * callbacks which must not survive the stopper dropping
+		 * the rq lock to take the candidate's pi_lock.
+		 */
+		next = class->pick_task(rq);
+		if (next)
 			return next;
-		}
 	}
 
 	/* Preserve the idle sentinel without actually entering idle. */
