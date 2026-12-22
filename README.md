@@ -11,8 +11,8 @@
 
 | **Branch** | **Status** |
 | --- | --- |
-| [**Rebase 5.10.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase) | (OutDate) |
-| [**Rebase 6.6.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase-6.6) | (Current) |
+| [**Rebase 5.10.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase) | **OutDate** |
+| [**Rebase 6.6.y**](https://github.com/dopaemon/android_kernel_xiaomi_common/tree/Rebase-6.6) | **Current** |
 | [**Other Branch**](https://github.com/dopaemon/android_kernel_xiaomi_common/branches) | |
 
 # Downloads
