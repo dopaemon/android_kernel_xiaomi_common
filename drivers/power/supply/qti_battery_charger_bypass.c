@@ -229,7 +229,14 @@ release:
 	return restore ?: rc;
 }
 
-static int xm_bypass_update(struct battery_chg_dev *bcdev, bool enable, bool check)
+enum xm_bypass_action {
+	XM_INHIBIT,
+	XM_RELEASE,
+	XM_CHECK,
+	XM_LINK_UP,
+};
+
+static int xm_bypass_update(struct battery_chg_dev *bcdev, enum xm_bypass_action action)
 {
 	struct power_supply *batt = bcdev->psy_list[PSY_TYPE_BATTERY].psy;
 	enum xm_bypass_state old;
@@ -240,12 +247,23 @@ static int xm_bypass_update(struct battery_chg_dev *bcdev, bool enable, bool che
 		if (bcdev->bypass_stopped)
 			return -ESHUTDOWN;
 		old = bcdev->bypass_state;
-		if (check) {
-			if (old == XM_BYPASS_OFF)
+		if (action == XM_LINK_UP && old == XM_BYPASS_OFF) {
+			/*
+			 * The DSP may have discarded the normal AP vote, including
+			 * an independent zero. Leave the firmware alone if there
+			 * was no request. Reuse the release path for retries.
+			 */
+			if (xm_normal_fcc(bcdev) == U32_MAX)
 				return 0;
-			enable = old == XM_BYPASS_ON;
+			bcdev->bypass_state = XM_BYPASS_RELEASING;
 		}
-		rc = enable ? xm_bypass_enable(bcdev) : xm_bypass_release(bcdev);
+		if (action == XM_CHECK || action == XM_LINK_UP) {
+			if (bcdev->bypass_state == XM_BYPASS_OFF)
+				return 0;
+			action = bcdev->bypass_state == XM_BYPASS_ON ?
+				 XM_INHIBIT : XM_RELEASE;
+		}
+		rc = action == XM_INHIBIT ? xm_bypass_enable(bcdev) : xm_bypass_release(bcdev);
 		changed = old != bcdev->bypass_state;
 	}
 
@@ -258,12 +276,20 @@ static int xm_bypass_update(struct battery_chg_dev *bcdev, bool enable, bool che
 
 int xm_bypass_set(struct battery_chg_dev *bcdev, bool inhibit)
 {
-	return xm_bypass_update(bcdev, inhibit, false);
+	return xm_bypass_update(bcdev, inhibit ? XM_INHIBIT : XM_RELEASE);
+}
+
+void xm_bypass_link_up(struct battery_chg_dev *bcdev)
+{
+	int rc = xm_bypass_update(bcdev, XM_LINK_UP);
+
+	if (rc && rc != -ESHUTDOWN && rc != -ENOTCONN)
+		dev_warn_ratelimited(bcdev->dev, "Failed to restore charge policy: %d\n", rc);
 }
 
 void xm_bypass_check(struct battery_chg_dev *bcdev)
 {
-	int rc = xm_bypass_update(bcdev, false, true);
+	int rc = xm_bypass_update(bcdev, XM_CHECK);
 
 	if (rc && rc != -ESHUTDOWN && rc != -ENODEV)
 		dev_warn_ratelimited(bcdev->dev, "Charge inhibit check failed: %d\n", rc);

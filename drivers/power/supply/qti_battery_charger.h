@@ -712,6 +712,7 @@ int xm_bypass_get(struct battery_chg_dev *bcdev);
 int xm_bypass_set_fcc(struct battery_chg_dev *bcdev, enum xm_fcc_request request,
 		      u32 value);
 void xm_bypass_check(struct battery_chg_dev *bcdev);
+void xm_bypass_link_up(struct battery_chg_dev *bcdev);
 void xm_bypass_stop(struct battery_chg_dev *bcdev);
 void xm_bypass_charge_work(struct work_struct *work);
 void xm_bypass_charge_stop(struct battery_chg_dev *bcdev);

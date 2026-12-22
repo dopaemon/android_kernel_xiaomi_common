@@ -1913,7 +1913,7 @@ static void battery_chg_subsys_up_work(struct work_struct *work)
 
 	battery_chg_notify_enable(bcdev);
 	if (bcdev->fcc_bypass)
-		xm_bypass_check(bcdev);
+		xm_bypass_link_up(bcdev);
 
 	/*
 	 * Give some time after enabling notification so that USB adapter type
