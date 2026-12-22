@@ -387,6 +387,15 @@ int pmic_glink_unregister_client(struct pmic_glink_client *client)
 	idr_remove(&client->pgdev->client_idr, client->id);
 	mutex_unlock(&client->pgdev->client_lock);
 
+	/*
+	 * RX drops client_lock after looking up the owner and can still be
+	 * calling the charger with its private data. Drain that lookup before
+	 * freeing the client. A callback running on this same ordered worker
+	 * cannot race another delivery and must not wait for itself.
+	 */
+	if (current_work() != &client->pgdev->rx_work)
+		flush_work(&client->pgdev->rx_work);
+
 	pmic_glink_dbg(client->pgdev, "Unregistered client %s\n", client->name);
 	kfree(client->name);
 	kfree(client);
