@@ -31,7 +31,7 @@
 ## 3. Xiaomi `mayfly` (SM8475) Hardware Fixes
 
 - **Thermal, BCL & PMIC DTBs (`mayfly-sm8475.dtsi`, `pm8350b.dtsi`, `mayfly-sm8475-pm8008.dtsi`):** Restored `socd` thermal sensor (`<&bcl_soc>`), migrated `pmk8350_adc_tm` & `pmk8350_adc_tm_iio` to Linux 6.6 Gen2 bindings (restoring `pm8450_tz` + 9 board thermistors), removed nonexistent `pmr735b` VADC nodes, and disabled unused `pmr735b@5`/`pm8008i@8/@9` to unblock `RPMH sync_state()`.
-- **Xiaomi Battery Charger (`qti_battery_charger_xiaomi.c`):** Guarded M81-absent enum IDs to align `XM_PROP_FG1_*` with `mayfly` ADSP, raised `BYPASS_MAX_MA` to `3000 mA` (capped by `USB_CURR_MAX`), balanced `reverse_chg_mode` `pm_stay_awake`/`pm_relax`, and re-enabled wireless reverse charging (dropped `CONFIG_WIRELESS_REVERSE_CLOSE`).
+- **Xiaomi battery charger** uses the M81 property layout and gates reverse charging on the board capability. [Wired charge inhibition](vendor/xiaomi/sm8450-build/charging.md) uses a separate battery current vote on the supported Xiaomi device trees. The 3000 mA MTBF input cap applies only to the legacy feedback loop.
 - **Haptics & Clean dmesg:** Tuned `&pm8350b_haptics` (`2500 mV`, `5879 us` = 170.1 Hz) for Xiaomi 12S CyberEngine LRA; removed unconditional `#define DEBUG` in `fts_spi/fts.h` and downgraded routine `fts.c`/`mi_thermal_interface.c`/`qti_battery_charger.c` spam to debug level.
 
 ---

@@ -1,0 +1,46 @@
+What:		/sys/class/power_supply/battery/battery_charging_enabled
+Date:		December 2026
+Contact:	linux-pm@vger.kernel.org
+Description:
+		Read/write boolean for Xiaomi Waipio devices with the
+		xiaomi,usb-charge-inhibit device tree property. The default
+		is 1. Write 0 to inhibit battery charging on wired power.
+		Write 1 to remove this request. A read returns 0 or 1 with
+		a trailing newline. Poll for changes using POLLPRI.
+
+		The driver verifies a zero constant charge current vote
+		with the remote charger. USB input stays available. Other
+		charging limits and the battery protection circuits still
+		apply. The value reports the requested policy. It does not
+		measure battery current or indicate electrical isolation.
+
+		The request requires a healthy, present battery, at least
+		1 percent charge, pack voltage above the board shutdown
+		threshold and a usable USB input. Wireless, reverse charging,
+		input suspension and manual MTBF current control conflict
+		with inhibition. Loss of eligibility or a charger restart
+		cancels the request. A new session needs a new request.
+
+		Hardware rejection, failed telemetry or mismatched current
+		readback makes the operation fail. During recovery reads can
+		fail with EAGAIN or ENOTCONN. The driver retries a failed
+		release while bound. Check the value again after recovery.
+
+What:		/sys/class/qcom-battery/charging_enabled
+Date:		December 2026
+Contact:	linux-pm@vger.kernel.org
+Description:
+		On devices exposing battery_charging_enabled, this is an
+		alias with identical polarity. The legacy control on other
+		devices has firmware-specific semantics.
+
+What:		/sys/class/qcom-battery/bypass_charge
+Date:		December 2026
+Contact:	linux-pm@vger.kernel.org
+Description:
+		On devices exposing battery_charging_enabled, this is the
+		inverse control. Write 1 to inhibit charging and 0 to
+		release it. All three files share one request. On legacy
+		device trees this file instead controls the MTBF input
+		current feedback loop. Its presence alone does not indicate
+		support for wired charge inhibition.

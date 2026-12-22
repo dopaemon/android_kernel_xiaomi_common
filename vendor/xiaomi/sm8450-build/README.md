@@ -4,6 +4,9 @@ This platform builds Xiaomi SM8450, SM8475 and SM7475 with kernel 6.6.
 Supported build targets are cupid, diting, marble, mayfly, mondrian, thor,
 unicorn, zeus and zizhan. Ziyi/SM7450 is not enabled.
 
+For the per-device charging configuration, kernel control and LineageOS
+integration notes, see [Wired charge inhibition](charging.md).
+
 For this standalone kernel on Xiaomi 12S, see the
 [Mayfly checkout](#standalone-mayfly-checkout) below.
 
