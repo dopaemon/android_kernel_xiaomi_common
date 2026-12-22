@@ -10,6 +10,7 @@
 #include <sound/soc.h>
 #include <sound/pcm.h>
 #include <linux/cpu.h>
+#include <linux/pm_qos.h>
 
 enum {
 	MI2S = 0,
@@ -32,7 +33,11 @@ typedef enum snd_card_status_t {
 	SND_CARD_STATUS_ONLINE  = 1,
 } snd_card_status_t;
 
+#define MSM_AUDIO_QOS_CPUS 2
+
 struct msm_common_pdata {
+	struct dev_pm_qos_request qos_req[MSM_AUDIO_QOS_CPUS];
+	unsigned int qos_clients;
 	uint8_t *aud_dev_state;
 	struct kobject aud_dev_kobj;
 	struct mutex aud_dev_lock;

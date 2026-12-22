@@ -88,13 +88,8 @@ static const struct snd_pcm_hardware dummy_dma_hardware = {
 };
 
 #define MAX_USR_INPUT 10
-#define MAX_CPU_CLUSTER 3 /*Silver, Gold, Prime*/
 
-static int qos_vote_status;
-static struct dev_pm_qos_request latency_pm_qos_req; /* pm_qos request */
-static unsigned int qos_client_active_cnt;
-static int cluster_first_cpu[MAX_CPU_CLUSTER] = {-1, };
-static struct dev_pm_qos_request *msm_audio_req = NULL;
+static DEFINE_MUTEX(msm_audio_qos_lock);
 static bool kregister_pm_qos_latency_controls = false;
 #define MSM_LL_QOS_VALUE	300 /* time in us to ensure LPM doesn't go in C3/C4 */
 
@@ -632,66 +627,46 @@ void msm_common_snd_shutdown(struct snd_pcm_substream *substream)
 	}
 }
 
-static void msm_audio_add_qos_request(void)
+static void msm_audio_add_qos_request(struct msm_common_pdata *pdata)
 {
-	int num_req = 0;
-	int cpu = 0;
-	int ret = 0;
-	int cid, prev_cid = -1;
-	int cluster_num = 0;
-	cpumask_t* cluster_cpu_mask = NULL;
+	unsigned int first = cpumask_first(cpu_possible_mask);
+	unsigned int cpu, nr = 0;
+	int ret;
 
-	msm_audio_req = kcalloc(num_possible_cpus(),
-			sizeof(struct dev_pm_qos_request), GFP_KERNEL);
-	if (!msm_audio_req)
-		return;
+	/*
+	 * Sibling masks change with CPU hotplug. Bind at most two requests
+	 * to devices in the first (Silver) cluster and keep those handles
+	 * for the lifetime of this card, even while a CPU is offline.
+	 */
+	for_each_possible_cpu(cpu) {
+		if (topology_physical_package_id(cpu) != topology_physical_package_id(first) ||
+		    topology_cluster_id(cpu) != topology_cluster_id(first))
+			continue;
 
-	for_each_cpu(cpu, cpu_possible_mask) {
-		cid = topology_cluster_id(cpu);
-		if(cid != prev_cid) {
-			cluster_first_cpu[cluster_num++] = cpu;
-			prev_cid = cid;
+		ret = dev_pm_qos_add_request(get_cpu_device(cpu), &pdata->qos_req[nr],
+					     DEV_PM_QOS_RESUME_LATENCY,
+					     PM_QOS_CPU_LATENCY_DEFAULT_VALUE);
+		if (ret < 0) {
+			pr_err("%s: cannot add QoS request for CPU%u: %d\n", __func__, cpu, ret);
+			continue;
 		}
-	}
-
-	/* Pick the first cluster as it represents the Silver cluster. */
-	cluster_cpu_mask = topology_core_cpumask(cluster_first_cpu[0]);
-
-	for_each_cpu(cpu, cluster_cpu_mask) {
-		ret = dev_pm_qos_add_request(get_cpu_device(cpu),
-				&msm_audio_req[cpu],
-				DEV_PM_QOS_RESUME_LATENCY,
-				PM_QOS_CPU_LATENCY_DEFAULT_VALUE);
-		if (ret < 0)
-			pr_err("%s error (%d) adding resume latency to cpu %d.\n",
-                                                __func__, ret, cpu);
-		pr_debug("%s set cpu affinity to logical core %d.\n", __func__, cpu);
-
-		/* Limit the request to 2 silver cpu cores. */
-		if (++num_req == 2)
+		if (++nr == ARRAY_SIZE(pdata->qos_req))
 			break;
 	}
 }
 
-static void msm_audio_remove_qos_request(void)
+static void msm_audio_remove_qos_request(struct msm_common_pdata *pdata)
 {
-	int cpu = 0;
-	int ret = 0;
-	cpumask_t* cluster_cpu_mask = NULL;
+	unsigned int i;
 
-	cluster_cpu_mask = topology_core_cpumask(cluster_first_cpu[0]);
+	guard(mutex)(&msm_audio_qos_lock);
+	for (i = 0; i < ARRAY_SIZE(pdata->qos_req); i++) {
+		struct dev_pm_qos_request *req = &pdata->qos_req[i];
 
-	if (msm_audio_req) {
-		for_each_cpu(cpu, cluster_cpu_mask) {
-			ret = dev_pm_qos_remove_request(
-					&msm_audio_req[cpu]);
-			if (ret < 0)
-				pr_err("%s error (%d) removing request from cpu %d.\n",
-							__func__, ret, cpu);
-			pr_debug("%s remove cpu affinity of core %d.\n", __func__, cpu);
-		}
-		kfree(msm_audio_req);
+		if (dev_pm_qos_request_active(req))
+			dev_pm_qos_remove_request(req);
 	}
+	pdata->qos_clients = 0;
 }
 
 int msm_common_snd_init(struct platform_device *pdev, struct snd_soc_card *card)
@@ -799,10 +774,9 @@ int msm_common_snd_init(struct platform_device *pdev, struct snd_soc_card *card)
 
 	aud_dev_sysfs_init(common_pdata);
 
+	guard(mutex)(&msm_audio_qos_lock);
+	msm_audio_add_qos_request(common_pdata);
 	msm_common_set_pdata(card, common_pdata);
-
-    /* Add QoS request for audio tasks */
-	msm_audio_add_qos_request();
 
 	return 0;
 };
@@ -814,7 +788,7 @@ void msm_common_snd_deinit(struct msm_common_pdata *common_pdata)
 	if (!common_pdata)
 		return;
 
-	msm_audio_remove_qos_request();
+	msm_audio_remove_qos_request(common_pdata);
 
 	mutex_destroy(&common_pdata->aud_dev_lock);
 	for (count = 0; count < MI2S_TDM_AUXPCM_MAX; count++) {
@@ -964,61 +938,59 @@ void msm_common_get_backend_name(const char *stream_name, char **backend_name)
 	strlcpy(*backend_name, arg, ARRAY_SZ);
 }
 
-static void msm_audio_update_qos_request(u32 latency)
+static void msm_audio_update_qos_request(struct msm_common_pdata *pdata, s32 latency)
 {
-	int cpu = 0;
-	int ret = -1;
-	int num_req = 0;
-	cpumask_t* cluster_cpu_mask = NULL;
+	unsigned int i;
 
-	cluster_cpu_mask = topology_core_cpumask(cluster_first_cpu[0]);
+	for (i = 0; i < ARRAY_SIZE(pdata->qos_req); i++) {
+		struct dev_pm_qos_request *req = &pdata->qos_req[i];
+		int ret;
 
-	if (msm_audio_req) {
-		for_each_cpu(cpu, cluster_cpu_mask) {
-			ret = dev_pm_qos_update_request(
-					&msm_audio_req[cpu], latency);
-			if (1 == ret ) {
-				pr_debug("%s: updated latency of core %d to %u.\n",
-								__func__, cpu, latency);
-			} else if (0 == ret) {
-				pr_debug("%s: latency of core %d not changed. latency %u.\n",
-								__func__, cpu, latency);
-			} else {
-				pr_err("%s: failed to update latency of core %d, error %d \n",
-								__func__, cpu, ret);
-			}
-			/* Limit the request to 2 Silver CPU cores. */
-			if (++num_req == 2)
-				break;
-		}
+		if (!dev_pm_qos_request_active(req))
+			continue;
+		ret = dev_pm_qos_update_request(req, latency);
+		if (ret < 0)
+			pr_err("%s: QoS update failed: %d\n", __func__, ret);
 	}
 }
 
 static int msm_qos_ctl_put(struct snd_kcontrol *kcontrol,
-		struct snd_ctl_elem_value *ucontrol)
+			   struct snd_ctl_elem_value *ucontrol)
 {
-	qos_vote_status = ucontrol->value.enumerated.item[0];
-	if (qos_vote_status) {
-		if (dev_pm_qos_request_active(&latency_pm_qos_req))
-			dev_pm_qos_remove_request(&latency_pm_qos_req);
+	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct msm_common_pdata *pdata;
+	unsigned int enable = ucontrol->value.enumerated.item[0];
 
-		qos_client_active_cnt++;
-		if (qos_client_active_cnt == 1)
-			msm_audio_update_qos_request(MSM_LL_QOS_VALUE);
-	} else {
-		if (qos_client_active_cnt > 0)
-			qos_client_active_cnt--;
-		if (qos_client_active_cnt == 0)
-			msm_audio_update_qos_request(PM_QOS_CPU_LATENCY_DEFAULT_VALUE);
+	if (enable > 1)
+		return -EINVAL;
+
+	guard(mutex)(&msm_audio_qos_lock);
+	pdata = msm_common_get_pdata(component->card);
+	if (!pdata)
+		return -ENODEV;
+
+	if (enable) {
+		if (pdata->qos_clients == UINT_MAX)
+			return -EOVERFLOW;
+		if (++pdata->qos_clients == 1)
+			msm_audio_update_qos_request(pdata, MSM_LL_QOS_VALUE);
+	} else if (pdata->qos_clients && !--pdata->qos_clients) {
+		msm_audio_update_qos_request(pdata, PM_QOS_CPU_LATENCY_DEFAULT_VALUE);
 	}
-
 	return 0;
 }
 
 static int msm_qos_ctl_get(struct snd_kcontrol *kcontrol,
-		struct snd_ctl_elem_value *ucontrol)
+			   struct snd_ctl_elem_value *ucontrol)
 {
-	ucontrol->value.enumerated.item[0] = qos_vote_status;
+	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct msm_common_pdata *pdata;
+
+	guard(mutex)(&msm_audio_qos_lock);
+	pdata = msm_common_get_pdata(component->card);
+	if (!pdata)
+		return -ENODEV;
+	ucontrol->value.enumerated.item[0] = !!pdata->qos_clients;
 	return 0;
 }
 
