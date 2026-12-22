@@ -25,6 +25,10 @@ out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 k = dt.parent/'sm8450-kernel'
 m = dt.parent/'sm8450-modules/qcom/opensource'
+if (dt.parents[4] / 'vendor/xiaomi/sm8450-modules').is_dir():
+    # The standalone tree keeps both the DT and module sources in the kernel.
+    k = dt.parents[4]
+    m = k / 'vendor/xiaomi/sm8450-modules/qcom/opensource'
 includes = [
     k / 'include', k / 'scripts/dtc/include-prefixes', dt / 'qcom',
     m / 'audio-kernel/include', m / 'camera-kernel', m / 'synx-kernel',
@@ -105,8 +109,34 @@ def read_nodes(path):
     return nodes
 
 
-def check_bindings(path, adsp_span=None):
+def check_charger(path, board, nodes):
+    chargers = [p for p in nodes.values()
+                if b'qcom,waipio-battery-charger' in p.get('compatible', b'').split(b'\0')]
+    if len(chargers) != 1:
+        raise ValueError(f'{path}: expected one Waipio GLINK battery charger')
+    props = chargers[0]
+    if props.get('status', b'okay\0') not in (b'okay\0', b'ok\0'):
+        raise ValueError(f'{path}: charger is disabled')
+    if props.get('xiaomi,usb-charge-inhibit') != b'':
+        raise ValueError(f'{path}: missing wired charge inhibit capability')
+    voltage = 3150 if board == 'mayfly' else 3350
+    if props.get('qcom,shutdown-voltage') != struct.pack('>I', voltage):
+        raise ValueError(f'{path}: expected battery shutdown voltage of {voltage} mV')
+    if props.get('qcom,thermal-mitigation') != struct.pack('>4I', 3000000, 1500000, 1000000, 500000):
+        raise ValueError(f'{path}: unexpected battery mitigation levels')
+    flags = {
+        'mi,support-reverse-chg': {'cupid', 'zeus', 'mayfly', 'thor', 'unicorn'},
+        'mi,support-soc-update': {'marble', 'thor', 'zizhan'},
+        'mi,support-dual-panel': {'zizhan'},
+    }
+    for flag, boards in flags.items():
+        if (flag in props) != (board in boards):
+            raise ValueError(f'{path}: unexpected {flag} setting for {board}')
+
+
+def check_bindings(path, board, adsp_span=None):
     nodes = read_nodes(path)
+    check_charger(path, board, nodes)
     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
                 for properties in nodes.values() if 'phandle' in properties}
     for name, properties in nodes.items():
@@ -295,7 +325,7 @@ for base in ['waipio', 'waipio-v2', 'cape', 'ukee']:
         binding_error = ''
         if not proc.returncode:
             try:
-                check_bindings(combined, adsp_span)
+                check_bindings(combined, board, adsp_span)
                 if board == 'zeus' and args.zeus_baseline_dtb:
                     print('Zeus baseline:', check_zeus_baseline(combined, args.zeus_baseline_dtb))
             except ValueError as error:

@@ -17,7 +17,30 @@ description: |
 
 properties:
   compatible:
-    const: qcom,battery-charger
+    enum:
+      - qcom,battery-charger
+      - qcom,waipio-battery-charger
+
+  xiaomi,usb-charge-inhibit:
+    type: boolean
+    description: |
+      Xiaomi firmware provides a battery constant-current vote separate
+      from wired input current and cooling levels. A zero vote requests
+      charge inhibition while USB remains available to the system.
+      Software must confirm the vote with the firmware before reporting
+      success. This property does not enable inhibition at boot.
+
+  mi,support-reverse-chg:
+    type: boolean
+    description: The board supports reverse wireless charging.
+
+  mi,support-dual-panel:
+    type: boolean
+    description: Both display panels participate in charging notifications.
+
+  mi,support-soc-update:
+    type: boolean
+    description: The board uses charging state of charge updates.
 
   qcom,thermal-mitigation:
     description: |
@@ -64,6 +87,14 @@ required:
   - compatible
 
 allOf:
+  - if:
+      required:
+        - xiaomi,usb-charge-inhibit
+    then:
+      properties:
+        compatible:
+          const: qcom,waipio-battery-charger
+
   - if:
       required:
         - qcom,thermal-mitigation
