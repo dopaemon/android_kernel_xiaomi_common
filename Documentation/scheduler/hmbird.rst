@@ -13,14 +13,22 @@ service. The proprietary Fengchi userspace protocol is outside its scope.
 Quick start on LineageOS
 ------------------------
 
-Build with CONFIG_SCHED_HMBIRD. The policy starts disabled. Boot uses the
-normal scheduler, cpufreq policies and thermal limits. Use an administrative
-shell with the required SELinux permissions. Writes require CAP_SYS_ADMIN.
+CONFIG_SCHED_HMBIRD_DEFAULT_ON starts HMBIRD in full mode during late
+kernel initialization. The Mayfly performance configuration enables it.
+Use hmbird_boot=0 on the kernel command line to skip this step for one
+boot. A failed registration leaves the current scheduler in place.
+Stopping HMBIRD or triggering the watchdog does not cause an automatic
+restart. The cpufreq policies and thermal limits remain in effect.
+
+Use an administrative shell with the required SELinux permissions.
+Writes require CAP_SYS_ADMIN. To use a session that stops when the game
+exits, first release the boot registration with the off command.
 The following commands assume tools/sched_ext/hmbird.sh has been copied
 to /data/local/tmp and the game process is already running::
 
     cd /data/local/tmp
     sh hmbird.sh check
+    sh hmbird.sh off
     sh hmbird.sh session com.example.game
 
 The read-only check prints SCX ownership, the Power HAL request if visible,
@@ -71,6 +79,9 @@ scx_enable and partial_ctrl
     The SCX backport's cgroup limitations also apply in full mode.
 
 power_mode
+    A boot registration has power_mode 0. It continues running when the
+    HAL clears a hint. Stop it with scx_enable before using HAL ownership.
+
     The optional Mayfly Power HAL extension relays the logical OR of
     Android GAME and GAME_LOADING via vendor_init. Write 1 to request a
     full policy when SCX and the manual game slot are both free. Android

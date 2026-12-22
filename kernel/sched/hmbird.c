@@ -7,6 +7,7 @@
  * task sidecars, queue migration and watchdog recovery on this kernel.
  * No vendor task or runqueue slots are allocated by this policy.
  */
+#include <linux/moduleparam.h>
 #include <linux/oplus_ux.h>
 #include <linux/pid.h>
 #include <linux/proc_fs.h>
@@ -87,6 +88,9 @@ struct hb_cpu {
 static DEFINE_PER_CPU(struct hb_cpu, hb_cpus);
 static struct scx_dispatch_q *hb_queues[HB_LEVELS];
 static DEFINE_MUTEX(hb_control_lock);
+static bool hb_boot __ro_after_init = IS_ENABLED(CONFIG_SCHED_HMBIRD_DEFAULT_ON);
+core_param(hmbird_boot, hb_boot, bool, 0);
+
 static struct pid __rcu *hb_game;
 static struct file *hb_session;
 static bool hb_power_mode;
@@ -1411,6 +1415,16 @@ static int __init hb_proc_init(void)
 		goto fail;
 	if (!proc_create_single("hmbird_stats", 0400, dir, hb_stats_show))
 		goto fail;
+
+	/* Keep the controls available even if the one-time registration fails. */
+	if (hb_boot) {
+		int ret;
+
+		guard(mutex)(&hb_control_lock);
+		ret = scx_ops_enable(&hmbird_ops);
+		if (ret)
+			pr_warn("HMBIRD: boot registration failed (%d)\n", ret);
+	}
 	return 0;
 fail:
 	proc_remove(dir);

@@ -164,8 +164,15 @@ config SCHED_HMBIRD
 	  Build the optional HMBIRD scheduling policy for Android.
 	  It provides latency classes, CPU capacity selection and load
 	  tracking on the existing sched_ext dispatch queues. Enable it
-	  at runtime through /proc/hmbird_sched/scx_enable. The default
-	  scheduler and external BPF policies remain available.
+	  at runtime through /proc/hmbird_sched/scx_enable.
+
+config SCHED_HMBIRD_DEFAULT_ON
+	bool "Start HMBIRD in full mode at boot"
+	depends on SCHED_HMBIRD
+	help
+	  Register HMBIRD once during late initialization. Pass hmbird_boot=0
+	  on the kernel command line to skip registration for one boot.
+	  Runtime controls and the sched_ext watchdog remain available.
 
 config SCHED_THERMAL_APPS
 	bool "Android per-package CPU performance list"
