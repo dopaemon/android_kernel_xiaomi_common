@@ -64,6 +64,10 @@ The raw controls also work without installing anything::
 
 A successful start shows hmbird in root/ops. To test only tasks explicitly
 using SCHED_EXT, use "sh hmbird.sh partial" from the disabled state.
+In partial mode, the fair class takes precedence over SCHED_EXT. Pinning
+a continuously busy normal task and an SCHED_EXT task to the same CPU
+can starve the latter until the stall watchdog disables the policy.
+Use full mode for mixed workloads that must share a CPU.
 A switch of mode while running returns EBUSY. An existing BPF policy
 also causes EBUSY. Stopping HMBIRD leaves other policies alone. SysRq-S
 remains an emergency exit for the currently active SCX scheduler, including
@@ -313,7 +317,24 @@ hint or disabled migration excludes the shortcut. A CPU must pull two
 tasks from this queue before granting another such wakeup. The task
 retains its level, affinity, slice and the normal periodic burst limit.
 
-The selftest requires CONFIG_SCHED_DEBUG and a free sched_ext instance.
+WALT can pause a CPU while work assigned to it is still on a shared
+dispatch queue. The migration picker uses the source runqueue's SCX
+watchdog list to find its queued tasks. A CPU with an empty local
+dispatch queue can still own runnable tasks. Its idle thread must
+never be detached during the drain.
+
+On a disposable eight-CPU Waipio VM with full HMBIRD active, the
+following test runs 16 workers pinned to CPU 5. It asks WALT core_ctl
+to pause and resume that CPU four times. The test checks worker
+progress, affinity and scheduler ownership. It requires an initially
+disabled core_ctl policy for CPUs 4 to 6. Affected kernels can panic
+in this test, so run it only in a disposable VM::
+
+    make -C tools/testing/selftests/sched hmbird_walt
+    HMBIRD_WALT_TEST=1 tools/testing/selftests/sched/hmbird_walt
+
+The basic selftest requires CONFIG_SCHED_DEBUG and a free sched_ext
+instance. Use hmbird_boot=0 on the test kernel command line.
 Run it only on an isolated test system, since it changes the system policy::
 
     make -C tools/testing/selftests/sched hmbird
