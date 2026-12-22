@@ -585,6 +585,18 @@ struct battery_chg_match_data {
 	u32				batt_prop_count;
 };
 
+enum xm_fcc_request {
+	XM_FCC_CURRENT,
+	XM_FCC_RESTRICT,
+	XM_FCC_RESTRICT_CURRENT,
+};
+
+enum xm_bypass_state {
+	XM_BYPASS_OFF,
+	XM_BYPASS_ON,
+	XM_BYPASS_RELEASING,
+};
+
 struct battery_chg_dev {
 	struct device			*dev;
 	struct class			battery_class;
@@ -670,6 +682,10 @@ struct battery_chg_dev {
 	bool				battery_auth;
 	bool				slave_battery_auth;
 	int				mtbf_current;
+	bool				fcc_bypass;
+	enum xm_bypass_state		bypass_state;
+	u32				requested_fcc_ua;
+	int				bypass_generation;
 	bool				bypass_chg_en;
 	struct mutex			bypass_lock;
 	bool				bypass_stopped;
@@ -689,6 +705,13 @@ enum charger_notifier_events {
 
 int battery_chg_xfer_property(struct battery_chg_dev *bcdev, enum psy_type type,
 			      u32 id, bool set, u32 *value);
+extern const struct attribute_group *xm_battery_groups[];
+int xm_bypass_set(struct battery_chg_dev *bcdev, bool inhibit);
+int xm_bypass_get(struct battery_chg_dev *bcdev);
+int xm_bypass_set_fcc(struct battery_chg_dev *bcdev, enum xm_fcc_request request,
+		      u32 value);
+void xm_bypass_check(struct battery_chg_dev *bcdev);
+void xm_bypass_stop(struct battery_chg_dev *bcdev);
 void xm_bypass_charge_work(struct work_struct *work);
 void xm_bypass_charge_stop(struct battery_chg_dev *bcdev);
 

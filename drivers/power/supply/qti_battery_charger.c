@@ -816,6 +816,9 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
 	int rc;
 
+	if (bcdev->fcc_bypass)
+		xm_bypass_check(bcdev);
+
 	rc = read_property_id(bcdev, pst, USB_ADAP_TYPE);
 	if (rc < 0) {
 		pr_err("Failed to read USB_ADAP_TYPE rc=%d\n", rc);
@@ -881,6 +884,9 @@ static void battery_chg_check_status_work(struct work_struct *work)
 	struct psy_state *usb_pst = &bcdev->psy_list[PSY_TYPE_USB];
 	struct psy_state *wireless_pst = &bcdev->psy_list[PSY_TYPE_WLS];
 	int rc;
+
+	if (bcdev->fcc_bypass)
+		xm_bypass_check(bcdev);
 
 	/*rc = read_property_id(bcdev, pst, BATT_STATUS);
 	if (rc < 0) {
@@ -1057,6 +1063,8 @@ static void handle_notification(struct battery_chg_dev *bcdev, void *data,
 		break;
 	case BC_WLS_STATUS_GET:
 		pst = &bcdev->psy_list[PSY_TYPE_WLS];
+		if (bcdev->fcc_bypass)
+			schedule_work(&bcdev->battery_check_work);
 		break;
 	case BC_XM_STATUS_GET:
 		schedule_delayed_work(&bcdev->xm_prop_change_work, 0);
@@ -1644,52 +1652,32 @@ static int battery_psy_get_prop(struct power_supply *psy,
 	return rc;
 }
 
-static int battery_psy_set_fcc(struct battery_chg_dev *bcdev, u32 prop_id, int val)
-{
-	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_BATTERY];
-	u32 temp;
-	int rc;
-
-	pr_info("Kernel Set FCC to %u\n", val);
-
-	temp = val;
-	if (val < 0)
-		temp = UINT_MAX;
-
-	rc = write_property_id(bcdev, pst, prop_id, temp);
-	if (!rc)
-		pr_debug("Set FCC to %u\n", temp);
-
-	return rc;
-}
-
 static int battery_psy_set_prop(struct power_supply *psy,
-		enum power_supply_property prop,
-		const union power_supply_propval *pval)
+				enum power_supply_property prop,
+				const union power_supply_propval *pval)
 {
 	struct battery_chg_dev *bcdev = power_supply_get_drvdata(psy);
-        struct psy_state *pst =&bcdev->psy_list[PSY_TYPE_BATTERY];
-        int prop_id, rc = 0;
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_BATTERY];
+	u32 ua;
+	int id;
 
-        prop_id = get_property_id(pst, prop);
-        if (prop_id < 0)
-            return prop_id;
-  
+	id = get_property_id(pst, prop);
+	if (id < 0)
+		return id;
+
 	switch (prop) {
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
-		return battery_psy_set_charge_start_threshold(bcdev,
-								pval->intval);
+		return battery_psy_set_charge_start_threshold(bcdev, pval->intval);
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
-		return battery_psy_set_charge_end_threshold(bcdev,
-								pval->intval);
+		return battery_psy_set_charge_end_threshold(bcdev, pval->intval);
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		rc = battery_psy_set_fcc(bcdev, prop_id, pval->intval);
-		break;
+		ua = pval->intval < 0 ? U32_MAX : pval->intval;
+		if (bcdev->fcc_bypass)
+			return xm_bypass_set_fcc(bcdev, XM_FCC_CURRENT, ua);
+		return write_property_id(bcdev, pst, id, ua);
 	default:
 		return -EINVAL;
 	}
-
-	return 0;
 }
 
 static int battery_psy_prop_is_writeable(struct power_supply *psy,
@@ -1850,6 +1838,8 @@ static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
 
 	psy_cfg.drv_data = bcdev;
 	psy_cfg.of_node = bcdev->dev->of_node;
+	if (bcdev->fcc_bypass)
+		psy_cfg.attr_grp = xm_battery_groups;
 
 	bcdev->psy_list[PSY_TYPE_BATTERY].psy =
 		devm_power_supply_register(bcdev->dev,
@@ -1867,6 +1857,7 @@ static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
 					psy, &psy_tzd_ops, NULL);
 #endif
 
+	psy_cfg.attr_grp = NULL;
 	bcdev->psy_list[PSY_TYPE_USB].psy =
 		devm_power_supply_register(bcdev->dev, &usb_psy_desc, &psy_cfg);
 	if (IS_ERR(bcdev->psy_list[PSY_TYPE_USB].psy)) {
@@ -1897,6 +1888,8 @@ static void battery_chg_subsys_up_work(struct work_struct *work)
 	int rc;
 
 	battery_chg_notify_enable(bcdev);
+	if (bcdev->fcc_bypass)
+		xm_bypass_check(bcdev);
 
 	/*
 	 * Give some time after enabling notification so that USB adapter type
@@ -2310,6 +2303,11 @@ static ssize_t restrict_cur_store(const struct class *c,
 	if (kstrtou32(buf, 0, &fcc_ua) || fcc_ua > bcdev->thermal_fcc_ua)
 		return -EINVAL;
 
+	if (bcdev->fcc_bypass) {
+		rc = xm_bypass_set_fcc(bcdev, XM_FCC_RESTRICT_CURRENT, fcc_ua);
+		return rc < 0 ? rc : count;
+	}
+
 	prev_fcc_ua = bcdev->restrict_fcc_ua;
 	bcdev->restrict_fcc_ua = fcc_ua;
 	if (bcdev->restrict_chg_en) {
@@ -2330,6 +2328,7 @@ static ssize_t restrict_cur_show(const struct class *c,
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 
+	guard(mutex)(&bcdev->bypass_lock);
 	return scnprintf(buf, PAGE_SIZE, "%u\n", bcdev->restrict_fcc_ua);
 }
 static CLASS_ATTR_RW(restrict_cur);
@@ -2345,6 +2344,11 @@ static ssize_t restrict_chg_store(const struct class *c,
 
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
+
+	if (bcdev->fcc_bypass) {
+		rc = xm_bypass_set_fcc(bcdev, XM_FCC_RESTRICT, val);
+		return rc < 0 ? rc : count;
+	}
 
 	bcdev->restrict_chg_en = val;
 	rc = __battery_psy_set_charge_current(bcdev, bcdev->restrict_chg_en ?
@@ -2362,6 +2366,7 @@ static ssize_t restrict_chg_show(const struct class *c,
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 
+	guard(mutex)(&bcdev->bypass_lock);
 	return scnprintf(buf, PAGE_SIZE, "%d\n", bcdev->restrict_chg_en);
 }
 static CLASS_ATTR_RW(restrict_chg);
@@ -2410,6 +2415,9 @@ static ssize_t wireless_boost_en_store(const struct class *c,
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
 
+	guard(mutex)(&bcdev->bypass_lock);
+	if (val && bcdev->bypass_state != XM_BYPASS_OFF)
+		return -EBUSY;
 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_WLS],
 				WLS_BOOST_EN, val);
 	if (rc < 0)
@@ -2619,6 +2627,11 @@ static ssize_t charging_enabled_store(const struct class *c,
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
 
+	if (bcdev->fcc_bypass) {
+		rc = xm_bypass_set(bcdev, !val);
+		return rc < 0 ? rc : count;
+	}
+
 	if (val) {
 		/*
 		 * Enable charging, i.e. set the restricted current back to
@@ -2651,7 +2664,14 @@ static ssize_t charging_enabled_show(const struct class *c,
 {
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
-	bool val = !bcdev->restrict_chg_en && bcdev->restrict_fcc_ua;
+	int rc;
+	bool val;
+
+	if (bcdev->fcc_bypass) {
+		rc = xm_bypass_get(bcdev);
+		return rc < 0 ? rc : sysfs_emit(buf, "%d\n", !rc);
+	}
+	val = !bcdev->restrict_chg_en && bcdev->restrict_fcc_ua;
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
@@ -3187,8 +3207,8 @@ static int battery_chg_shutdown(struct notifier_block *nb, unsigned long code,
 	msg.hdr.type = MSG_TYPE_REQ_RESP;
 	msg.hdr.opcode = BC_SHUTDOWN_REQ_SET;
 
+	xm_bypass_charge_stop(bcdev);
 	if (code == SYS_POWER_OFF || code == SYS_RESTART) {
-		xm_bypass_charge_stop(bcdev);
 		pr_err("start adsp shutdown\n");
 		rc = battery_chg_write(bcdev, &msg, sizeof(msg));
 		if (rc < 0)
@@ -3230,6 +3250,10 @@ static int battery_chg_probe(struct platform_device *pdev)
 	bcdev->match_data = of_device_get_match_data(dev);
 	if (!bcdev->match_data)
 		bcdev->match_data = &battery_chg_match_data_default;
+
+	bcdev->fcc_bypass = bcdev->match_data == &battery_chg_match_data_waipio &&
+		of_property_read_bool(dev->of_node, "xiaomi,usb-charge-inhibit");
+	bcdev->requested_fcc_ua = U32_MAX;
 
 	bcdev->psy_list[PSY_TYPE_BATTERY].map = battery_prop_map;
 	bcdev->psy_list[PSY_TYPE_BATTERY].prop_count = BATT_PROP_MAX;

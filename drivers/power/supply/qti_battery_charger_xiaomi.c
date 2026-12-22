@@ -777,6 +777,9 @@ static ssize_t vbus_disable_store(const struct class *c,
 	if (rc < 0)
 		return rc;
 
+	if (val && bcdev->fcc_bypass)
+		xm_bypass_set(bcdev, false);
+
 	return count;
 }
 
@@ -1054,11 +1057,14 @@ static ssize_t reverse_chg_mode_store(const struct class *c,
 	if (kstrtoint(buf, 10, &val))
 		return -EINVAL;
 
-	bcdev->boost_mode = val;
+	guard(mutex)(&bcdev->bypass_lock);
+	if (val && bcdev->bypass_state != XM_BYPASS_OFF)
+		return -EBUSY;
 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_REVERSE_CHG_MODE, val);
 	if (rc < 0)
 		return rc;
+	bcdev->boost_mode = val;
 	if (!!val != !!bcdev->reverse_chg_flag) {
 		if (val)
 			pm_stay_awake(bcdev->dev);
@@ -1919,6 +1925,9 @@ static ssize_t input_suspend_store(const struct class *c,
 	if (rc < 0)
 		return rc;
 
+	if (val && bcdev->fcc_bypass)
+		xm_bypass_set(bcdev, false);
+
 	return count;
 }
 
@@ -2249,7 +2258,8 @@ static ssize_t mtbf_current_store(const struct class *c,
 		return -EINVAL;
 
 	mutex_lock(&bcdev->bypass_lock);
-	if (bcdev->bypass_chg_en || bcdev->bypass_stopped) {
+	if (bcdev->bypass_state != XM_BYPASS_OFF || bcdev->bypass_chg_en ||
+	    bcdev->bypass_stopped) {
 		mutex_unlock(&bcdev->bypass_lock);
 		return -EBUSY;
 	}
@@ -2293,6 +2303,11 @@ void xm_bypass_charge_work(struct work_struct *work)
 	struct psy_state *usb = &bcdev->psy_list[PSY_TYPE_USB];
 	struct psy_state *batt = &bcdev->psy_list[PSY_TYPE_BATTERY];
 	int ibat_ma, limit, ceiling_ma, rc;
+
+	if (bcdev->fcc_bypass) {
+		xm_bypass_check(bcdev);
+		return;
+	}
 
 	mutex_lock(&bcdev->bypass_lock);
 	if (!bcdev->bypass_chg_en)
@@ -2341,6 +2356,11 @@ out:
 
 void xm_bypass_charge_stop(struct battery_chg_dev *bcdev)
 {
+	if (bcdev->fcc_bypass) {
+		xm_bypass_stop(bcdev);
+		return;
+	}
+
 	mutex_lock(&bcdev->bypass_lock);
 	bcdev->bypass_stopped = true;
 	if (bcdev->bypass_chg_en) {
@@ -2363,6 +2383,11 @@ static ssize_t bypass_charge_store(const struct class *c,
 
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
+
+	if (bcdev->fcc_bypass) {
+		rc = xm_bypass_set(bcdev, val);
+		return rc < 0 ? rc : count;
+	}
 
 	mutex_lock(&bcdev->bypass_lock);
 	rc = 0;
@@ -2393,7 +2418,12 @@ static ssize_t bypass_charge_show(const struct class *c,
 {
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
-	bool enabled;
+	int enabled;
+
+	if (bcdev->fcc_bypass) {
+		enabled = xm_bypass_get(bcdev);
+		return enabled < 0 ? enabled : sysfs_emit(buf, "%d\n", enabled);
+	}
 
 	mutex_lock(&bcdev->bypass_lock);
 	enabled = bcdev->bypass_chg_en;
@@ -5454,10 +5484,11 @@ void xm_charger_debug_info_print_work(struct work_struct *work)
 		}
 
 		mutex_lock(&bcdev->bypass_lock);
-		rc = read_property_id(bcdev, pst, XM_PROP_MTBF_CURRENT);
-		if (!rc && pst->prop[XM_PROP_MTBF_CURRENT] != bcdev->mtbf_current) {
-			rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
-					XM_PROP_MTBF_CURRENT, bcdev->mtbf_current);
+		if (!bcdev->bypass_stopped && bcdev->bypass_state == XM_BYPASS_OFF) {
+			rc = read_property_id(bcdev, pst, XM_PROP_MTBF_CURRENT);
+			if (!rc && pst->prop[XM_PROP_MTBF_CURRENT] != bcdev->mtbf_current)
+				write_property_id(bcdev, pst, XM_PROP_MTBF_CURRENT,
+						  bcdev->mtbf_current);
 		}
 		mutex_unlock(&bcdev->bypass_lock);
 
