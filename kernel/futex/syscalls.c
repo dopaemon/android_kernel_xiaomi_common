@@ -111,6 +111,71 @@ SYSCALL_DEFINE3(get_robust_list, int, pid,
 	return put_user(head, head_ptr);
 }
 
+/*
+ * Translate the pre-waitv Fsync ABI used by older Wine/Proton releases.
+ * Both time32 and time64 use a relative monotonic timeout and a vector
+ * with the pointer width of the calling process.
+ */
+static int futex_wait_legacy(u32 __user *uaddr, unsigned int count,
+			     unsigned int flags, ktime_t *timeout)
+{
+	struct futex_wait_block __user *blocks = (void __user *)uaddr;
+	struct futex_vector inline_waiters[2], *vs = inline_waiters;
+	struct hrtimer_sleeper to;
+	unsigned int i;
+	int ret = -EFAULT;
+
+	if (!count || count > FUTEX_WAITV_MAX)
+		return -EINVAL;
+	if (count > ARRAY_SIZE(inline_waiters)) {
+		vs = kcalloc(count, sizeof(*vs), GFP_KERNEL);
+		if (!vs)
+			return -ENOMEM;
+	}
+
+	for (i = 0; i < count; i++) {
+		struct futex_wait_block b;
+
+#ifdef CONFIG_COMPAT
+		if (in_compat_syscall()) {
+			struct compat_wait_block {
+				compat_uptr_t uaddr;
+				u32 val;
+				u32 bitset;
+			} cb;
+			struct compat_wait_block __user *cblocks = (void __user *)uaddr;
+
+			if (copy_from_user(&cb, &cblocks[i], sizeof(cb)))
+				goto out;
+			b.uaddr = compat_ptr(cb.uaddr);
+			b.val = cb.val;
+			b.bitset = cb.bitset;
+		} else
+#endif
+		if (copy_from_user(&b, &blocks[i], sizeof(b)))
+			goto out;
+
+		vs[i].w.uaddr = (uintptr_t)b.uaddr;
+		vs[i].w.val = b.val;
+		vs[i].w.flags = FUTEX_32 | (flags & FUTEX_PRIVATE_FLAG);
+		vs[i].q = futex_q_init;
+		if (b.bitset)
+			vs[i].q.bitset = b.bitset;
+	}
+
+	if (timeout)
+		futex_setup_timer(timeout, &to, 0, 0);
+	ret = futex_wait_multiple(vs, count, timeout ? &to : NULL);
+	if (timeout) {
+		hrtimer_cancel(&to.timer);
+		destroy_hrtimer_on_stack(&to.timer);
+	}
+out:
+	if (vs != inline_waiters)
+		kfree(vs);
+	return ret;
+}
+
 long do_futex(u32 __user *uaddr, int op, u32 val, ktime_t *timeout,
 		u32 __user *uaddr2, u32 val2, u32 val3)
 {
@@ -129,6 +194,8 @@ long do_futex(u32 __user *uaddr, int op, u32 val, ktime_t *timeout,
 
 	trace_android_vh_do_futex(cmd, &flags, uaddr2);
 	switch (cmd) {
+	case FUTEX_WAIT_MULTIPLE:
+		return futex_wait_legacy(uaddr, val, op, timeout);
 	case FUTEX_WAIT:
 		val3 = FUTEX_BITSET_MATCH_ANY;
 		fallthrough;
@@ -172,6 +239,7 @@ static __always_inline bool futex_cmd_has_timeout(u32 cmd)
 	case FUTEX_LOCK_PI2:
 	case FUTEX_WAIT_BITSET:
 	case FUTEX_WAIT_REQUEUE_PI:
+	case FUTEX_WAIT_MULTIPLE:
 		return true;
 	}
 	return false;
@@ -184,7 +252,7 @@ futex_init_timeout(u32 cmd, u32 op, struct timespec64 *ts, ktime_t *t)
 		return -EINVAL;
 
 	*t = timespec64_to_ktime(*ts);
-	if (cmd == FUTEX_WAIT)
+	if (cmd == FUTEX_WAIT || cmd == FUTEX_WAIT_MULTIPLE)
 		*t = ktime_add_safe(ktime_get(), *t);
 	else if (cmd != FUTEX_LOCK_PI && !(op & FUTEX_CLOCK_REALTIME))
 		*t = timens_ktime_to_host(CLOCK_MONOTONIC, *t);

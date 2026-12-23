@@ -22,6 +22,7 @@
 #define FUTEX_WAIT_REQUEUE_PI	11
 #define FUTEX_CMP_REQUEUE_PI	12
 #define FUTEX_LOCK_PI2		13
+#define FUTEX_WAIT_MULTIPLE	31
 
 #define FUTEX_PRIVATE_FLAG	128
 #define FUTEX_CLOCK_REALTIME	256
@@ -66,6 +67,16 @@ struct futex_waitv {
 	__u64 uaddr;
 	__u32 flags;
 	__u32 __reserved;
+};
+
+/*
+ * Legacy Wine/Proton wait array. Unlike futex_waitv, the pointer has
+ * the caller's native width. A zero bitset means FUTEX_BITSET_MATCH_ANY.
+ */
+struct futex_wait_block {
+	__u32 __user *uaddr;
+	__u32 val;
+	__u32 bitset;
 };
 
 /*
