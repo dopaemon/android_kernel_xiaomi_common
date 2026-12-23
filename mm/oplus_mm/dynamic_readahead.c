@@ -17,7 +17,7 @@
 #include <trace/hooks/mm.h>
 #include "../internal.h"
 
-static unsigned long long high_wm;
+static unsigned long high_wm;
 static bool dynamic_ra_enable = true;
 module_param_named(enable, dynamic_ra_enable, bool, 0644);
 
@@ -31,7 +31,7 @@ static inline bool is_key_task(struct task_struct *tsk)
 
 static inline bool is_lowmem(void)
 {
-	return global_zone_page_state(NR_FREE_PAGES) < high_wm;
+	return global_zone_page_state(NR_FREE_PAGES) < READ_ONCE(high_wm);
 }
 
 static void adjust_readaround(void *data, unsigned int ra_pages, pgoff_t offset,
@@ -73,37 +73,55 @@ static void adjust_readahead(void *data, struct readahead_control *ractl,
 		*max_pages = limit;
 }
 
+/* Recomputed after watermark changes, including memory hotplug. Don't
+ * freeze a temporary watermark boost into a long-lived read limit.
+ */
+static void update_high_wm(void *data, bool *skip)
+{
+	unsigned long high = 0;
+	struct zone *zone;
+
+	for_each_populated_zone(zone)
+		high += READ_ONCE(zone->_watermark[WMARK_HIGH]);
+
+	WRITE_ONCE(high_wm, high);
+}
+
 static int __init dynamic_readahead_init(void)
 {
-	struct zone *zone;
 	int ret;
 
-	for_each_zone(zone) {
-		if (populated_zone(zone))
-			high_wm += high_wmark_pages(zone);
-	}
+	ret = register_trace_android_vh_calculate_totalreserve_pages(update_high_wm, NULL);
+	if (ret)
+		return ret;
+	update_high_wm(NULL, NULL);
 
 	ret = register_trace_android_vh_tune_mmap_readaround(adjust_readaround, NULL);
 	if (ret) {
 		pr_err("register tune_mmap_readaround failed: %d\n", ret);
-		return ret;
+		goto err_wmark;
 	}
 
 	ret = register_trace_android_vh_ra_tuning_max_page(adjust_readahead, NULL);
 	if (ret) {
 		pr_err("register ra_tuning_max_page failed: %d\n", ret);
 		unregister_trace_android_vh_tune_mmap_readaround(adjust_readaround, NULL);
-		return ret;
+		goto err_wmark;
 	}
 
-	pr_info("initialized successfully (high_wm=%llu pages)\n", high_wm);
+	pr_info("initialized successfully (high_wm=%lu pages)\n", READ_ONCE(high_wm));
 	return 0;
+
+err_wmark:
+	unregister_trace_android_vh_calculate_totalreserve_pages(update_high_wm, NULL);
+	return ret;
 }
 
 static void __exit dynamic_readahead_exit(void)
 {
 	unregister_trace_android_vh_ra_tuning_max_page(adjust_readahead, NULL);
 	unregister_trace_android_vh_tune_mmap_readaround(adjust_readaround, NULL);
+	unregister_trace_android_vh_calculate_totalreserve_pages(update_high_wm, NULL);
 }
 
 module_init(dynamic_readahead_init);
