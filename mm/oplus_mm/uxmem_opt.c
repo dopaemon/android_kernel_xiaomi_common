@@ -23,6 +23,7 @@
 #include <linux/delay.h>
 #include <linux/hardirq.h>
 #include <linux/irq_work.h>
+#include <linux/mutex.h>
 #include <linux/kasan.h>
 #include <linux/page_ref.h>
 #include <linux/vmstat.h>
@@ -65,6 +66,7 @@ static struct task_struct *ux_page_pool_tsk;
 static wait_queue_head_t kworkthread_waitq;
 static struct irq_work ux_pool_wakeup_work;
 static unsigned int kworkthread_wait_flag;
+static DEFINE_MUTEX(ux_resize_lock);
 static bool ux_page_pool_enabled;
 static bool fillthread_enabled;
 static struct per_cpu_pages __percpu *dma32_pcp_base;
@@ -205,14 +207,20 @@ static struct ux_page_pool *ux_page_pool_create(gfp_t gfp_mask,
 	return pool;
 }
 
-static void page_pool_add(struct ux_page_pool *pool, struct page *page, int migratetype)
+static bool page_pool_add(struct ux_page_pool *pool, struct page *page, int migratetype)
 {
 	unsigned long flags;
 
 	spin_lock_irqsave(&pool->lock, flags);
+	/* The free hook, fill thread and a resize can all race here. */
+	if (pool->count[migratetype] >= pool->high[migratetype]) {
+		spin_unlock_irqrestore(&pool->lock, flags);
+		return false;
+	}
 	list_add_tail(&page->lru, &pool->items[migratetype]);
 	pool->count[migratetype]++;
 	spin_unlock_irqrestore(&pool->lock, flags);
+	return true;
 }
 
 static struct page *page_pool_remove(struct ux_page_pool *pool, int migratetype)
@@ -269,7 +277,8 @@ static int page_pool_fill(struct ux_page_pool *pool, int migratetype)
 		return -1;
 	}
 
-	page_pool_add(pool, page, migratetype);
+	if (!page_pool_add(pool, page, migratetype))
+		__free_pages(page, pool->order);
 	return 1;
 }
 
@@ -314,8 +323,58 @@ static bool ux_page_pool_refill(struct page *page, unsigned int order, int migra
 	if (READ_ONCE(pool->count[migratetype]) >= READ_ONCE(pool->high[migratetype]))
 		return false;
 
-	page_pool_add(pool, page, migratetype);
-	return true;
+	return page_pool_add(pool, page, migratetype);
+}
+
+/* Serialize the two orders so competing writes cannot exceed the RAM cap. */
+static void ux_page_pool_resize(int high_0, int high_1)
+{
+	const int limits[] = { high_0, high_1 };
+	unsigned long flags;
+	int i, mt;
+
+	mutex_lock(&ux_resize_lock);
+	for (i = 0; i < NUM_ORDERS; i++) {
+		struct ux_page_pool *pool = pools[i];
+		int high = limits[i] / UX_POOL_MIGRATE_TYPES_SIZE;
+
+		for (mt = 0; mt < UX_POOL_MIGRATE_TYPES_SIZE; mt++) {
+			struct page *page;
+			LIST_HEAD(batch);
+
+			spin_lock_irqsave(&pool->lock, flags);
+			pool->high[mt] = high;
+			pool->low[mt] = high / 2;
+			while (pool->count[mt] > high) {
+				int n = min(pool->count[mt] - high, 32);
+
+				pool->count[mt] -= n;
+				while (n--) {
+					page = list_first_entry(&pool->items[mt],
+								struct page, lru);
+					list_move(&page->lru, &batch);
+				}
+				spin_unlock_irqrestore(&pool->lock, flags);
+
+				/* Pages intercepted on free have already been
+				 * prepared for the buddy. Restore their reference
+				 * and allocator state before freeing normally.
+				 */
+				while (!list_empty(&batch)) {
+					page = list_first_entry(&batch, struct page, lru);
+					list_del(&page->lru);
+					if (!page_count(page))
+						post_alloc_hook(page, pool->order, GFP_NOWAIT);
+					__free_pages(page, pool->order);
+				}
+				cond_resched();
+				spin_lock_irqsave(&pool->lock, flags);
+			}
+			spin_unlock_irqrestore(&pool->lock, flags);
+		}
+	}
+	mutex_unlock(&ux_resize_lock);
+	page_pool_wakeup_process(pools[0]);
 }
 
 static ssize_t ux_page_pool_write(struct file *file,
@@ -324,9 +383,7 @@ static ssize_t ux_page_pool_write(struct file *file,
 {
 	char kbuf[PARA_BUF_LEN] = {0};
 	char *str;
-	int high_0, high_1, i, ret;
-	struct ux_page_pool *pool;
-	unsigned long flags;
+	int high_0, high_1, ret;
 
 	if (len == 0 || len > PARA_BUF_LEN - 1)
 		return -EINVAL;
@@ -347,19 +404,7 @@ static ssize_t ux_page_pool_write(struct file *file,
 		    (unsigned long)high_0 + ((unsigned long)high_1 << 1) > max_combined)
 			return -EINVAL;
 
-		for (i = 0; i < UX_POOL_MIGRATE_TYPES_SIZE; i++) {
-			pool = pools[0];
-			spin_lock_irqsave(&pool->lock, flags);
-			pool->high[i] = high_0 / UX_POOL_MIGRATE_TYPES_SIZE;
-			pool->low[i] = pool->high[i] / 2;
-			spin_unlock_irqrestore(&pool->lock, flags);
-
-			pool = pools[1];
-			spin_lock_irqsave(&pool->lock, flags);
-			pool->high[i] = high_1 / UX_POOL_MIGRATE_TYPES_SIZE;
-			pool->low[i] = pool->high[i] / 2;
-			spin_unlock_irqrestore(&pool->lock, flags);
-		}
+		ux_page_pool_resize(high_0, high_1);
 		return len;
 	}
 
@@ -370,6 +415,7 @@ static ssize_t ux_page_pool_write(struct file *file,
 
 	if (strstr(str, "fillthread_resume")) {
 		WRITE_ONCE(fillthread_enabled, true);
+		page_pool_wakeup_process(pools[0]);
 		return len;
 	}
 
@@ -520,40 +566,6 @@ static void fill_pcplist_from_uxmempool(void *data, unsigned int order,
 	}
 }
 
-static unsigned long total_pool_pages(void)
-{
-	unsigned long total = 0;
-	int i, j;
-
-	for (i = 0; i < NUM_ORDERS; i++) {
-		struct ux_page_pool *pool = pools[i];
-
-		if (!pool)
-			continue;
-		for (j = 0; j < UX_POOL_MIGRATE_TYPES_SIZE; j++)
-			total += (unsigned long)READ_ONCE(pool->count[j]) << orders[i];
-	}
-
-	return total;
-}
-
-static void meminfo_adjust(void *data, unsigned long *totalram, unsigned long *freeram)
-{
-	if (unlikely(!ux_page_pool_enabled))
-		return;
-
-	if (totalram && *totalram > PAGE_SIZE)
-		*freeram += total_pool_pages();
-}
-
-static void mem_available_adjust(void *data, unsigned long *available)
-{
-	if (unlikely(!ux_page_pool_enabled))
-		return;
-
-	*available += total_pool_pages();
-}
-
 static int register_uxmem_opt_vendor_hooks(void)
 {
 	int ret;
@@ -583,21 +595,8 @@ static int register_uxmem_opt_vendor_hooks(void)
 	if (ret)
 		goto err_rmqueue;
 
-	ret = register_trace_android_vh_si_meminfo_adjust(meminfo_adjust, NULL);
-	if (ret)
-		goto err_meminfo;
-
-	ret = register_trace_android_vh_si_mem_available_adjust(
-			mem_available_adjust, NULL);
-	if (ret)
-		goto err_avail;
-
 	return 0;
 
-err_avail:
-	unregister_trace_android_vh_si_meminfo_adjust(meminfo_adjust, NULL);
-err_meminfo:
-	unregister_trace_android_vh_rmqueue_bulk_bypass(fill_pcplist_from_uxmempool, NULL);
 err_rmqueue:
 	unregister_trace_android_vh_unreserve_highatomic_bypass(unreserve_highatomic_bypass, NULL);
 err_highatomic:
@@ -611,8 +610,6 @@ err_free:
 
 static void unregister_uxmem_opt_vendor_hooks(void)
 {
-	unregister_trace_android_vh_si_mem_available_adjust(mem_available_adjust, NULL);
-	unregister_trace_android_vh_si_meminfo_adjust(meminfo_adjust, NULL);
 	unregister_trace_android_vh_rmqueue_bulk_bypass(fill_pcplist_from_uxmempool, NULL);
 	unregister_trace_android_vh_unreserve_highatomic_bypass(unreserve_highatomic_bypass, NULL);
 	unregister_trace_android_vh_kvmalloc_node_use_vmalloc(kvmalloc_check_use_vmalloc, NULL);
