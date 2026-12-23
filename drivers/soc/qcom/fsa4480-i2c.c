@@ -136,9 +136,9 @@ static int fsa4480_usbc_event_changed_battmngr(struct fsa4480_priv *fsa_priv,
 	if (!dev)
 		return -EINVAL;
 
-	dev_dbg(dev, "%s: USB change event received, audio switch %d, supply mode %d, usbc mode %ld, expected %d\n",
-			__func__, fsa_priv->dio4480, data->pd_msg.accessory_mode, fsa_priv->usbc_mode.counter,
-			TYPEC_ACCESSORY_AUDIO);
+	dev_dbg(dev, "%s: switch %d, supply mode %d, usbc mode %d, expected %d\n",
+		__func__, fsa_priv->dio4480, data->pd_msg.accessory_mode,
+		atomic_read(&fsa_priv->usbc_mode), TYPEC_ACCESSORY_AUDIO);
 
 	switch (data->pd_msg.accessory_mode) {
 	case TYPEC_ACCESSORY_AUDIO:
@@ -189,9 +189,9 @@ static int fsa4480_usbc_event_changed_psupply(struct fsa4480_priv *fsa_priv,
 		return 0;
 	}
 
-	dev_dbg(dev, "%s: USB change event received, audio switch %d, supply mode %d, usbc mode %ld, expected %d\n",
-			__func__, fsa_priv->dio4480, mode.intval, fsa_priv->usbc_mode.counter,
-			TYPEC_ACCESSORY_AUDIO);
+	dev_dbg(dev, "%s: switch %d, supply mode %d, usbc mode %d, expected %d\n",
+		__func__, fsa_priv->dio4480, mode.intval,
+		atomic_read(&fsa_priv->usbc_mode), TYPEC_ACCESSORY_AUDIO);
 
 	switch (mode.intval) {
 	case TYPEC_ACCESSORY_AUDIO:
@@ -225,9 +225,9 @@ static int fsa4480_usbc_event_changed_ucsi(struct fsa4480_priv *fsa_priv,
 	if (!dev)
 		return -EINVAL;
 
-	dev_dbg(dev, "%s: USB change event received, audio switch %d, supply mode %d, usbc mode %ld, expected %d\n",
-			__func__, fsa_priv->dio4480, acc, fsa_priv->usbc_mode.counter,
-			TYPEC_ACCESSORY_AUDIO);
+	dev_dbg(dev, "%s: switch %d, supply mode %d, usbc mode %d, expected %d\n",
+		__func__, fsa_priv->dio4480, acc,
+		atomic_read(&fsa_priv->usbc_mode), TYPEC_ACCESSORY_AUDIO);
 
 	switch (acc) {
 	case TYPEC_ACCESSORY_AUDIO:
@@ -294,7 +294,7 @@ static int fsa4480_usbc_event_changed(struct notifier_block *nb,
 		return -EINVAL;
 
 	dev_dbg(dev, "%s: USB change event received, supply mode %d, usbc mode %d, expected %d\n",
-			__func__, acc, fsa_priv->usbc_mode.counter,
+			__func__, acc, atomic_read(&fsa_priv->usbc_mode),
 			TYPEC_ACCESSORY_AUDIO);
 
 	switch (acc) {
