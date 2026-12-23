@@ -191,24 +191,28 @@ u64 qcom_cpufreq_get_cpu_cycle_counter(int cpu)
 }
 EXPORT_SYMBOL_GPL(qcom_cpufreq_get_cpu_cycle_counter);
 
+/* Both paths must publish the same performance index to the firmware. */
+static void qcom_cpufreq_hw_set_index(struct cpufreq_policy *policy, unsigned int index)
+{
+	struct qcom_cpufreq_data *data = policy->driver_data;
+	void __iomem *state = data->base + data->soc_data->reg_perf_state;
+	unsigned int i;
+
+	if (data->pdmem_base)
+		writel_relaxed(index, data->pdmem_base);
+
+	writel_relaxed(index, state);
+	if (data->per_core_dcvs)
+		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
+			writel_relaxed(index, state + i * sizeof(u32));
+}
+
 static int qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 					unsigned int index)
 {
-	struct qcom_cpufreq_data *data = policy->driver_data;
-	const struct qcom_cpufreq_soc_data *soc_data = data->soc_data;
 	unsigned long freq = policy->freq_table[index].frequency;
-	unsigned int i;
 
-	if (soc_data->perf_lock_support) {
-		if (data->pdmem_base)
-			writel_relaxed(index, data->pdmem_base);
-	}
-
-	writel_relaxed(index, data->base + soc_data->reg_perf_state);
-
-	if (data->per_core_dcvs)
-		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
-			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
+	qcom_cpufreq_hw_set_index(policy, index);
 
 	if (icc_scaling_enabled)
 		qcom_cpufreq_set_bw(policy, freq);
@@ -270,18 +274,9 @@ static unsigned int qcom_cpufreq_hw_get(unsigned int cpu)
 static unsigned int qcom_cpufreq_hw_fast_switch(struct cpufreq_policy *policy,
 						unsigned int target_freq)
 {
-	struct qcom_cpufreq_data *data = policy->driver_data;
-	const struct qcom_cpufreq_soc_data *soc_data = data->soc_data;
-	unsigned int index;
-	unsigned int i;
+	unsigned int index = policy->cached_resolved_idx;
 
-	index = policy->cached_resolved_idx;
-	writel_relaxed(index, data->base + soc_data->reg_perf_state);
-
-	if (data->per_core_dcvs)
-		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
-			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
-
+	qcom_cpufreq_hw_set_index(policy, index);
 	return policy->freq_table[index].frequency;
 }
 
@@ -574,6 +569,7 @@ static const struct of_device_id qcom_cpufreq_hw_match[] = {
 	{ .compatible = "qcom,cpufreq-hw", .data = &qcom_soc_data },
 	{ .compatible = "qcom,cpufreq-epss", .data = &epss_soc_data },
 	{ .compatible = "qcom,cpufreq-epss-pdmem", .data = &epss_pdmem_soc_data },
+	{ .compatible = "qcom,cpufreq-hw-epss", .data = &epss_soc_data },
 	{}
 };
 MODULE_DEVICE_TABLE(of, qcom_cpufreq_hw_match);
@@ -783,17 +779,20 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		goto error;
 	}
 
-	if (data->soc_data->perf_lock_support) {
+	/* Downstream Waipio, Cape and Diwali DTs opt in via the property. */
+	if (!data->pdmem_base &&
+	    (data->soc_data->perf_lock_support ||
+	     (data->soc_data == &epss_soc_data &&
+	      of_property_read_bool(dev->of_node, "qcom,perf-lock-support")))) {
 		snprintf(pdmem_name, sizeof(pdmem_name), "pdmem-domain%d", index);
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, pdmem_name);
-		if (!res)
-			dev_err(dev, "PDMEM domain-%d failed\n", index);
-
-		base = devm_ioremap_resource(dev, res);
-		if (IS_ERR(base))
-			dev_err(dev, "Failed to map PDMEM domain-%d\n", index);
-		else
-			data->pdmem_base = base;
+		if (res && resource_size(res) >= sizeof(u32)) {
+			base = devm_ioremap_resource(dev, res);
+			if (!IS_ERR(base))
+				data->pdmem_base = base;
+		}
+		if (!data->pdmem_base)
+			dev_warn(dev, "No usable PDMEM for domain %d\n", index);
 	}
 
 	ret = dev_pm_opp_get_opp_count(cpu_dev);
