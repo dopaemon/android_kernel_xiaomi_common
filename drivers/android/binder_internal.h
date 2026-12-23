@@ -486,6 +486,7 @@ struct binder_proc {
  * @proc:                    binder_proc being wrapped
  * @dmap                     dbitmap to manage available reference descriptors
  *                           (protected by @proc.outer_lock)
+ * @async_usage:             low-space sender counters under proc.alloc.lock
  * @delivered_freeze:        list of delivered freeze notification
  *                           (protected by @inner_lock)
  */
@@ -493,6 +494,7 @@ struct binder_proc_wrap {
 	struct binder_proc proc;
 	struct dbitmap dmap;
 	struct list_head delivered_freeze;
+	struct binder_async_usage *async_usage;
 };
 
 static inline

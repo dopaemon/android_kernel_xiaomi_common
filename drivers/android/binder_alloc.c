@@ -23,7 +23,8 @@
 #include <linux/uaccess.h>
 #include <linux/highmem.h>
 #include <linux/sizes.h>
-#include "binder_alloc.h"
+#include <linux/hash.h>
+#include "binder_internal.h"
 #include "binder_trace.h"
 #include <trace/hooks/binder.h>
 
@@ -386,20 +387,90 @@ static void debug_no_space_locked(struct binder_alloc *alloc)
 		total_free_size, free_buffers, largest_free_size);
 }
 
-static bool debug_low_async_space_locked(struct binder_alloc *alloc)
+/*
+ * A bounded, optional cache for one low-space episode. The address space
+ * is at most 4 MiB. Keep the table in the private proc wrapper so neither
+ * binder_alloc nor binder_buffer changes layout.
+ */
+#define BINDER_ASYNC_BITS 5
+struct binder_sender_usage {
+	pid_t pid;
+	u32 count;
+	u32 bytes;
+};
+
+struct binder_async_usage {
+	struct binder_sender_usage senders[1 << BINDER_ASYNC_BITS];
+};
+
+static struct binder_proc_wrap *alloc_wrapper(struct binder_alloc *alloc)
 {
-	/*
-	 * Find the amount and size of buffers allocated by the current caller;
-	 * The idea is that once we cross the threshold, whoever is responsible
-	 * for the low async space is likely to try to send another async txn,
-	 * and at some point we'll catch them in the act. This is more efficient
-	 * than keeping a map per pid.
+	return proc_wrapper(container_of(alloc, struct binder_proc, alloc));
+}
+
+static struct binder_sender_usage *binder_sender(struct binder_async_usage *usage,
+						  pid_t pid)
+{
+	unsigned int start = hash_32(pid, BINDER_ASYNC_BITS);
+	unsigned int i;
+
+	/* Keep keys until the whole table is discarded. An absent key
+	 * needs a full walk only if the table is full.
 	 */
-	struct binder_buffer *buffer;
+	for (i = 0; i < ARRAY_SIZE(usage->senders); i++) {
+		unsigned int pos = (start + i) & (ARRAY_SIZE(usage->senders) - 1);
+		struct binder_sender_usage *sender = &usage->senders[pos];
+
+		if (sender->pid == pid)
+			return sender;
+		if (!sender->pid) {
+			sender->pid = pid;
+			return sender;
+		}
+	}
+	return NULL;
+}
+
+static void binder_async_free_locked(struct binder_alloc *alloc,
+				     struct binder_buffer *buffer, size_t size)
+{
+	struct binder_proc_wrap *wrap = alloc_wrapper(alloc);
+	struct binder_sender_usage *sender;
+
+	if (!wrap->async_usage)
+		return;
+
+	/* Hysteresis avoids a new walk for each free/allocate pair. */
+	if (alloc->free_async_space >= alloc->buffer_size / 4) {
+		kfree(wrap->async_usage);
+		wrap->async_usage = NULL;
+		return;
+	}
+
+	sender = binder_sender(wrap->async_usage, buffer->pid);
+	if (sender) {
+		sender->count--;
+		sender->bytes -= size;
+	}
+}
+
+static bool debug_low_async_space_locked(struct binder_alloc *alloc, size_t size)
+{
+	struct binder_proc_wrap *wrap = alloc_wrapper(alloc);
+	struct binder_async_usage *usage = wrap->async_usage;
+	struct binder_sender_usage *sender = NULL;
 	size_t total_alloc_size = 0;
 	int pid = current->tgid;
 	size_t num_buffers = 0;
 	struct rb_node *n;
+
+	if (usage) {
+		sender = binder_sender(usage, pid);
+		if (sender) {
+			sender->count++;
+			sender->bytes += size;
+		}
+	}
 
 	/*
 	 * Only start detecting spammers once we have less than 20% of async
@@ -414,15 +485,41 @@ static bool debug_low_async_space_locked(struct binder_alloc *alloc)
 	if (alloc->oneway_spam_detected)
 		return false;
 
-	for (n = rb_first(&alloc->allocated_buffers); n != NULL;
-		 n = rb_next(n)) {
-		buffer = rb_entry(n, struct binder_buffer, rb_node);
-		if (buffer->pid != pid)
-			continue;
-		if (!buffer->async_transaction)
-			continue;
-		total_alloc_size += binder_alloc_buffer_size(alloc, buffer);
-		num_buffers++;
+	if (sender) {
+		num_buffers = sender->count;
+		total_alloc_size = sender->bytes;
+	} else {
+		struct binder_async_usage *snapshot = NULL;
+
+		/* The new buffer is already in the tree. On allocation
+		 * failure or overflow the exact per-pid scan still works.
+		 */
+		if (!usage)
+			snapshot = kzalloc(sizeof(*snapshot), GFP_NOWAIT | __GFP_NOWARN);
+		for (n = rb_first(&alloc->allocated_buffers); n; n = rb_next(n)) {
+			struct binder_buffer *buf = rb_entry(n, struct binder_buffer, rb_node);
+			size_t bytes;
+
+			if (!buf->async_transaction)
+				continue;
+			if (!snapshot && buf->pid != pid)
+				continue;
+
+			bytes = binder_alloc_buffer_size(alloc, buf);
+			if (snapshot) {
+				sender = binder_sender(snapshot, buf->pid);
+				if (sender) {
+					sender->count++;
+					sender->bytes += bytes;
+				}
+			}
+			if (buf->pid == pid) {
+				total_alloc_size += bytes;
+				num_buffers++;
+			}
+		}
+		if (snapshot)
+			wrap->async_usage = snapshot;
 	}
 
 	/*
@@ -538,7 +635,7 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "%d: binder_alloc_buf size %zd async free %zd\n",
 			      alloc->pid, size, alloc->free_async_space);
-		if (debug_low_async_space_locked(alloc))
+		if (debug_low_async_space_locked(alloc, size))
 			buffer->oneway_spam_suspect = true;
 	}
 
@@ -698,6 +795,7 @@ static void binder_free_buf_locked(struct binder_alloc *alloc,
 
 	if (buffer->async_transaction) {
 		alloc->free_async_space += buffer_size;
+		binder_async_free_locked(alloc, buffer, buffer_size);
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "%d: binder_free_buf size %zd async free %zd\n",
 			      alloc->pid, size, alloc->free_async_space);
@@ -960,6 +1058,7 @@ void binder_alloc_deferred_release(struct binder_alloc *alloc)
 		}
 	}
 	spin_unlock(&alloc->lock);
+	kfree(alloc_wrapper(alloc)->async_usage);
 	kvfree(alloc->pages);
 	if (alloc->mm)
 		mmdrop(alloc->mm);
