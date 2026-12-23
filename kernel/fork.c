@@ -2733,7 +2733,7 @@ __latent_entropy struct task_struct *copy_process(
 
 #ifdef CONFIG_SCHED_BORE
 	if (likely(p->pid))
-		task_fork_bore(p, current, clone_flags, p->start_time);
+		bore_fork(p, current, clone_flags, p->start_time);
 #endif /* CONFIG_SCHED_BORE */
 	/*
 	 * Make it visible to the rest of the system, but dont wake it up yet.

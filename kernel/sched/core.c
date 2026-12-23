@@ -1369,7 +1369,7 @@ int tg_nop(struct task_group *tg, void *data)
 static void set_load_weight(struct task_struct *p, bool update_load)
 {
 #ifdef CONFIG_SCHED_BORE
-	int prio = effective_prio_bore(p);
+	int prio = bore_prio(p);
 #else /* !CONFIG_SCHED_BORE */
 	int prio = p->static_prio - MAX_RT_PRIO;
 #endif /* CONFIG_SCHED_BORE */
@@ -1393,8 +1393,12 @@ static void set_load_weight(struct task_struct *p, bool update_load)
 	} else if (update_load && task_on_scx(p)) {
 		scx_reweight_task(task_rq(p), p);
 	} else {
+#ifdef CONFIG_SCHED_BORE
+		bore_load_weight(prio, load);
+#else
 		load->weight = scale_load(sched_prio_to_weight[prio]);
 		load->inv_weight = sched_prio_to_wmult[prio];
+#endif
 	}
 }
 
@@ -10438,7 +10442,7 @@ void __init sched_init(void)
 #endif
 
 #ifdef CONFIG_SCHED_BORE
-	sched_init_bore();
+	bore_init();
 #endif /* CONFIG_SCHED_BORE */
 
 	wait_bit_init();

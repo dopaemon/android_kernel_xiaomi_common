@@ -1317,7 +1317,7 @@ static void update_curr(struct cfs_rq *cfs_rq)
 		struct task_struct *curtask = task_of(curr);
 
 #ifdef CONFIG_SCHED_BORE
-		update_curr_bore(curtask, delta_exec);
+		bore_run(curtask, delta_exec);
 #endif /* CONFIG_SCHED_BORE */
 		trace_sched_stat_runtime(curtask, delta_exec, curr->vruntime);
 		cgroup_account_cputime(curtask, delta_exec);
@@ -4017,10 +4017,18 @@ void reweight_task(struct task_struct *p, int prio)
 	struct sched_entity *se = &p->se;
 	struct cfs_rq *cfs_rq = cfs_rq_of(se);
 	struct load_weight *load = &se->load;
+#ifdef CONFIG_SCHED_BORE
+	struct load_weight lw;
+
+	bore_load_weight(prio, &lw);
+	reweight_entity(cfs_rq, se, lw.weight);
+	load->inv_weight = lw.inv_weight;
+#else
 	unsigned long weight = scale_load(sched_prio_to_weight[prio]);
 
 	reweight_entity(cfs_rq, se, weight);
 	load->inv_weight = sched_prio_to_wmult[prio];
+#endif
 }
 EXPORT_SYMBOL_GPL(reweight_task);
 
@@ -5447,14 +5455,7 @@ vslice_found:
 	if (static_branch_likely(&sched_bore_key) &&
 	    static_branch_unlikely(&sched_credit_key) &&
 	    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
-		u64 credit = bore_credit_ns(task_of(se));
-
-		if (credit) {
-			u64 vcredit = calc_delta_fair(credit, se);
-
-			if (se->deadline > vcredit)
-				se->deadline -= vcredit;
-		}
+		bore_wake(task_of(se));
 	}
 #endif /* CONFIG_SCHED_BORE */
 out:
@@ -7047,8 +7048,7 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		cfs_rq = cfs_rq_of(se);
 		if (cfs_rq->curr == se)
 			update_curr(cfs_rq);
-		bore_note_sleep(p, rq_clock(rq));
-		restart_burst_bore(p);
+		bore_sleep(p, rq_clock(rq));
 	}
 #endif /* CONFIG_SCHED_BORE */
 
@@ -8869,7 +8869,7 @@ static void yield_task_fair(struct rq *rq)
 	 */
 	update_curr(cfs_rq);
 #ifdef CONFIG_SCHED_BORE
-	restart_burst_rescale_deadline_bore(curr);
+	bore_yield(curr);
 	if (unlikely(rq->nr_running == 1))
 		return;
 
@@ -13280,6 +13280,8 @@ static void switched_to_fair(struct rq *rq, struct task_struct *p)
 	attach_task_cfs_rq(p);
 #ifdef CONFIG_SCHED_BORE
 	reset_task_bore(p);
+	if (!task_has_idle_policy(p))
+		reweight_task(p, bore_prio(p));
 #endif /* CONFIG_SCHED_BORE */
 
 	if (task_on_rq_queued(p)) {
