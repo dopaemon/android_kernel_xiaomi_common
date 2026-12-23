@@ -502,6 +502,14 @@ The default is one. Priorities may have gaps. Empty positions do not
 count towards the limit. Set it to zero to defer all secondary attempts
 to explicit recompression.
 
+ZRAM-IR 1.4 retries a failed fast allocation once with reclaim enabled.
+It releases the per-CPU stream before reclaim and regenerates the data
+with the same successful compressor. The first counter after the version
+line in debug_stat records these stalls. The device memory limit still
+applies. If all configured algorithms fail to shrink a page, it is marked
+incompressible. Exhausting only the immediate budget leaves the page
+eligible for a later pass.
+
 Another device attribute that CONFIG_ZRAM_MULTI_COMP enables is recompress,
 which controls recompression.
 

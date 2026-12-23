@@ -31,6 +31,7 @@
 #include <linux/err.h>
 #include <linux/idr.h>
 #include <linux/sysfs.h>
+#include <linux/sysctl.h>
 #include <linux/debugfs.h>
 #include <linux/cpuhotplug.h>
 #include <linux/part_stat.h>
@@ -100,7 +101,8 @@ static void zram_destroy_shrinker(struct zram *zram)
 #endif
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
-u8 __read_mostly sysctl_zram_recomp_immediate = 1;
+#define ZRAM_IR_VERSION "1.4"
+static u8 __read_mostly sysctl_zram_recomp_immediate = 1;
 
 static struct ctl_table zram_sysctl_table[] = {
 	{
@@ -2235,8 +2237,29 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 			__GFP_MOVABLE |
 			__GFP_CMA);
 	if (IS_ERR_VALUE(handle)) {
-		ret = PTR_ERR((void *)handle);
-		goto out_put;
+		unsigned int allocated = comp_len;
+
+		/*
+		 * Dropping the CPU-local stream permits direct reclaim. Its
+		 * output is no longer ours afterwards. Retry only the codec
+		 * that actually succeeded, even for sparse priorities.
+		 */
+		zcomp_stream_put(zram->comps[prio]);
+		atomic64_inc(&zram->stats.writestall);
+		handle = zs_malloc(zram->mem_pool, allocated,
+				   GFP_NOIO | __GFP_HIGHMEM | __GFP_MOVABLE | __GFP_CMA);
+		if (IS_ERR_VALUE(handle))
+			return PTR_ERR((void *)handle);
+
+		zstrm = zcomp_stream_get(zram->comps[prio]);
+		mem = kmap_local_page(page);
+		ret = zcomp_compress(zstrm, mem, &comp_len);
+		kunmap_local(mem);
+		if (unlikely(ret || comp_len != allocated)) {
+			zs_free(zram->mem_pool, handle);
+			ret = ret ?: -EIO;
+			goto out_put;
+		}
 	}
 
 	if (!zram_can_store_page(zram)) {
@@ -3858,12 +3881,11 @@ static int __init zram_init(void)
 #endif
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
-#define ZRAM_IR_VERSION "1.2"
-#define ZRAM_IR_PROGNAME "ZRAM Immediate Recompression (ZRAM-IR)"
-#define ZRAM_IR_AUTHOR   "Masahito Suzuki"
-	printk(KERN_INFO "%s %s by %s\n",
-		ZRAM_IR_PROGNAME, ZRAM_IR_VERSION, ZRAM_IR_AUTHOR);
 	zram_sysctl_table_header = register_sysctl("vm", zram_sysctl_table);
+	if (IS_ENABLED(CONFIG_SYSCTL) && !zram_sysctl_table_header)
+		pr_warn("ZRAM-IR: sysctl unavailable, using the default budget\n");
+	pr_info("ZRAM Immediate Recompression (ZRAM-IR) %s by Masahito Suzuki\n",
+		ZRAM_IR_VERSION);
 #endif //CONFIG_ZRAM_MULTI_COMP
 
 	return 0;
