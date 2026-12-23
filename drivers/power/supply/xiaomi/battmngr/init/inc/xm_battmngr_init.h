@@ -25,6 +25,7 @@
 struct xm_battmngr {
 	struct device *dev;
 	struct class battmngr_class;
+	struct xm_inhibit *inhibit;
 
 	struct xm_battmngr_iio battmngr_iio;
 	struct xm_battery battery;
@@ -35,6 +36,11 @@ struct xm_battmngr {
 
 extern int get_verify_digest(char *buf);
 extern int set_verify_digest(u8 *rand_num);
+
+int xm_inhibit_init(struct xm_battmngr *manager);
+void xm_inhibit_event(struct xm_battmngr *manager);
+void xm_inhibit_stop(struct xm_battmngr *manager);
+void xm_inhibit_exit(struct xm_battmngr *manager);
 
 int battmngr_class_init(struct xm_battmngr *battmngr);
 void battmngr_class_exit(struct xm_battmngr *battmngr);

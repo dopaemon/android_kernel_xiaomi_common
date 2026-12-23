@@ -28,6 +28,7 @@ static int battmngr_notifier_call(struct notifier_block *nb,
 		break;
 	}
 
+	xm_inhibit_event(container_of(nb, struct xm_battmngr, battmngr_nb));
 	return NOTIFY_OK;
 }
 
@@ -98,9 +99,17 @@ static int xm_battmngr_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	rc = xm_inhibit_init(battmngr);
+	if (rc) {
+		battmngr_class_exit(battmngr);
+		xm_charger_deinit();
+		return rc;
+	}
+
 	battmngr->battmngr_nb.notifier_call = battmngr_notifier_call;
 	rc = battmngr_notifier_register(&battmngr->battmngr_nb);
 	if (rc < 0) {
+		xm_inhibit_exit(battmngr);
 		battmngr_class_exit(battmngr);
 		xm_charger_deinit();
 		return rc;
@@ -118,6 +127,7 @@ static int xm_battmngr_remove(struct platform_device *pdev)
 
 	g_battmngr = NULL;
 	battmngr_notifier_unregister(&battmngr->battmngr_nb);
+	xm_inhibit_exit(battmngr);
 	battmngr_class_exit(battmngr);
 	xm_charger_deinit();
 
@@ -126,7 +136,7 @@ static int xm_battmngr_remove(struct platform_device *pdev)
 
 static void xm_battmngr_shutdown(struct platform_device *pdev)
 {
-	return;
+	xm_inhibit_stop(platform_get_drvdata(pdev));
 }
 
 static const struct of_device_id match_table[] = {

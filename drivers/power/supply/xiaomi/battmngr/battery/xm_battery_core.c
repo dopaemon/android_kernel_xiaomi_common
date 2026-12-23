@@ -154,6 +154,10 @@ static int batt_psy_get_prop(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
+		if (READ_ONCE(battery->charge_inhibited)) {
+			pval->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			break;
+		}
 		rc = xm_battmngr_read_iio_prop(g_battmngr_iio, MAIN_CHG,
 					       MAIN_CHARGER_PRESENT,
 					       &chg_present);
@@ -231,7 +235,10 @@ static int batt_psy_get_prop(struct power_supply *psy,
 				pval);
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		pval->intval = get_effective_result(g_xm_charger->fcc_votable);
+		if (READ_ONCE(battery->charge_inhibited))
+			pval->intval = 0;
+		else
+			pval->intval = get_effective_result(g_xm_charger->fcc_votable);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
 		rc = xm_battmngr_read_iio_prop(g_battmngr_iio, MAIN_CHG,

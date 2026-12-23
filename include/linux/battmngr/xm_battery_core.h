@@ -59,6 +59,7 @@ struct xm_battery {
 	struct power_supply *batt_psy;
 	struct power_supply *usb_psy;
 	struct batt_feature_info *batt_feature;
+	bool charge_inhibited;
 
 	struct battery_dt_props dt;
 };
