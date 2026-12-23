@@ -6,6 +6,8 @@
 #include <linux/ipv6.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/netdevice.h>
+#include <linux/netdevice.h>
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
 #include <linux/netlink.h>
@@ -85,69 +87,75 @@ struct iface_uid_stats_value {
 
 struct iface_uid_stats {
 	struct hlist_node node;
-	struct iface_uid_stats_value value;
+	char iface[IFNAMSIZ];
+	u32 uid;
+	struct pcpu_sw_netstats __percpu *counters;
 };
 
-static u64 getHashKey(char *iface, u32 uid) {
-	u32 crc = crc32(0, iface, strlen(iface));
-	u64 result = ((u64)crc) << 32 | uid;
-	return result;
-}
+/* Entries live until the hooks and the netlink family are unregistered. */
+static struct iface_uid_stats *find_stats(const char *iface, u32 uid, u64 key)
+{
+	struct iface_uid_stats *stats;
 
-static struct iface_uid_stats * get_stats_from_map(char *iface, u32 uid, u64 key) {
-	struct hlist_node *pos = NULL;
-	struct hlist_node *next = NULL;
-	struct iface_uid_stats *stats = NULL;
-
-	struct hlist_head *t = &(s_iface_uid_stats_map[hash_min(key, HASH_BITS(s_iface_uid_stats_map))]);
-	hlist_for_each_safe(pos, next, t) {
-		stats = container_of(pos, struct iface_uid_stats, node);
-		if(strcmp(stats->value.iface, iface) == 0  && uid == stats->value.uid) {
+	hash_for_each_possible_rcu(s_iface_uid_stats_map, stats, node, key) {
+		if (uid == stats->uid && !strcmp(stats->iface, iface))
 			return stats;
-		}
 	}
 	return NULL;
 }
 
-static int add_iface_uid_stats(char *iface, u32 uid, u32 len, int dir) {
-	u64 key = 0;
-	struct iface_uid_stats *stats = NULL;
+static struct iface_uid_stats *create_stats(const char *iface, u32 uid, u64 key)
+{
+	struct iface_uid_stats *stats, *other;
 
-	key = getHashKey(iface, uid);
-	spin_lock_bh(&s_stats_calc_lock);
-	stats = get_stats_from_map(iface, uid, key);
-
-	if (stats == NULL) {
-		stats = kmalloc(sizeof(struct iface_uid_stats), GFP_ATOMIC);
-		if (stats == NULL) {
-			spin_unlock_bh(&s_stats_calc_lock);
-			return -1;
-		}
-		memset(stats, 0, sizeof(struct iface_uid_stats));
-		INIT_HLIST_NODE(&(stats->node));
-		strcpy(stats->value.iface, iface);
-		stats->value.uid = uid;
-		if(dir == 1) {
-			stats->value.rxBytes = len;
-			stats->value.rxPackets = 1;
-		}else{
-			stats->value.txBytes = len;
-			stats->value.txPackets = 1;
-		}
-		hash_add(s_iface_uid_stats_map, &(stats->node), key);
-		s_stats_count++;
-		LOGK(1, "add_iface_uid_stats add iface %s uid %u", iface, uid);
-	}else{
-		if(dir == 1) {
-			stats->value.rxBytes += len;
-			stats->value.rxPackets += 1;
-		}else{
-			stats->value.txBytes += len;
-			stats->value.txPackets += 1;
-		}
+	stats = kzalloc(sizeof(*stats), GFP_ATOMIC);
+	if (!stats)
+		return NULL;
+	stats->counters = __netdev_alloc_pcpu_stats(struct pcpu_sw_netstats, GFP_ATOMIC);
+	if (!stats->counters) {
+		kfree(stats);
+		return NULL;
 	}
-	spin_unlock_bh(&s_stats_calc_lock);
-	return 0;
+	strscpy(stats->iface, iface, sizeof(stats->iface));
+	stats->uid = uid;
+
+	spin_lock(&s_stats_calc_lock);
+	other = find_stats(iface, uid, key);
+	if (other) {
+		spin_unlock(&s_stats_calc_lock);
+		free_percpu(stats->counters);
+		kfree(stats);
+		return other;
+	}
+	hash_add_rcu(s_iface_uid_stats_map, &stats->node, key);
+	WRITE_ONCE(s_stats_count, s_stats_count + 1);
+	spin_unlock(&s_stats_calc_lock);
+	return stats;
+}
+
+static void add_iface_uid_stats(const char *iface, u32 uid, u32 len, bool rx)
+{
+	u64 key = (u64)crc32(0, iface, strlen(iface)) << 32 | uid;
+	struct pcpu_sw_netstats *local;
+	struct iface_uid_stats *stats;
+
+	rcu_read_lock_bh();
+	stats = find_stats(iface, uid, key);
+	if (unlikely(!stats))
+		stats = create_stats(iface, uid, key);
+	if (likely(stats)) {
+		local = this_cpu_ptr(stats->counters);
+		u64_stats_update_begin(&local->syncp);
+		if (rx) {
+			u64_stats_add(&local->rx_bytes, len);
+			u64_stats_inc(&local->rx_packets);
+		} else {
+			u64_stats_add(&local->tx_bytes, len);
+			u64_stats_inc(&local->tx_packets);
+		}
+		u64_stats_update_end(&local->syncp);
+	}
+	rcu_read_unlock_bh();
 }
 
 static inline int genl_msg_mk_usr_msg(struct sk_buff *skb, int type, void *data, int len)
@@ -166,7 +174,7 @@ static inline int genl_msg_prepare_usr_msg(u8 cmd, size_t size, pid_t pid, struc
 {
 	struct sk_buff *skb;
 	/* create a new netlink msg */
-	skb = genlmsg_new(size, GFP_ATOMIC);
+	skb = genlmsg_new(size, GFP_KERNEL);
 
 	if (skb == NULL) {
 		return -ENOMEM;
@@ -216,72 +224,77 @@ static int send_netlink_data(int type, char *data, int len) {
 	return 0;
 }
 
-static int send_all_stats(struct nlattr *nla) {
-	char *data = NULL;
-	u32 total_len = 0, data_len = 0;
-	struct iface_uid_stats *pos = NULL;
-	struct hlist_node *next = NULL;
-	int pkt = 0;
-	int ret = 0;
-	u32 cur_copy_len = 0;
-	u32 send_count = 0;
-	u32 max_upload_size = s_one_upload_size;
+static int send_all_stats(struct nlattr *nla)
+{
+	struct iface_uid_stats **entries = NULL, *pos;
+	struct iface_uid_stats_value value;
+	u32 max_upload_size = READ_ONCE(s_one_upload_size);
+	u32 count, i, len, data_len;
+	int bucket, ret;
+	char *data;
 
-	LOGK(0, "send_stats_to_user %u", s_stats_count);
-	spin_lock_bh(&s_stats_calc_lock);
+	if (max_upload_size < sizeof(value) + sizeof(s_upload_magic) + 2 * sizeof(u32) ||
+	    max_upload_size > U16_MAX - NLA_HDRLEN)
+		return -EINVAL;
 
-	total_len = sizeof(s_upload_magic) + sizeof(u32) * 2 + sizeof(struct iface_uid_stats_value) * s_stats_count;
-	data_len = sizeof(struct iface_uid_stats_value) * s_stats_count;
-
-	data = kmalloc(max_upload_size, GFP_ATOMIC);
-	if (data == NULL) {
-		LOGK(1, "malloc %u failed!", max_upload_size);
+	/* Snapshot only the pointers under the insertion lock. Neither
+	 * aggregation nor sending messages should block new flow creation.
+	 */
+	for (;;) {
+		count = READ_ONCE(s_stats_count);
+		entries = kvmalloc_array(count, sizeof(*entries), GFP_KERNEL);
+		if (!entries)
+			return -ENOMEM;
+		spin_lock_bh(&s_stats_calc_lock);
+		if (count == s_stats_count)
+			break;
 		spin_unlock_bh(&s_stats_calc_lock);
-		return -1;
+		kvfree(entries);
+		cond_resched();
 	}
-	memset(data, 0, max_upload_size);
-	memcpy(data, s_upload_magic, sizeof(s_upload_magic));
-	cur_copy_len += sizeof(s_upload_magic);
-	memcpy(data + cur_copy_len , &s_stats_count, sizeof(u32));
-	cur_copy_len += sizeof(u32);
-	memcpy(data + cur_copy_len , &data_len, sizeof(u32));
-	cur_copy_len += sizeof(u32);
-
-	hash_for_each_safe(s_iface_uid_stats_map, pkt, next, pos, node) {
-		int left_size = max_upload_size - cur_copy_len;
-
-		send_count++;
-		if (left_size < sizeof(struct iface_uid_stats_value)) {
-			ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, cur_copy_len);
-			LOGK(0, "send_netlink_data size %u return %d", cur_copy_len, ret);
-			kfree(data);
-
-			data = kmalloc(max_upload_size, GFP_ATOMIC);
-			if (data == NULL) {
-				LOGK(1, "malloc %u failed!", max_upload_size);
-				spin_unlock_bh(&s_stats_calc_lock);
-				return -1;
-			}
-			memset(data, 0, max_upload_size);
-			cur_copy_len = 0;
-			memcpy(data + cur_copy_len, &pos->value, sizeof(struct iface_uid_stats_value));
-			cur_copy_len += sizeof(struct iface_uid_stats_value);
-		} else {
-			memcpy(data + cur_copy_len, &pos->value, sizeof(struct iface_uid_stats_value));
-			cur_copy_len += sizeof(struct iface_uid_stats_value);
-		}
-	}
-	if (cur_copy_len != 0) {
-		ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, cur_copy_len);
-		LOGK(0, "send_netlink_data size %u return %d", cur_copy_len, ret);
-	}
-	kfree(data);
-	if (send_count != s_stats_count) {
-		LOGK(1, "warn count not match, %u-%u", send_count, s_stats_count);
-	}
-
+	i = 0;
+	hash_for_each(s_iface_uid_stats_map, bucket, pos, node)
+		entries[i++] = pos;
 	spin_unlock_bh(&s_stats_calc_lock);
-	return 0;
+
+	data = kmalloc(max_upload_size, GFP_KERNEL);
+	if (!data) {
+		kvfree(entries);
+		return -ENOMEM;
+	}
+	data_len = sizeof(value) * count;
+	memcpy(data, s_upload_magic, sizeof(s_upload_magic));
+	len = sizeof(s_upload_magic);
+	memcpy(data + len, &count, sizeof(count));
+	len += sizeof(count);
+	memcpy(data + len, &data_len, sizeof(data_len));
+	len += sizeof(data_len);
+
+	for (i = 0; i < count; i++) {
+		struct rtnl_link_stats64 sum = {};
+
+		if (len + sizeof(value) > max_upload_size) {
+			ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, len);
+			if (ret)
+				goto out;
+			len = 0;
+		}
+		pos = entries[i];
+		dev_fetch_sw_netstats(&sum, pos->counters);
+		memcpy(value.iface, pos->iface, sizeof(value.iface));
+		value.uid = pos->uid;
+		value.rxBytes = sum.rx_bytes;
+		value.rxPackets = sum.rx_packets;
+		value.txBytes = sum.tx_bytes;
+		value.txPackets = sum.tx_packets;
+		memcpy(data + len, &value, sizeof(value));
+		len += sizeof(value);
+	}
+	ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, len);
+out:
+	kfree(data);
+	kvfree(entries);
+	return ret;
 }
 
 static int get_sock_uid(struct sk_buff *skb) {
@@ -417,7 +430,7 @@ static struct ctl_table oplus_net_hook_sysctl_table[] = {
 		.procname   = "count",
 		.data       = &s_stats_count,
 		.maxlen     = sizeof(int),
-		.mode       = 0644,
+		.mode       = 0444,
 		.proc_handler   = proc_dointvec,
 	},
 	{
@@ -468,11 +481,21 @@ static int __init oplus_stats_calc_init(void)
 
 static void __exit oplus_stats_calc_fini(void)
 {
+	struct iface_uid_stats *pos;
+	struct hlist_node *tmp;
+	int bucket;
+
 	LOGK(1, "oplus_stats_fini.");
 	oplus_stats_calc_netlink_exit();
 	nf_unregister_net_hooks(&init_net, oplus_stats_calc_netfilter_ops, ARRAY_SIZE(oplus_stats_calc_netfilter_ops));
 	if (oplus_stats_calc_table_hdr) {
 		unregister_net_sysctl_table(oplus_stats_calc_table_hdr);
+	}
+	synchronize_net();
+	hash_for_each_safe(s_iface_uid_stats_map, bucket, tmp, pos, node) {
+		hash_del(&pos->node);
+		free_percpu(pos->counters);
+		kfree(pos);
 	}
 }
 
