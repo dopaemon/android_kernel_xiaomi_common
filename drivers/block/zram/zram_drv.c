@@ -39,7 +39,7 @@
 #include <linux/sysms_finder.h>
 #include <linux/suspend.h>
 
-#ifdef CONFIG_ZRAM_AUTO_SIZE
+#if defined(CONFIG_ZRAM_AUTO_SIZE) || defined(CONFIG_ZRAM_WRITEBACK)
 #include <linux/math64.h>
 #include <linux/cpu.h>
 #include <linux/reciprocal_div.h>
@@ -56,7 +56,6 @@
 #include "zram_wb.h"
 
 #define CHECK_INTERVAL (30 * HZ) // 每30秒检查一次
-#define MEM_THRESHOLD 80
 
 #ifdef CONFIG_ZRAM_WRITEBACK
 static u64 batch_size = 768;
@@ -2839,8 +2838,10 @@ static void zram_reset_device(struct zram *zram)
 	up_write(&zram->init_lock);
 }
 
-#ifdef CONFIG_ZRAM_AUTO_SIZE
-u64 calculate_pressure_factor_log_slow_to_fast_kernel(u64 mem_pressure, u64 zram_pressure, u64 min_num, u64 max_num) {
+#if defined(CONFIG_ZRAM_AUTO_SIZE) || defined(CONFIG_ZRAM_WRITEBACK)
+static u64 zram_pressure_factor(u64 mem_pressure, u64 zram_pressure,
+				u64 min_num, u64 max_num)
+{
     s32 pressure_diff = 0;
     s32 pressure_increase_log;
     s32 base_factor_log;
@@ -2905,7 +2906,7 @@ static ssize_t disksize_store(struct device *dev,
 		zram_pressure = zram->historical_zram_pressure;
 		spin_unlock(&zram->pressure_lock);
 
-		factor = calculate_pressure_factor_log_slow_to_fast_kernel(
+		factor = zram_pressure_factor(
 				mem_pressure, zram_pressure, 100, 200);
 		disksize = div_u64(total_mem * min(num_online_cpus() * 13U, 100U), 100);
 		disksize = round_up(div_u64(disksize * factor, 100), 1ULL << 30);
@@ -3570,108 +3571,66 @@ static void __maybe_unused zram_writeback(struct zram *zram)
 	up_read(&zram->init_lock);
 }
 
-// 计算zram使用率
-static unsigned long get_zram_usage(struct zram *zram)
+static unsigned long zram_monitor_device(struct zram *zram, ktime_t cutoff)
 {
-	u64 pages_stored, total_pages, bd_count;
+	unsigned long usage = 0;
+	u64 stored, backing;
 
 	down_read(&zram->init_lock);
-	if (!init_done(zram)) {
-		up_read(&zram->init_lock);
-		return 0;
-	}
-	
-	pages_stored = atomic64_read(&zram->stats.pages_stored);
-	bd_count = atomic64_read(&zram->stats.bd_slots);
-	total_pages = zram->disksize >> PAGE_SHIFT;
+	if (!init_done(zram))
+		goto out;
+
+	stored = atomic64_read(&zram->stats.pages_stored);
+	backing = atomic64_read(&zram->stats.bd_slots);
+	if (stored <= backing)
+		goto out;
+
+	usage = div64_u64((stored - backing) * 100, zram->disksize >> PAGE_SHIFT);
+	/* Neither same-filled nor written-back pages can become idle. */
+	if (cutoff && stored - backing > atomic64_read(&zram->stats.same_pages))
+		mark_idle(zram, cutoff);
+out:
 	up_read(&zram->init_lock);
-
-	if (total_pages == 0)
-		return 0;
-
-	if (pages_stored <= bd_count)
-		return 0;
-		
-	return ((pages_stored - bd_count) * 100) / total_pages;
+	return usage;
 }
 
-// 计算内存占用率
-static int get_memory_usage(void)
-{
-    struct sysinfo si;
-    si_meminfo(&si);
-
-    unsigned long total = si.totalram;
-    unsigned long free = si_mem_available();
-
-    if (total == 0)
-        return 0;
-
-    return ((total - free) * 100) / total;
-}
-
-// 监控线程函数
 static int monitor_func(void *data)
 {
-	struct zram *zram;
-	int id;
-	int zram_count = 0;
-	int exec_count = 0;
-	ktime_t cutoff_time = 0;
-	unsigned long avg_zram_usage = 0;
-	unsigned long total_zram_usage = 0;
-	u64 combined_pressure_factor_percent;
+	unsigned int samples = 0;
 
-    while (!kthread_should_stop()) {
-		int mem_usage = get_memory_usage();
-		total_zram_usage = 0;
-		zram_count = 0;
+	while (!kthread_should_stop()) {
+		unsigned long usage = 0;
+		unsigned int nr = 0;
+		ktime_t cutoff = 0;
+		struct zram *zram;
+		int id;
+
 		if (IS_ENABLED(CONFIG_ZRAM_TRACK_ENTRY_ACTIME))
-			cutoff_time = ktime_sub(ktime_get_boottime(), ns_to_ktime(30 * NSEC_PER_SEC));
+			cutoff = ktime_sub(ktime_get_boottime(), 30 * NSEC_PER_SEC);
 
-		
 		mutex_lock(&zram_index_mutex);
 		idr_for_each_entry(&zram_index_idr, zram, id) {
-			unsigned long zram_usage = get_zram_usage(zram);
-			total_zram_usage += zram_usage;
-			zram_count++;
-
-			down_read(&zram->init_lock);
-			// 如果标记5分钟甚至是1分钟进入空闲,我们标记不到任何页面,而30秒会标记大约1/6的页面,是比较理想的状态
-			if (cutoff_time != 0)
-				mark_idle(zram, cutoff_time);
-			up_read(&zram->init_lock);
-			// 作为杀后台前的紧急回写,游戏中不应该触发,防止回写导致的卡顿
-        	//if (mem_usage > MEM_THRESHOLD && check_game_pid()) {
-            //	pr_info("Thresholds exceeded, triggering writeback!!!\n");
-            //	zram_writeback(zram);
-			//}
-			//禁用,因为杀后台是多因素的,这样可能没有收益还导致大量页面被回写导致问题
+			usage += zram_monitor_device(zram, cutoff);
+			nr++;
 		}
 		mutex_unlock(&zram_index_mutex);
-		
-		// 计算平均压力
-		if (zram_count > 0) {
-			avg_zram_usage = total_zram_usage / zram_count;
-		} else {
-			avg_zram_usage = 0;
+
+		if (++samples == 10) {
+			unsigned long total = totalram_pages();
+			unsigned long avail = min_t(unsigned long, si_mem_available(), total);
+			unsigned long pressure = 0;
+			u64 factor;
+
+			if (total)
+				pressure = mult_frac(total - avail, 100, total);
+			factor = zram_pressure_factor(pressure, nr ? usage / nr : 0,
+						      50, 200);
+			WRITE_ONCE(batch_size, div_u64(768 * factor, 100));
+			samples = 0;
 		}
-
-		exec_count++;
-		if (exec_count == 10) {
-			combined_pressure_factor_percent = calculate_pressure_factor_log_slow_to_fast_kernel(mem_usage, avg_zram_usage, 50ULL, 200ULL);
-			WRITE_ONCE(batch_size, div64_ul(768 * combined_pressure_factor_percent,
-							100ULL));
-			exec_count = 0;
-		}
-		
-		pr_debug("zram_count=%d, avg_zram_usage=%lu%%, mem_usage=%d%%\n",
-			 zram_count, avg_zram_usage, mem_usage);
-
-        schedule_timeout_interruptible(CHECK_INTERVAL);
-    }
-
-    return 0;
+		schedule_timeout_interruptible(CHECK_INTERVAL);
+	}
+	return 0;
 }
 
 static enum lru_status zram_shrink_cb(struct list_head *item,
