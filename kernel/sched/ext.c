@@ -683,6 +683,11 @@ static void dispatch_enqueue(struct scx_dispatch_q *dsq, struct task_struct *p,
 		p->scx->dsq_flags |= SCX_TASK_DSQ_ON_PRIQ;
 		rb_add_cached(&p->scx->dsq_node.priq, &dsq->priq,
 			      scx_dsq_priq_less);
+#ifdef CONFIG_SCHED_HMBIRD
+		/* Preserve arrival order for the oldest HMBIRD waiter too. */
+		if (!is_local && dsq != &scx_dsq_global && hmbird_active())
+			list_add_tail(&p->scx->dsq_node.fifo, &dsq->fifo);
+#endif
 	} else {
 		if (enq_flags & (SCX_ENQ_HEAD | SCX_ENQ_PREEMPT))
 			list_add(&p->scx->dsq_node.fifo, &dsq->fifo);
@@ -724,9 +729,10 @@ static void task_unlink_from_dsq(struct task_struct *p,
 		rb_erase_cached(&p->scx->dsq_node.priq, &dsq->priq);
 		RB_CLEAR_NODE(&p->scx->dsq_node.priq);
 		p->scx->dsq_flags &= ~SCX_TASK_DSQ_ON_PRIQ;
-	} else {
-		list_del_init(&p->scx->dsq_node.fifo);
+		if (list_empty(&p->scx->dsq_node.fifo))
+			return;
 	}
+	list_del_init(&p->scx->dsq_node.fifo);
 }
 
 static bool task_linked_on_dsq(struct task_struct *p)
@@ -1247,6 +1253,21 @@ static bool task_can_run_on_rq(struct task_struct *p, struct rq *rq)
 		cpumask_test_cpu(cpu_of(rq), p->cpus_ptr);
 }
 
+/*
+ * Only HMBIRD puts the same entity on both lists. Before its soft
+ * deadline, defer an arrival-order entry to the virtual time tree.
+ * Explicit FIFO dispatches are always considered first.
+ */
+static inline bool scx_defer_to_priq(struct sched_ext_entity *scx, u64 now)
+{
+#ifdef CONFIG_SCHED_HMBIRD
+	return (scx->dsq_flags & SCX_TASK_DSQ_ON_PRIQ) &&
+		time_before64(now, scx->hb_deadline);
+#else
+	return false;
+#endif
+}
+
 static bool consume_dispatch_q(struct rq *rq, struct rq_flags *rf,
 			       struct scx_dispatch_q *dsq)
 {
@@ -1263,6 +1284,11 @@ retry:
 	raw_spin_lock(&dsq->lock);
 
 	list_for_each_entry(scx, &dsq->fifo, dsq_node.fifo) {
+#ifdef CONFIG_SCHED_HMBIRD
+		if ((scx->dsq_flags & SCX_TASK_DSQ_ON_PRIQ) &&
+		    scx_defer_to_priq(scx, ktime_get_ns()))
+			break;
+#endif
 		p = scx->task;
 		task_rq = task_rq(p);
 		if (rq == task_rq)

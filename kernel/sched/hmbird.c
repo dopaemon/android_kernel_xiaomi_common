@@ -279,6 +279,7 @@ static void hb_enable_task(struct task_struct *p, struct scx_enable_args *args)
 	p->scx->hb_stamp = ktime_get_ns() >> 10;
 	p->scx->hb_vtime = 0;
 	p->scx->hb_weight = 0;
+	p->scx->hb_yielded = false;
 }
 
 static unsigned long hb_task_demand(struct task_struct *p)
@@ -442,6 +443,12 @@ static void hb_charge(struct rq *rq, u64 delta)
 
 	if (!weight)
 		return;
+
+	/* There is no competing ext task to pay back on an otherwise idle rq. */
+	if (rq->scx->nr_running == 1) {
+		p->scx->hb_vtime = per_cpu(hb_cpus, cpu).vtime;
+		return;
+	}
 
 	/* Bound a single debit, including after an extended IRQ stall. */
 	charge = min_t(u64, delta, NSEC_PER_SEC);
@@ -708,10 +715,12 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	if (expires && time_before64(expires, p->scx->hb_deadline))
 		p->scx->hb_deadline = expires;
 	dsq = p->nr_cpus_allowed == 1 ? hc->pinned[level] : hb_queues[level];
-	if (flags & SCX_ENQ_HEAD)
+	if (flags & SCX_ENQ_HEAD) {
+		p->scx->dsq_vtime = p->scx->hb_vtime;
 		scx_bpf_dispatch(p, dsq->id, slice, flags);
-	else
+	} else {
 		scx_bpf_dispatch_vtime(p, dsq->id, slice, p->scx->hb_vtime, flags);
+	}
 	if ((flags & SCX_ENQ_WAKEUP) && rq->curr->sched_class == &ext_sched_class &&
 	    ((level < HB_NORMAL && rq->curr->scx->slice > HB_SLICE_NS) ||
 	     (!task_has_idle_policy(p) && task_has_idle_policy(rq->curr)))) {
@@ -732,21 +741,21 @@ struct hb_pick {
 	int level;
 };
 
-static void hb_peek(struct scx_dispatch_q *dsq, int level, struct hb_pick *pick)
+static void hb_peek(struct scx_dispatch_q *dsq, int level, u64 now, struct hb_pick *pick)
 {
 	struct sched_ext_entity *head;
 	struct rb_node *node;
 
 	raw_spin_lock(&dsq->lock);
 	head = list_first_entry_or_null(&dsq->fifo, struct sched_ext_entity, dsq_node.fifo);
-	if (!head) {
+	if (!head || scx_defer_to_priq(head, now)) {
 		node = rb_first_cached(&dsq->priq);
 		if (node)
 			head = container_of(node, struct sched_ext_entity, dsq_node.priq);
 	}
 	if (head) {
 		pick->dsq = dsq;
-		pick->vtime = head->hb_vtime;
+		pick->vtime = head->dsq_vtime;
 		pick->deadline = head->hb_deadline;
 		pick->level = level;
 	}
@@ -817,7 +826,7 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 			if (!READ_ONCE(dsq[q]->nr))
 				continue;
 			pick->dsq = NULL;
-			hb_peek(dsq[q], level, pick);
+			hb_peek(dsq[q], level, now, pick);
 			if (pick->dsq)
 				ready |= BIT(2 * level + q);
 		}
@@ -825,7 +834,7 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 	if (!ready)
 		return;
 
-	if (prev && (prev->scx->flags & SCX_TASK_QUEUED) &&
+	if (prev && (prev->scx->flags & SCX_TASK_QUEUED) && !prev->scx->hb_yielded &&
 	    !is_migration_disabled(prev) && !scx_ops_disabling()) {
 		last.level = hb_level(prev, oplus_pipeline_hint(prev));
 		last.vtime = prev->scx->hb_vtime;
@@ -871,6 +880,15 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 	}
 }
 
+static bool hb_yield(struct task_struct *from, struct task_struct *to)
+{
+	if (to)
+		return false;
+	from->scx->hb_yielded = true;
+	from->scx->slice = 0;
+	return true;
+}
+
 static void hb_running(struct task_struct *p)
 {
 #ifdef CONFIG_SCHED_HRTICK
@@ -878,6 +896,7 @@ static void hb_running(struct task_struct *p)
 #endif
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, task_cpu(p));
 
+	p->scx->hb_yielded = false;
 	/*
 	 * An aged, very low weight task can be well ahead of its peers.
 	 * Do not carry its whole debit over to freshly waking tasks.
@@ -973,6 +992,7 @@ static struct sched_ext_ops hmbird_ops = {
 	.runnable = hb_runnable,
 	.quiescent = hb_quiescent,
 	.dispatch = hb_dispatch,
+	.yield = hb_yield,
 	.running = hb_running,
 	.enable = hb_enable_task,
 	.init = hb_init,

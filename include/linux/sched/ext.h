@@ -704,6 +704,7 @@ struct sched_ext_entity {
 	u64			hb_vtime;
 	u64			hb_deadline;
 	u32			hb_weight;
+	bool			hb_yielded;
 #endif
 
 	/* cold fields */
