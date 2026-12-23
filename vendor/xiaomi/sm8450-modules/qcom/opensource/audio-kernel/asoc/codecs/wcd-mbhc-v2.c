@@ -1967,6 +1967,19 @@ static int wcd_mbhc_usbc_ana_event_handler(struct notifier_block *nb,
 }
 #endif
 
+static void wcd_mbhc_unregister_typec(struct wcd_mbhc *mbhc)
+{
+	if (mbhc->fsa_nb.notifier_call == wcd_mbhc_non_usb_c_event_changed)
+		unregister_ucsi_glink_notifier(&mbhc->fsa_nb);
+#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+	else if (mbhc->fsa_nb.notifier_call == wcd_mbhc_usbc_ana_event_handler)
+		fsa4480_unreg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
+#endif
+	mbhc->fsa_nb.notifier_call = NULL;
+	of_node_put(mbhc->fsa_np);
+	mbhc->fsa_np = NULL;
+}
+
 int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 {
 	int rc = 0;
@@ -1979,6 +1992,10 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 
 	component = mbhc->component;
 	card = component->card;
+
+	/* Drain the previous session before replacing its configuration. */
+	wcd_mbhc_unregister_typec(mbhc);
+	cancel_delayed_work_sync(&mbhc->mbhc_firmware_dwork);
 
 	/* update the mbhc config */
 	mbhc->mbhc_cfg = mbhc_cfg;
@@ -2028,6 +2045,7 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 		mbhc->fsa_nb.priority = 0;
 		rc = register_ucsi_glink_notifier(&mbhc->fsa_nb);
 		if (rc) {
+			mbhc->fsa_nb.notifier_call = NULL;
 			dev_err(card->dev,
 				"%s: power supply registration failed\n",
 				__func__);
@@ -2061,11 +2079,17 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 		mbhc->fsa_nb.notifier_call = wcd_mbhc_usbc_ana_event_handler;
 		mbhc->fsa_nb.priority = 0;
 		rc = fsa4480_reg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
+		if (rc) {
+			mbhc->fsa_nb.notifier_call = NULL;
+			cancel_delayed_work_sync(&mbhc->mbhc_firmware_dwork);
+			goto err;
+		}
 	}
 #endif
 
 	return rc;
 err:
+	wcd_mbhc_unregister_typec(mbhc);
 	dev_dbg(mbhc->component->dev, "%s: leave %d\n", __func__, rc);
 	return rc;
 }
@@ -2075,6 +2099,8 @@ void wcd_mbhc_stop(struct wcd_mbhc *mbhc)
 {
 	pr_debug("%s: enter\n", __func__);
 
+	wcd_mbhc_unregister_typec(mbhc);
+	cancel_delayed_work_sync(&mbhc->mbhc_firmware_dwork);
 	if (mbhc->current_plug != MBHC_PLUG_TYPE_NONE) {
 		if (mbhc->mbhc_cb && mbhc->mbhc_cb->skip_imped_detect)
 			mbhc->mbhc_cb->skip_imped_detect(mbhc->component);
@@ -2090,17 +2116,11 @@ void wcd_mbhc_stop(struct wcd_mbhc *mbhc)
 				false);
 	}
 	if (mbhc->mbhc_fw || mbhc->mbhc_cal) {
-		cancel_delayed_work_sync(&mbhc->mbhc_firmware_dwork);
 		if (!mbhc->mbhc_cal)
 			release_firmware(mbhc->mbhc_fw);
 		mbhc->mbhc_fw = NULL;
 		mbhc->mbhc_cal = NULL;
 	}
-
-#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
-	if (mbhc->mbhc_cfg->enable_usbc_analog)
-		fsa4480_unreg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
-#endif
 
 	pr_debug("%s: leave\n", __func__);
 }
@@ -2415,6 +2435,8 @@ void wcd_mbhc_deinit(struct wcd_mbhc *mbhc)
 {
 	struct snd_soc_component *component = mbhc->component;
 
+	wcd_mbhc_unregister_typec(mbhc);
+	cancel_delayed_work_sync(&mbhc->mbhc_firmware_dwork);
 	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->mbhc_sw_intr, mbhc);
 	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->mbhc_btn_press_intr,
 				mbhc);
