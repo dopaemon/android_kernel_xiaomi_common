@@ -4795,7 +4795,7 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 	bool double_enqueue = false;
 	int mid_cluster_cpu;
 
-	if (unlikely(walt_disabled))
+	if (unlikely(READ_ONCE(walt_disabled)))
 		return;
 
 	walt_lockdep_assert_rq(rq, p);
@@ -4876,15 +4876,12 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 	trace_sched_enq_deq_task(p, 1, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts));
 }
 
-static void android_rvh_dequeue_task(void *unused, struct rq *rq,
-		struct task_struct *p, int flags)
+static void walt_account_dequeue(struct rq *rq, struct task_struct *p,
+				 int nr_delta)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
 	bool double_dequeue = false;
-
-	if (unlikely(walt_disabled))
-		return;
 
 	walt_lockdep_assert_rq(rq, p);
 
@@ -4912,7 +4909,7 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 	if (p == wrq->ed_task)
 		is_ed_task_present(rq, walt_rq_clock(rq), p);
 
-	sched_update_nr_prod(rq->cpu, -1);
+	sched_update_nr_prod(rq->cpu, nr_delta);
 
 	if (walt_fair_task(p)) {
 		if (!double_dequeue)
@@ -4936,6 +4933,15 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 		}
 	}
 	trace_sched_enq_deq_task(p, 0, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts));
+}
+
+static void android_rvh_dequeue_task(void *unused, struct rq *rq,
+				     struct task_struct *p, int flags)
+{
+	if (unlikely(READ_ONCE(walt_disabled)))
+		return;
+
+	walt_account_dequeue(rq, p, -1);
 }
 
 static void android_rvh_update_misfit_status(void *unused, struct task_struct *p,
@@ -5209,7 +5215,7 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 	struct walt_task_struct *wts = (struct walt_task_struct *) prev->android_vendor_data1;
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
-	if (unlikely(walt_disabled))
+	if (unlikely(READ_ONCE(walt_disabled)))
 		return;
 
 	wallclock = walt_rq_clock(rq);
@@ -5223,8 +5229,23 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 		wrq->mvp_arrival_time = 0;
 
 	if (likely(prev != next)) {
-		if (!prev->on_rq)
+		if (!prev->on_rq) {
+			/*
+			 * A worker can block during hook startup with an
+			 * outstanding WALT enqueue. The core has already
+			 * decremented nr_running. Retire only this rq's
+			 * contribution before updating the sleeper's demand.
+			 * A real double enqueue still trips the usual check.
+			 */
+			if (unlikely(wts->prev_on_rq == 1 &&
+				     wts->prev_on_rq_cpu == cpu_of(rq))) {
+				printk_deferred_once(KERN_WARNING
+					"WALT: retiring stale sleeper %s[%d] on CPU%d\n",
+					prev->comm, prev->pid, cpu_of(rq));
+				walt_account_dequeue(rq, prev, 0);
+			}
 			wts->last_sleep_ts = wallclock;
+		}
 		walt_update_task_ravg(prev, rq, PUT_PREV_TASK, wallclock, 0);
 		walt_update_task_ravg(next, rq, PICK_NEXT_TASK, wallclock, 0);
 	} else {
@@ -5451,8 +5472,21 @@ cpumask_t walt_get_halted_cpus(void)
 }
 EXPORT_SYMBOL_GPL(walt_get_halted_cpus);
 
-static void register_walt_hooks(void)
+static int register_walt_hooks(void)
 {
+	int ret;
+
+	/* Never enable accounting with only half of a queue transition. */
+	ret = register_trace_android_rvh_dequeue_task(android_rvh_dequeue_task, NULL);
+	if (ret)
+		return ret;
+	ret = register_trace_android_rvh_enqueue_task(android_rvh_enqueue_task, NULL);
+	if (ret)
+		return ret;
+	ret = register_trace_android_rvh_schedule(android_rvh_schedule, NULL);
+	if (ret)
+		return ret;
+
 	register_trace_android_rvh_wake_up_new_task(android_rvh_wake_up_new_task, NULL);
 	register_trace_android_rvh_update_cpu_capacity(android_rvh_update_cpu_capacity, NULL);
 	register_trace_android_rvh_sched_cpu_starting(android_rvh_sched_cpu_starting, NULL);
@@ -5462,12 +5496,9 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_account_irq(android_rvh_account_irq, NULL);
 	register_trace_android_rvh_flush_task(android_rvh_flush_task, NULL);
 	register_trace_android_rvh_update_misfit_status(android_rvh_update_misfit_status, NULL);
-	register_trace_android_rvh_enqueue_task(android_rvh_enqueue_task, NULL);
-	register_trace_android_rvh_dequeue_task(android_rvh_dequeue_task, NULL);
 	register_trace_android_rvh_try_to_wake_up(android_rvh_try_to_wake_up, NULL);
 	register_trace_android_rvh_tick_entry(android_rvh_tick_entry, NULL);
 	register_trace_android_vh_scheduler_tick(android_vh_scheduler_tick, NULL);
-	register_trace_android_rvh_schedule(android_rvh_schedule, NULL);
 	register_trace_android_rvh_cpu_cgroup_attach(android_rvh_cpu_cgroup_attach, NULL);
 	register_trace_android_rvh_cpu_cgroup_online(android_rvh_cpu_cgroup_online, NULL);
 	register_trace_android_rvh_sched_fork_init(android_rvh_sched_fork_init, NULL);
@@ -5477,6 +5508,7 @@ static void register_walt_hooks(void)
 	register_trace_cpu_frequency_limits(walt_cpu_frequency_limits, NULL);
 	register_trace_android_rvh_do_sched_yield(walt_do_sched_yield, NULL);
 	register_trace_android_rvh_update_thermal_stats(android_rvh_update_thermal_stats, NULL);
+	return 0;
 }
 
 atomic64_t walt_irq_work_lastq_ws;
@@ -5527,7 +5559,7 @@ static int walt_init_stop_handler(void *data)
 
 	create_default_coloc_group();
 
-	walt_disabled = false;
+	WRITE_ONCE(walt_disabled, false);
 
 	for_each_possible_cpu(cpu) {
 		raw_spin_unlock(&cpu_rq(cpu)->__lock);
@@ -5577,7 +5609,11 @@ static void walt_init(struct work_struct *work)
 	init_clusters();
 	walt_init_tg_pointers();
 
-	register_walt_hooks();
+	i = register_walt_hooks();
+	if (i) {
+		pr_err("WALT: unable to register scheduler accounting hooks: %d\n", i);
+		return;
+	}
 	walt_fixup_init();
 	walt_lb_init();
 	walt_rt_init();
@@ -5602,7 +5638,11 @@ static void walt_init(struct work_struct *work)
 	walt_config();
 	walt_init_cycle_counter();
 
-	stop_machine(walt_init_stop_handler, NULL, NULL);
+	i = stop_machine(walt_init_stop_handler, NULL, NULL);
+	if (i) {
+		pr_err("WALT: failed to initialize runqueues: %d\n", i);
+		return;
+	}
 
 	walt_register_sysctl();
 	walt_register_debugfs();
