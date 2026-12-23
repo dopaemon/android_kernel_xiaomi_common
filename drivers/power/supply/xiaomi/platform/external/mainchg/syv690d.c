@@ -246,30 +246,69 @@ int bq2589x_set_otg_current(struct bq2589x *bq, int curr)
 				   temp << BQ2589X_BOOST_LIM_SHIFT);
 }
 
-int bq2589x_enable_charger(struct bq2589x *bq)
+/* Keep the latest normal request separate from the temporary inhibit. */
+static int bq2589x_apply_charge(struct bq2589x *bq, bool enable)
 {
 	int ret;
-	u8 val = BQ2589X_CHG_ENABLE << BQ2589X_CHG_CONFIG_SHIFT;
-	dev_err(bq->dev, "%s enable charger\n", __func__);
 
+	lockdep_assert_held(&bq->charge_lock);
 	ret = bq2589x_update_bits(bq, BQ2589X_REG_03, BQ2589X_CHG_CONFIG_MASK,
-				  val);
-	if (ret == 0)
+				  enable ? BQ2589X_CHG_CONFIG_MASK : 0);
+	if (ret)
+		return ret;
+	if (enable)
 		bq->status |= BQ2589X_STATUS_CHARGE_ENABLE;
-	return ret;
+	else
+		bq->status &= ~BQ2589X_STATUS_CHARGE_ENABLE;
+	return 0;
+}
+
+static int bq2589x_charge_request(struct bq2589x *bq, bool enable)
+{
+	guard(mutex)(&bq->charge_lock);
+	bq->charge_requested = enable;
+	return bq2589x_apply_charge(bq, enable && !bq->inhibit);
+}
+
+int bq2589x_enable_charger(struct bq2589x *bq)
+{
+	return bq2589x_charge_request(bq, true);
 }
 
 int bq2589x_disable_charger(struct bq2589x *bq)
 {
-	int ret;
-	u8 val = BQ2589X_CHG_DISABLE << BQ2589X_CHG_CONFIG_SHIFT;
-	dev_err(bq->dev, "%s disable charger\n", __func__);
+	return bq2589x_charge_request(bq, false);
+}
 
-	ret = bq2589x_update_bits(bq, BQ2589X_REG_03, BQ2589X_CHG_CONFIG_MASK,
-				  val);
-	if (ret == 0)
-		bq->status &= ~BQ2589X_STATUS_CHARGE_ENABLE;
-	return ret;
+int bq2589x_set_inhibit(struct bq2589x *bq, bool inhibit)
+{
+	bool want;
+	int ret;
+
+	guard(mutex)(&bq->charge_lock);
+	if (inhibit && !bq->inhibit) {
+		if (!bq->charge_requested || bq->cfg.otg_status)
+			return -EBUSY;
+		ret = bq2589x_get_charger_enable(bq);
+		if (ret != 1)
+			return ret ?: -EBUSY;
+		/* A failed I2C write can still have changed the chip. */
+		bq->inhibit = true;
+	}
+	if (!bq->inhibit)
+		return 0;
+
+	want = !inhibit && bq->charge_requested && !bq->cfg.otg_status;
+	ret = bq2589x_apply_charge(bq, want);
+	if (ret)
+		return ret;
+	ret = bq2589x_get_charger_enable(bq);
+	if (ret < 0)
+		return ret;
+	if (ret != want)
+		return -EIO;
+	bq->inhibit = inhibit;
+	return 0;
 }
 
 int bq2589x_get_charger_enable(struct bq2589x *bq)
@@ -1417,8 +1456,12 @@ static void bq2589x_monitor_workfunc(struct work_struct *work)
 					  POWER_SUPPLY_PROP_CAPACITY, &soc_val);
 
 	if (g_battmngr_noti->fg_msg.recharge_flag) {
-		bq2589x_disable_charger(bq);
-		bq2589x_enable_charger(bq);
+		guard(mutex)(&bq->charge_lock);
+
+		if (bq->charge_requested && !bq->inhibit && !bq->cfg.otg_status) {
+			bq2589x_apply_charge(bq, false);
+			bq2589x_apply_charge(bq, true);
+		}
 		dev_err(bq->dev, "%s recharge flag enable\n", __func__);
 		g_battmngr_noti->fg_msg.recharge_flag = false;
 	}
@@ -1792,6 +1835,7 @@ static int bq2589x_charger_probe(struct i2c_client *client)
 	g_bq2589x = bq;
 
 	mutex_init(&bq->bq2589x_i2c_lock);
+	mutex_init(&bq->charge_lock);
 	mutex_init(&bq->dpdm_lock);
 
 	ret = bq2589x_detect_device(bq);

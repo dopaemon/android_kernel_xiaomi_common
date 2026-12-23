@@ -61,6 +61,7 @@ static const struct syv690d_iio_channels syv690d_iio_psy_channels[] = {
 									BQ25890_CHAN_ENERGY(
 										"syv_enable_charger_term",
 										PSY_IIO_SYV_ENABLE_CHAGER_TERM)
+	BQ25890_CHAN_ENERGY("syv_inhibit", PSY_IIO_SYV_INHIBIT)
 };
 
 int bq_init_iio_psy(struct bq2589x *chip);

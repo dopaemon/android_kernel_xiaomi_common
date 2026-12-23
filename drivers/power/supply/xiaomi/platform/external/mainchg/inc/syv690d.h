@@ -112,6 +112,9 @@ struct bq2589x {
 	struct delayed_work first_irq_work;
 	struct delayed_work dump_regs_work;
 	struct mutex bq2589x_i2c_lock;
+	struct mutex charge_lock;
+	bool charge_requested;
+	bool inhibit;
 
 	struct wakeup_source *xm_ws;
 	int wakeup_flag;
@@ -146,6 +149,7 @@ int bq2589x_enable_otg(struct bq2589x *bq);
 int bq2589x_disable_otg(struct bq2589x *bq);
 int bq2589x_set_otg_volt(struct bq2589x *bq, int volt);
 int bq2589x_set_otg_current(struct bq2589x *bq, int curr);
+int bq2589x_set_inhibit(struct bq2589x *bq, bool inhibit);
 int bq2589x_enable_charger(struct bq2589x *bq);
 int bq2589x_disable_charger(struct bq2589x *bq);
 int bq2589x_get_charger_enable(struct bq2589x *bq);

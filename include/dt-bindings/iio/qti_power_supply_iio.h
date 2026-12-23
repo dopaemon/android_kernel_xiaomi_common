@@ -192,6 +192,7 @@
 #define PSY_IIO_SC_VBUS_ERROR_STATUS			0x8e
 #define PSY_IIO_SC_ENABLE_ADC				0x8f
 #define PSY_IIO_SC_REG_STATUS				0x90
+#define PSY_IIO_LN_STANDBY				0x91
 
 /* BQ27Z561 */
 #define PSY_IIO_BQFG_PRESENT				0x95
@@ -223,6 +224,7 @@
 #define PSY_IIO_BQFG_TIME_OT				0xaf
 #define PSY_IIO_BQFG_REG_RSOC				0xb0
 #define PSY_IIO_BQFG_RM					0xb1
+#define PSY_IIO_BQFG_CHARGE_OK				0xb2
 
 /* SYV690D */
 
@@ -243,6 +245,7 @@
 #define PSY_IIO_SYV_BUS_VOLTAGE				0xc1
 #define PSY_IIO_SYV_BATTERY_VOLTAGE			0xc2
 #define PSY_IIO_SYV_ENABLE_CHAGER_TERM			0xc3
+#define PSY_IIO_SYV_INHIBIT				0xc4
 
 
 /* RT17XX */

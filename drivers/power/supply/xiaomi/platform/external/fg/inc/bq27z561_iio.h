@@ -105,6 +105,7 @@ static const struct bq27z561_iio_channels bq27z561_iio_psy_channels[] = {
 													FG_CHAN_CUR(
 														"bqfg_rm",
 														PSY_IIO_BQFG_RM)
+	FG_CHAN_ENERGY("bqfg_charge_ok", PSY_IIO_BQFG_CHARGE_OK)
 };
 
 int bq27z561_init_iio_psy(struct bq_fg_chip *chip);

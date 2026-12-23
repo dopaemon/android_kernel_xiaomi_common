@@ -845,9 +845,51 @@ int psy_chg_get_ti_fault_status(struct ln8000_info *info)
 	return fault;
 }
 
+/* Never force a running pump into a different conversion mode. */
+static int ln8000_standby_locked(struct ln8000_info *info)
+{
+	u8 state;
+	int ret;
+
+	lockdep_assert_held(&info->mode_lock);
+	ret = ln8000_read_reg(info, LN8000_REG_SYS_STS, &state);
+	if (ret < 0)
+		return ret;
+	if (info->chg_en || (state & (LN8000_MASK_SWITCHING_ENABLED |
+				     LN8000_MASK_BYPASS_ENABLED)))
+		return 0;
+	if (!(state & (LN8000_MASK_STANDBY_STS | LN8000_MASK_SHUTDOWN_STS)))
+		return -EAGAIN;
+	return 1;
+}
+
+int ln8000_in_standby(struct ln8000_info *info)
+{
+	guard(mutex)(&info->mode_lock);
+	return ln8000_standby_locked(info);
+}
+
+int ln8000_hold_standby(struct ln8000_info *info, bool hold)
+{
+	int ret;
+
+	guard(mutex)(&info->mode_lock);
+	if (hold) {
+		ret = ln8000_standby_locked(info);
+		if (ret != 1)
+			return ret ?: -EBUSY;
+	}
+	info->hold_standby = hold;
+	return 0;
+}
+
 int psy_chg_set_charging_enable(struct ln8000_info *info, int val)
 {
 	int op_mode;
+
+	guard(mutex)(&info->mode_lock);
+	if (val && info->hold_standby)
+		return -EBUSY;
 
 	/* ignore duplicate request command*/
 	ln_info("info->chg_en=%d,val=%d\n", info->chg_en, val);
@@ -1191,6 +1233,7 @@ static int ln8000_probe(struct i2c_client *client)
 	mutex_init(&info->i2c_lock);
 	mutex_init(&info->irq_lock);
 	mutex_init(&info->irq_complete);
+	mutex_init(&info->mode_lock);
 	i2c_set_clientdata(client, info);
 
 	ln8000_soft_reset(info);

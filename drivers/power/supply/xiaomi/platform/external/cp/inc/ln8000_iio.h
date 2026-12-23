@@ -78,6 +78,7 @@ static const struct ln8000_iio_channels ln8000_iio_psy_channels[] = {
 									LN8000_CHAN_ENERGY(
 										"ln_reg_status",
 										PSY_IIO_SC_REG_STATUS)
+	LN8000_CHAN_ENERGY("ln_standby", PSY_IIO_LN_STANDBY)
 };
 
 static const struct ln8000_iio_channels ln8000_slave_iio_psy_channels[] = {
@@ -111,6 +112,7 @@ static const struct ln8000_iio_channels ln8000_slave_iio_psy_channels[] = {
 									LN8000_CHAN_ENERGY(
 										"ln_reg_status_slave",
 										PSY_IIO_SC_REG_STATUS)
+	LN8000_CHAN_ENERGY("ln_standby_slave", PSY_IIO_LN_STANDBY)
 };
 
 int ln_init_iio_psy(struct ln8000_info *chip);

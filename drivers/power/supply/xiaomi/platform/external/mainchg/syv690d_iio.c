@@ -37,8 +37,12 @@ static int bq_iio_read_raw(struct iio_dev *indio_dev,
 	case PSY_IIO_SYV_CHAGER_CURRENT:
 		*val1 = bq2589x_adc_read_charge_current(bq);
 		break;
+	case PSY_IIO_SYV_INHIBIT:
 	case PSY_IIO_SYV_CHARGING_ENABLED:
-		*val1 = bq2589x_get_charger_enable(bq);
+		rc = bq2589x_get_charger_enable(bq);
+		if (rc < 0)
+			return rc;
+		*val1 = chan->channel == PSY_IIO_SYV_INHIBIT ? !rc : rc;
 		break;
 	case PSY_IIO_SYV_BUS_VOLTAGE:
 		*val1 = bq2589x_adc_read_vbus_volt(bq);
@@ -127,13 +131,16 @@ static int bq_iio_write_raw(struct iio_dev *indio_dev,
 		bq->cfg.charge_current = val1;
 		bq2589x_set_charge_current(bq, val1);
 		break;
+	case PSY_IIO_SYV_INHIBIT:
+		if (mask != IIO_CHAN_INFO_RAW)
+			return -EINVAL;
+		return bq2589x_set_inhibit(bq, val1);
 	case PSY_IIO_SYV_CHARGING_ENABLED:
 		pr_err("%s: PSY_IIO_SYV_CHARGING_ENABLED, val = %d\n", __func__,
 		       val1);
-		if (val1)
-			bq2589x_enable_charger(bq);
-		else
-			bq2589x_disable_charger(bq);
+		rc = val1 ? bq2589x_enable_charger(bq) : bq2589x_disable_charger(bq);
+		if (rc)
+			return rc;
 		power_supply_changed(bq->batt_psy);
 		power_supply_changed(bq->usb_psy);
 		break;
@@ -142,11 +149,15 @@ static int bq_iio_write_raw(struct iio_dev *indio_dev,
 			pr_err("%s: g_bq2589x is NULL\n", __func__);
 			return -EINVAL;
 		}
-		gpio_set_value(g_bq2589x->otg_gpio, val1);
+		scoped_guard(mutex, &bq->charge_lock) {
+			if (val1 && bq->inhibit)
+				return -EBUSY;
+			bq->cfg.otg_status = !!val1;
+		}
+		gpio_set_value(bq->otg_gpio, val1);
 		pr_err("%s: PSY_IIO_SYV_OTG_ENABLE, val = %d\n", __func__,
 		       val1);
 		if (val1) {
-			bq->cfg.otg_status = true;
 			bq2589x_exit_hiz_mode(bq);
 			bq2589x_disable_charger(bq);
 			bq2589x_enable_otg(bq);
@@ -165,7 +176,6 @@ static int bq_iio_write_raw(struct iio_dev *indio_dev,
 				pr_err("otg workup\n");
 			}
 		} else {
-			bq->cfg.otg_status = false;
 			bq2589x_disable_otg(bq);
 			bq2589x_enable_charger(bq);
 			if (bq->wakeup_flag) {

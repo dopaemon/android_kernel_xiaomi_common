@@ -12,6 +12,10 @@ static int ln_iio_write_raw(struct iio_dev *indio_dev,
 	int rc = 0;
 
 	switch (chan->channel) {
+	case PSY_IIO_LN_STANDBY:
+		if (mask != IIO_CHAN_INFO_RAW)
+			return -EINVAL;
+		return ln8000_hold_standby(info, val1);
 	case PSY_IIO_SC_CHARGING_ENABLED:
 		ln_info("POWER_SUPPLY_PROP_CHARGING_ENABLED: %s\n",
 			val1 ? "enable" : "disable");
@@ -42,6 +46,12 @@ static int ln_iio_read_raw(struct iio_dev *indio_dev,
 	*val1 = 0;
 
 	switch (chan->channel) {
+	case PSY_IIO_LN_STANDBY:
+		ret = ln8000_in_standby(info);
+		if (ret < 0)
+			return ret;
+		*val1 = ret;
+		break;
 	case PSY_IIO_SC_CHARGING_ENABLED:
 		*val1 = psy_chg_get_charging_enabled(info);
 		break;

@@ -197,7 +197,9 @@ struct ln8000_info {
 	bool volt_qual; /* all voltages are qualified */
 	bool usb_present; /* usb plugged (present) */
 	bool batt_present;
-	bool chg_en; /* charging enavbled */
+	bool chg_en;
+	bool hold_standby;
+	struct mutex mode_lock;
 	bool rcp_en; /* reverse current protection enabled */
 	int vbat_ovp_alarm_th; /* vbat ovp alarm threshold */
 	int vin_ovp_alarm_th; /* vin ovp alarm threshold */
@@ -256,6 +258,8 @@ int psy_chg_get_charging_enabled(struct ln8000_info *info);
 int psy_chg_get_ti_alarm_status(struct ln8000_info *info);
 int psy_chg_get_it_bus_error_status(struct ln8000_info *info);
 int psy_chg_get_ti_fault_status(struct ln8000_info *info);
+int ln8000_hold_standby(struct ln8000_info *info, bool hold);
+int ln8000_in_standby(struct ln8000_info *info);
 int psy_chg_set_charging_enable(struct ln8000_info *info, int val);
 int psy_chg_set_present(struct ln8000_info *info, int val);
 

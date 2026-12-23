@@ -50,6 +50,34 @@ static int fg_iio_write_raw(struct iio_dev *indio_dev,
 	return rc;
 }
 
+/*
+ * The UI paths can use fake or cached measurements. A new inhibit vote
+ * requires fresh communication with the gauge and a healthy pack.
+ */
+static int fg_charge_ok(struct bq_fg_chip *bq)
+{
+	unsigned int soc;
+	u16 temp, mv;
+	int rc;
+
+	if (bq->skip_reads)
+		return -ENODATA;
+	rc = fg_read_word(bq, bq->regs[BQ_FG_REG_TEMP], &temp);
+	if (rc < 0)
+		return rc;
+	rc = fg_read_word(bq, bq->regs[BQ_FG_REG_VOLT], &mv);
+	if (rc < 0)
+		return rc;
+	rc = regmap_read(bq->regmap, bq->regs[BQ_FG_REG_SOC], &soc);
+	if (rc < 0)
+		return rc;
+
+	/* Same healthy temperature band as the battery power supply. */
+	return temp >= 2730 + 150 && temp < 2730 + BATT_WARM_THRESHOLD &&
+	       soc >= 1 && soc <= 100 && mv > SHUTDOWN_DELAY_VOL &&
+	       mv <= BQ_MAXIUM_VOLTAGE_FOR_CELL && !bq->shutdown_delay;
+}
+
 static int fg_iio_read_raw(struct iio_dev *indio_dev,
 			   struct iio_chan_spec const *chan, int *val1,
 			   int *val2, long mask)
@@ -65,6 +93,12 @@ static int fg_iio_read_raw(struct iio_dev *indio_dev,
 	*val1 = 0;
 
 	switch (chan->channel) {
+	case PSY_IIO_BQFG_CHARGE_OK:
+		rc = fg_charge_ok(bq);
+		if (rc < 0)
+			return rc;
+		*val1 = rc;
+		return IIO_VAL_INT;
 	case PSY_IIO_BQFG_PRESENT:
 		*val1 = 1;
 		break;
