@@ -244,6 +244,7 @@ static void usb_dwork_handler(struct work_struct *work)
 			   val.intval != POWER_SUPPLY_USB_TYPE_PD)
 			break;
 
+		fallthrough;
 	case DR_HOST_TO_DEVICE:
 		stop_usb_host(rpmd);
 		start_usb_peripheral(rpmd);
@@ -713,6 +714,7 @@ static int pd_tcp_notifier_call(struct notifier_block *nb, unsigned long event,
 			pd_sink_set_vol_and_cur(rpmd, rpmd->sink_mv_pd,
 						rpmd->sink_ma_pd,
 						TCP_VBUS_CTRL_PD_STANDBY);
+			fallthrough;
 		case PD_CONNECT_PE_READY_SNK:
 		case PD_CONNECT_PE_READY_SNK_PD30:
 			ret = tcpm_inquire_dpm_flags(rpmd->tcpc);
@@ -721,6 +723,7 @@ static int pd_tcp_notifier_call(struct notifier_block *nb, unsigned long event,
 			xm_battmngr_write_iio_prop(g_battmngr_iio, PD_PHY,
 						   PD_USB_SUSPEND_SUPPORTED,
 						   val.intval);
+			fallthrough;
 		case PD_CONNECT_PE_READY_SRC:
 		case PD_CONNECT_PE_READY_SRC_PD30:
 			typec_set_pwr_opmode(rpmd->typec_port,

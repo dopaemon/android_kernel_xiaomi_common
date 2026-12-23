@@ -442,9 +442,9 @@ static inline bool pd_process_timer_msg(struct pd_port *pd_port,
 		if (PE_MAKE_STATE_TRANSIT_SINGLE(PE_SNK_CHUNK_RECEIVED,
 						 PE_SNK_SEND_NOT_SUPPORTED))
 			return true;
-			/* fall through */
 #ifdef CONFIG_USB_PD_REV30_COLLISION_AVOID
 #ifdef CONFIG_USB_PD_REV30_SNK_FLOW_DELAY_STARTUP
+		fallthrough;
 	case PD_TIMER_SNK_FLOW_DELAY:
 		if (pe_data->pd_traffic_control == PD_SINK_TX_START) {
 			if (typec_get_cc_res() == TYPEC_CC_VOLT_SNK_3_0)

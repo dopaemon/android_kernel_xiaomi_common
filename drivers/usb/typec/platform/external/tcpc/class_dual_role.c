@@ -250,7 +250,7 @@ static char *dr_text[] = { "host", "device", "none" };
 /* Vconn supply */
 static char *vconn_supply_text[] = { "n", "y" };
 
-static ssize_t dual_role_show_property(struct device *dev,
+static ssize_t dual_role_format_property(const struct device *dev,
 				       struct device_attribute *attr, char *buf)
 {
 	ssize_t ret = 0;
@@ -316,6 +316,12 @@ static ssize_t dual_role_show_property(struct device *dev,
 		return -EIO;
 }
 
+static ssize_t dual_role_show_property(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	return dual_role_format_property(dev, attr, buf);
+}
+
 static ssize_t dual_role_store_property(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count)
@@ -347,6 +353,7 @@ static ssize_t dual_role_store_property(struct device *dev,
 		value = result;
 		if (!ret)
 			goto setprop;
+		goto error;
 	default:
 		ret = -EINVAL;
 		goto error;
@@ -425,7 +432,7 @@ void dual_role_init_attrs(struct device_type *dev_type)
 		__dual_role_attrs[i] = &dual_role_attrs[i].attr;
 }
 
-int dual_role_uevent(struct device *dev, struct kobj_uevent_env *env)
+static int dual_role_uevent(const struct device *dev, struct kobj_uevent_env *env)
 {
 	struct dual_role_phy_instance *dual_role = dev_get_drvdata(dev);
 	int ret = 0, j;
@@ -455,7 +462,7 @@ int dual_role_uevent(struct device *dev, struct kobj_uevent_env *env)
 
 		attr = &dual_role_attrs[dual_role->desc->properties[j]];
 
-		ret = dual_role_show_property(dev, attr, prop_buf);
+		ret = dual_role_format_property(dev, attr, prop_buf);
 		if (ret == -ENODEV || ret == -ENODATA) {
 			ret = 0;
 			continue;
@@ -468,8 +475,10 @@ int dual_role_uevent(struct device *dev, struct kobj_uevent_env *env)
 			*line = 0;
 
 		attrname = kstrdupcase(attr->attr.name, GFP_KERNEL, true);
-		if (!attrname)
+		if (!attrname) {
 			ret = -ENOMEM;
+			goto out;
+		}
 
 		dev_dbg(dev, "prop %s=%s\n", attrname, prop_buf);
 
@@ -490,7 +499,7 @@ out:
 
 static int __init dual_role_class_init(void)
 {
-	dual_role_class = class_create(THIS_MODULE, "dual_role_usb");
+	dual_role_class = class_create("dual_role_usb");
 
 	if (IS_ERR(dual_role_class))
 		return PTR_ERR(dual_role_class);
