@@ -220,7 +220,8 @@ hmbirdcore_debug, slim_stats, highres_tick_ctrl_dbg and slim_freq_gov/slim_gov_d
 hmbird_stats
     Read the mode, effective FPS, last SCX exit kind, heartbeat timeout,
     per-CPU capacity and recent utilization. For each level, queued counts
-    all enqueue decisions and served counts shared-queue dispatches.
+    all enqueue decisions and served counts successful pulls from
+    both shared and per-CPU queues.
     Local dispatches are reported separately. The light_wakeups counter
     counts level 4 turns for light sleepers. The top_wakeups counter
     counts priority insertions within the level 2 queue. Per-CPU pressure
@@ -295,12 +296,30 @@ CPUs continue to come from Android's cpuset configuration.
 
 Levels 0 to 4 serve display, game, top-app, audio, UX and explicit SCX work. Levels
 5 to 9 serve foreground, kernel, system-background, ordinary and background
-work. Each queue uses a frame-scaled aging target. After a regular
-dispatch the CPU tries the periodic queues first, even if several regular
-workers are past their targets. If none can run on that CPU, regular
-dispatch continues. A four-dispatch burst limit makes room for eligible
-non-periodic work. Targets are soft scheduling preferences, with no
-real-time latency guarantee.
+work. Each level has a shared queue and a per-CPU queue for tasks pinned
+to one CPU. The scheduler compares the heads of both queues. The oldest
+waiter becomes eligible for rescue after its frame-scaled aging target
+even if its virtual execution time is ahead of the other tasks.
+Targets are soft scheduling preferences with no real-time guarantee.
+
+HMBIRD charges elapsed CPU service according to nice, SCHED_IDLE and the
+weights of runnable groups on that CPU. A runnable subgroup contributes
+its weight once to its parent. Changing cpu.shares (v1), cpu.weight (v2)
+or cpu.idle updates the contribution while the subgroup is runnable.
+These weights describe relative service under contention on one CPU.
+The scheduler does not implement a cgroup CPU bandwidth quota.
+
+Periodic work can lead ordinary work by up to 3 ms of virtual time at
+selection. A four-dispatch burst limit makes room for eligible regular
+tasks. The base slice is 1 ms. Most regular tasks at nice 0 or higher
+priority receive 2 ms. Idle tasks receive a quarter of the base slice.
+An explicit yield gives another eligible task a turn. Slices can expire
+late on a system without high-resolution scheduler ticks.
+
+The scheduler accounts utilization clamps when tasks enter and leave
+the runqueue. WALT applies each CPU's clamps before selecting the highest
+request for a shared policy. Another CPU or a policy floor can still
+raise the frequency above a single task's request.
 
 A normal foreground (level 5) or unclassified (level 8) task with a
 non-positive nice value and less than one eighth of full-scale demand
@@ -311,13 +330,21 @@ that turn. Background and restricted profiles remain at level 9.
 
 Android can place an entire game in top-app, including both periodic
 frame producers and compute workers. A light level 2 sleeper can take the
-head of the shared level 2 queue when it already has work. This uses the
+head of its level 2 queue when the level already has work. This uses the
 same sleep, demand, nice and policy tests as above. An explicit latency
 hint or disabled migration excludes the shortcut. A CPU must pull two
 tasks from this queue before granting another such wakeup. The task
 retains its level, affinity, slice and the normal periodic burst limit.
 
-WALT can pause a CPU while work assigned to it is still on a shared
+To measure relative CPU service, boot a disposable test system with
+HMBIRD in full mode. Enable the CPU controller in the root cgroup v2
+subtree before testing group weights. The test creates temporary
+subgroups and skips the group cases if the controller is unavailable::
+
+    make -C tools/testing/selftests/sched hmbird_weights
+    HMBIRD_WEIGHT_TEST=1 tools/testing/selftests/sched/hmbird_weights
+
+WALT can pause a CPU while work assigned to it is still on a non-local
 dispatch queue. The migration picker uses the source runqueue's SCX
 watchdog list to find its queued tasks. A CPU with an empty local
 dispatch queue can still own runnable tasks. Its idle thread must
