@@ -1759,7 +1759,7 @@ static int replace_page(struct vm_area_struct *vma, struct page *page,
 	}
 	VM_BUG_ON_PAGE(PageAnonExclusive(page), page);
 	VM_BUG_ON_PAGE(folio_test_anon(kfolio) && PageAnonExclusive(kpage),
-		       kfolio);
+		       kpage);
 
 	flush_cache_page(vma, addr, pte_pfn(ptep_get(ptep)));
 	ptep_clear_flush(vma, addr, ptep);
@@ -3184,7 +3184,9 @@ struct rmap_list_entry *get_rmap_list_entry(struct vma_slot *slot,
 		if (!need_alloc)
 			return NULL;
 
-		page = alloc_page(GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN);
+		/* Scan metadata is optional. Do not OOM a task to allocate it. */
+		page = alloc_page(GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN |
+				  __GFP_NORETRY);
 		if (!page)
 			return NULL;
 
@@ -3352,7 +3354,7 @@ static int within_same_pool(struct vma_slot *slot,
 	return (pool_i == pool_j);
 }
 
-static void sort_rmap_entry_list(struct vma_slot *slot)
+static bool sort_rmap_entry_list(struct vma_slot *slot)
 {
 	unsigned long i, j;
 	struct rmap_list_entry *entry, *swap_entry;
@@ -3377,8 +3379,13 @@ static void sort_rmap_entry_list(struct vma_slot *slot)
 
 		if (within_same_pool(slot, i, j))
 			swap_entry = entry + j - i;
-		else
+		else {
 			swap_entry = get_rmap_list_entry(slot, j, 1);
+			if (!swap_entry) {
+				put_rmap_list_entry(slot, i);
+				return false;
+			}
+		}
 
 		swap_entries(entry, i, swap_entry, j);
 		if (!within_same_pool(slot, i, j))
@@ -3432,6 +3439,7 @@ next_entry:
 	}
 
 	slot->flags &= ~UKSM_SLOT_NEED_SORT;
+	return true;
 }
 
 /*
@@ -3464,8 +3472,9 @@ static struct rmap_item *get_next_rmap_item(struct vma_slot *slot, u32 *hash)
 			slot->flags |= UKSM_SLOT_NEED_RERAND;
 		else
 			slot->flags &= ~UKSM_SLOT_NEED_RERAND;
-		if (slot->flags & UKSM_SLOT_NEED_SORT)
-			sort_rmap_entry_list(slot);
+		if ((slot->flags & UKSM_SLOT_NEED_SORT) &&
+		    !sort_rmap_entry_list(slot))
+			return NULL;
 	}
 
 	scan_entry = get_rmap_list_entry(slot, scan_index, 1);
@@ -3486,8 +3495,10 @@ static struct rmap_item *get_next_rmap_item(struct vma_slot *slot, u32 *hash)
 	if (swap_index != scan_index) {
 		swap_entry = get_rmap_list_entry(slot, swap_index, 1);
 
-		if (!swap_entry)
+		if (!swap_entry) {
+			put_rmap_list_entry(slot, scan_index);
 			return NULL;
+		}
 
 		if (entry_is_new(swap_entry)) {
 			swap_entry->addr = get_index_orig_addr(slot,
