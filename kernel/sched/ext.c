@@ -2739,7 +2739,7 @@ DEFINE_SCHED_CLASS(ext) = {
 	.update_curr		= update_curr_scx,
 
 #ifdef CONFIG_UCLAMP_TASK
-	.uclamp_enabled		= 0,
+	.uclamp_enabled		= 1,
 #endif
 };
 
@@ -2932,6 +2932,11 @@ static void scx_cgroup_config_knobs(void)
 	else
 		knob_flags = SCX_OPS_ALL_FLAGS;
 
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	/* The core accounts ext tasks through the standard rq clamps. */
+	__set_bit(CPU_CFTYPE_UCLAMP_MIN, mask);
+	__set_bit(CPU_CFTYPE_UCLAMP_MAX, mask);
+#endif
 	if (knob_flags & SCX_OPS_CGROUP_KNOB_WEIGHT) {
 		__set_bit(CPU_CFTYPE_WEIGHT, mask);
 		__set_bit(CPU_CFTYPE_WEIGHT_NICE, mask);
