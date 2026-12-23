@@ -2739,6 +2739,13 @@ static int too_many_isolated(struct lruvec *lruvec, int file,
 	}
 	/* CAST weighs the pages in flight by how many will come back (lru_cast.h) */
 	if (lru_cast_on(lruvec)) {
+		/*
+		 * reclaim_throttle() cannot sleep these callers. Skipping a
+		 * tiny CAST batch on every retry can otherwise take a worker
+		 * straight to OOM while kswapd has pages in flight.
+		 */
+		if (current->flags & (PF_USER_WORKER | PF_KTHREAD))
+			return 0;
 		too_many = lru_cast_too_many_isolated(pgdat, file, isolated,
 						      gfp_has_io_fs(sc->gfp_mask));
 		goto out;
@@ -5166,8 +5173,12 @@ static bool lruvec_is_reclaimable(struct lruvec *lruvec, struct scan_control *sc
 	return time_is_before_jiffies(birth + min_ttl);
 }
 
-/* to protect the working set of the last N jiffies */
-#ifdef CONFIG_CACHY
+/*
+ * Keep protection opt-in when switching from CAST. At HZ=250 the
+ * Cachy default of 1000 jiffies protects four seconds of new MGLRU
+ * generations, which can force an OOM before the first swap-out.
+ */
+#if defined(CONFIG_CACHY) && !defined(CONFIG_LRU_CAST)
 static unsigned long lru_gen_min_ttl __read_mostly = 1000;
 #else
 static unsigned long lru_gen_min_ttl __read_mostly;
