@@ -47,7 +47,6 @@ static u32 s_one_upload_size = UPLOAD_ONE_MAX_LEN;
 static spinlock_t s_stats_calc_lock;
 static DEFINE_HASHTABLE(s_iface_uid_stats_map, 8);
 
-static u32 s_user_pid = 0;
 static u32 s_stats_count = 0;
 
 static struct genl_family oplus_stats_calc_genl_family;
@@ -157,73 +156,26 @@ static void add_iface_uid_stats(const char *iface, u32 uid, u32 len, bool rx)
 	rcu_read_unlock_bh();
 }
 
-static inline int genl_msg_mk_usr_msg(struct sk_buff *skb, int type, void *data, int len)
-{
-	int ret;
-
-	/* add a netlink attribute to a socket buffer */
-	if ((ret = nla_put(skb, type, len, data)) != 0) {
-		return ret;
-	}
-
-	return 0;
-}
-
-static inline int genl_msg_prepare_usr_msg(u8 cmd, size_t size, pid_t pid, struct sk_buff **skbp)
+static int send_netlink_data(struct genl_info *info, const void *data, size_t len)
 {
 	struct sk_buff *skb;
-	/* create a new netlink msg */
-	skb = genlmsg_new(size, GFP_KERNEL);
+	void *hdr;
 
-	if (skb == NULL) {
+	skb = genlmsg_new(nla_total_size(len), GFP_KERNEL);
+	if (!skb)
 		return -ENOMEM;
-	}
 
-	/* Add a new netlink message to an skb */
-	genlmsg_put(skb, pid, 0, &oplus_stats_calc_genl_family, 0, cmd);
-	LOGK(0, "genl_msg_prepare_usr_msg_1,skb_len=%u,pid=%u,cmd=%u,id=%u\n",
-	skb->len, (unsigned int)pid, cmd, oplus_stats_calc_genl_family.id);
-	*skbp = skb;
-	return 0;
+	hdr = genlmsg_put_reply(skb, info, &oplus_stats_calc_genl_family,
+				0, OPLUS_STATS_CALC_CMD_UP);
+	if (!hdr || nla_put(skb, OPLUS_STATS_CALC_MSG_GET_ALL, len, data)) {
+		nlmsg_free(skb);
+		return -EMSGSIZE;
+	}
+	genlmsg_end(skb, hdr);
+	return genlmsg_reply(skb, info);
 }
 
-static int send_netlink_data(int type, char *data, int len) {
-	int ret = 0;
-	void * head;
-	struct sk_buff *skbuff;
-	size_t size;
-
-	if (!s_user_pid) {
-		LOGK(1, "send_netlink_data,oplus_score_user_pid=0\n");
-		return -1;
-	}
-
-	/* allocate new buffer cache */
-	size = nla_total_size(len);
-	ret = genl_msg_prepare_usr_msg(OPLUS_STATS_CALC_CMD_UP, size, s_user_pid, &skbuff);
-	if (ret) {
-		return ret;
-	}
-
-	ret = genl_msg_mk_usr_msg(skbuff, type, data, len);
-	if (ret) {
-		kfree_skb(skbuff);
-		return ret;
-	}
-
-	head = genlmsg_data(nlmsg_data(nlmsg_hdr(skbuff)));
-	genlmsg_end(skbuff, head);
-
-	/* send data */
-	ret = genlmsg_unicast(&init_net, skbuff, s_user_pid);
-	if(ret < 0) {
-		LOGK(1,"genlmsg_unicast return error, ret = %d\n", ret);
-		return -1;
-	}
-	return 0;
-}
-
-static int send_all_stats(struct nlattr *nla)
+static int send_all_stats(struct genl_info *info)
 {
 	struct iface_uid_stats **entries = NULL, *pos;
 	struct iface_uid_stats_value value;
@@ -273,7 +225,7 @@ static int send_all_stats(struct nlattr *nla)
 		struct rtnl_link_stats64 sum = {};
 
 		if (len + sizeof(value) > max_upload_size) {
-			ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, len);
+			ret = send_netlink_data(info, data, len);
 			if (ret)
 				goto out;
 			len = 0;
@@ -289,7 +241,7 @@ static int send_all_stats(struct nlattr *nla)
 		memcpy(data + len, &value, sizeof(value));
 		len += sizeof(value);
 	}
-	ret = send_netlink_data(OPLUS_STATS_CALC_MSG_GET_ALL, data, len);
+	ret = send_netlink_data(info, data, len);
 out:
 	kfree(data);
 	kvfree(entries);
@@ -347,41 +299,23 @@ static struct nf_hook_ops oplus_stats_calc_netfilter_ops[] __read_mostly = {
     },
 };
 
+/* Accept a GET_ALL marker, with or without a legacy request word. */
+static const struct nla_policy stats_policy[OPLUS_STATS_CALC_MSG_MAX + 1] = {
+	[OPLUS_STATS_CALC_MSG_GET_ALL] = { .type = NLA_BINARY, .len = sizeof(u32) },
+};
+
 static int oplus_stats_calc_netlink_rcv_msg(struct sk_buff *skb, struct genl_info *info)
 {
-	int ret = 0;
-	struct nlmsghdr *nlhdr;
-	struct genlmsghdr *genlhdr;
-	struct nlattr *nla;
-
-	nlhdr = nlmsg_hdr(skb);
-	genlhdr = nlmsg_data(nlhdr);
-	nla = genlmsg_data(genlhdr);
-
-	LOGK(0, "set s_user_pid=%u type=%u len=%u.", nlhdr->nlmsg_pid, nla->nla_type, nla->nla_len);
-	if (s_user_pid == 0) {
-		s_user_pid = nlhdr->nlmsg_pid;
-	} else if (s_user_pid != nlhdr->nlmsg_pid) {
-		LOGK(1, "user pid changed!! %u - %u", s_user_pid, nlhdr->nlmsg_pid);
-		s_user_pid = nlhdr->nlmsg_pid;
-	}
-	LOGK(0, "nla->nla_type %d", nla->nla_type);
-
-	switch (nla->nla_type) {
-	case OPLUS_STATS_CALC_MSG_GET_ALL:
-		ret = send_all_stats(nla);
-		LOGK(0, "send_all_stats return %d", ret);
-		break;
-	default:
+	if (!info->attrs[OPLUS_STATS_CALC_MSG_GET_ALL])
 		return -EINVAL;
-	}
-	return ret;
+
+	return send_all_stats(info);
 }
 
 static const struct genl_ops oplus_stats_calc_genl_ops[] = {
 	{
 		.cmd = OPLUS_STATS_CALC_CMD_DOWN,
-		.flags = 0,
+		.flags = GENL_ADMIN_PERM,
 		.doit = oplus_stats_calc_netlink_rcv_msg,
 		.dumpit = NULL,
 	},
@@ -392,7 +326,9 @@ static struct genl_family oplus_stats_calc_genl_family = {
 	.hdrsize = 0,
 	.name = OPLUS_STATS_CALC_FAMILY_NAME,
 	.version = OPLUS_STATS_CALC_FAMILY_VERSION,
-	.maxattr = OPLUS_STATS_CALC_CMD_UP + 1,
+	.maxattr = OPLUS_STATS_CALC_MSG_MAX,
+	.policy = stats_policy,
+	.module = THIS_MODULE,
 	.ops = oplus_stats_calc_genl_ops,
 	.n_ops = ARRAY_SIZE(oplus_stats_calc_genl_ops),
 };
