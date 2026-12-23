@@ -12,6 +12,7 @@
 #include "qti_battery_charger.h"
 
 #define XM_BYPASS_CHECK_MS	5000
+#define XM_BYPASS_REPEAT_MS	250
 
 static int xm_read(struct battery_chg_dev *bcdev, enum psy_type type, u32 id, u32 *val)
 {
@@ -84,7 +85,8 @@ int xm_bypass_set_fcc(struct battery_chg_dev *bcdev, enum xm_fcc_request request
 	return rc;
 }
 
-static int xm_bypass_allowed(struct battery_chg_dev *bcdev)
+/* Always check the local interlocks, USB input and battery health. */
+static int xm_bypass_input_status(struct battery_chg_dev *bcdev)
 {
 	u32 val;
 	int rc;
@@ -94,10 +96,23 @@ static int xm_bypass_allowed(struct battery_chg_dev *bcdev)
 		return -EBUSY;
 	if (READ_ONCE(bcdev->report_power_absent) || READ_ONCE(bcdev->report_connector_temp))
 		return -EPERM;
-
 	rc = xm_read(bcdev, PSY_TYPE_USB, USB_ONLINE, &val);
 	if (rc || val != 1)
 		return rc ?: -ENODEV;
+	rc = xm_read(bcdev, PSY_TYPE_BATTERY, BATT_HEALTH, &val);
+	if (rc || val != POWER_SUPPLY_HEALTH_GOOD)
+		return rc ?: -EPERM;
+	return 0;
+}
+
+static int xm_bypass_allowed(struct battery_chg_dev *bcdev)
+{
+	u32 val;
+	int rc;
+
+	rc = xm_bypass_input_status(bcdev);
+	if (rc)
+		return rc;
 	rc = xm_read(bcdev, PSY_TYPE_WLS, WLS_ONLINE, &val);
 	if (rc || val)
 		return rc ?: -EBUSY;
@@ -117,9 +132,6 @@ static int xm_bypass_allowed(struct battery_chg_dev *bcdev)
 	rc = xm_read(bcdev, PSY_TYPE_BATTERY, BATT_PRESENT, &val);
 	if (rc || val != 1)
 		return rc ?: -ENODEV;
-	rc = xm_read(bcdev, PSY_TYPE_BATTERY, BATT_HEALTH, &val);
-	if (rc || val != POWER_SUPPLY_HEALTH_GOOD)
-		return rc ?: -EPERM;
 
 	/* Use real pack measurements even when fake_soc is set. */
 	rc = xm_read(bcdev, PSY_TYPE_BATTERY, BATT_CAPACITY, &val);
@@ -175,7 +187,7 @@ static int xm_bypass_verify(struct battery_chg_dev *bcdev)
 	return ua ? -EOPNOTSUPP : 0;
 }
 
-static int xm_bypass_enable(struct battery_chg_dev *bcdev)
+static int xm_bypass_enable(struct battery_chg_dev *bcdev, bool repeat)
 {
 	int rc, restore;
 
@@ -189,6 +201,24 @@ static int xm_bypass_enable(struct battery_chg_dev *bcdev)
 		rc = -ENOTCONN;
 		goto release;
 	}
+
+	/*
+	 * A burst of identical sysfs writes does not install another vote.
+	 * Require a live FCC reply but never extend the last full check or
+	 * postpone the watchdog. Notifications and recovery always take
+	 * the full path, including when queued during this transaction.
+	 */
+	if (repeat && time_before(jiffies, bcdev->bypass_checked +
+				  msecs_to_jiffies(XM_BYPASS_REPEAT_MS)) &&
+	    !work_busy(&bcdev->battery_check_work) && !work_busy(&bcdev->usb_type_work)) {
+		rc = xm_bypass_input_status(bcdev);
+		if (!rc)
+			rc = xm_bypass_verify(bcdev);
+		if (rc)
+			goto release;
+		return 0;
+	}
+
 	rc = xm_bypass_allowed(bcdev);
 	if (rc)
 		goto release;
@@ -222,6 +252,7 @@ static int xm_bypass_enable(struct battery_chg_dev *bcdev)
 		goto release;
 
 	bcdev->bypass_state = XM_BYPASS_ON;
+	bcdev->bypass_checked = jiffies;
 	xm_bypass_schedule(bcdev);
 	return 0;
 release:
@@ -236,17 +267,19 @@ enum xm_bypass_action {
 	XM_LINK_UP,
 };
 
-static int xm_bypass_update(struct battery_chg_dev *bcdev, enum xm_bypass_action action)
+static int xm_bypass_update(struct battery_chg_dev *bcdev, enum xm_bypass_action action,
+			    bool *validated)
 {
 	struct power_supply *batt = bcdev->psy_list[PSY_TYPE_BATTERY].psy;
 	enum xm_bypass_state old;
-	bool changed;
+	bool changed, repeat;
 	int rc;
 
 	scoped_guard(mutex, &bcdev->bypass_lock) {
 		if (bcdev->bypass_stopped)
 			return -ESHUTDOWN;
 		old = bcdev->bypass_state;
+		repeat = action == XM_INHIBIT && old == XM_BYPASS_ON;
 		if (action == XM_LINK_UP && old == XM_BYPASS_OFF) {
 			/*
 			 * The DSP may have discarded the normal AP vote, including
@@ -263,7 +296,10 @@ static int xm_bypass_update(struct battery_chg_dev *bcdev, enum xm_bypass_action
 			action = bcdev->bypass_state == XM_BYPASS_ON ?
 				 XM_INHIBIT : XM_RELEASE;
 		}
-		rc = action == XM_INHIBIT ? xm_bypass_enable(bcdev) : xm_bypass_release(bcdev);
+		rc = action == XM_INHIBIT ? xm_bypass_enable(bcdev, repeat) :
+					    xm_bypass_release(bcdev);
+		if (validated)
+			*validated = !rc && bcdev->bypass_state == XM_BYPASS_ON;
 		changed = old != bcdev->bypass_state;
 	}
 
@@ -276,23 +312,26 @@ static int xm_bypass_update(struct battery_chg_dev *bcdev, enum xm_bypass_action
 
 int xm_bypass_set(struct battery_chg_dev *bcdev, bool inhibit)
 {
-	return xm_bypass_update(bcdev, inhibit ? XM_INHIBIT : XM_RELEASE);
+	return xm_bypass_update(bcdev, inhibit ? XM_INHIBIT : XM_RELEASE, NULL);
 }
 
 void xm_bypass_link_up(struct battery_chg_dev *bcdev)
 {
-	int rc = xm_bypass_update(bcdev, XM_LINK_UP);
+	int rc = xm_bypass_update(bcdev, XM_LINK_UP, NULL);
 
 	if (rc && rc != -ESHUTDOWN && rc != -ENOTCONN)
 		dev_warn_ratelimited(bcdev->dev, "Failed to restore charge policy: %d\n", rc);
 }
 
-void xm_bypass_check(struct battery_chg_dev *bcdev)
+/* True only after a successful full set of fresh measurements. */
+bool xm_bypass_check(struct battery_chg_dev *bcdev)
 {
-	int rc = xm_bypass_update(bcdev, XM_CHECK);
+	bool validated = false;
+	int rc = xm_bypass_update(bcdev, XM_CHECK, &validated);
 
 	if (rc && rc != -ESHUTDOWN && rc != -ENODEV)
 		dev_warn_ratelimited(bcdev->dev, "Charge inhibit check failed: %d\n", rc);
+	return validated;
 }
 
 void xm_bypass_stop(struct battery_chg_dev *bcdev)

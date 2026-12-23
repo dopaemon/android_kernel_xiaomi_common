@@ -72,6 +72,8 @@ if [ "${XIAOMI_BYPASS_TEST:-0}" = 1 ]; then
 	trap 'exit 1' HUP INT TERM
 	echo 0 > "$enabled" || fail "firmware or driver rejected inhibition"
 	check_state 0 || fail "inhibit state disagrees across sysfs nodes"
+	echo 1 > "$inhibit" || fail "repeated inhibit failed"
+	check_state 0 || fail "repeated request changed the state"
 	matches "$battery/constant_charge_current" 0 || fail "nonzero FCC"
 	matches "$usb/online" 1 || fail "lost USB input"
 	matches "$qcom/input_suspend" 0 || fail "input suspended"

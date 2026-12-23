@@ -884,19 +884,13 @@ static void battery_chg_check_status_work(struct work_struct *work)
 	struct psy_state *wireless_pst = &bcdev->psy_list[PSY_TYPE_WLS];
 	int rc;
 
-	if (bcdev->fcc_bypass)
-		xm_bypass_check(bcdev);
-
-	/*rc = read_property_id(bcdev, pst, BATT_STATUS);
-	if (rc < 0) {
-		pr_err("Failed to read BATT_STATUS, rc=%d\n", rc);
+	/*
+	 * The strict check just confirmed wired input, no wireless source,
+	 * at least 1% charge and voltage above the shutdown threshold.
+	 * On release or error still run the normal low-battery check.
+	 */
+	if (bcdev->fcc_bypass && xm_bypass_check(bcdev))
 		return;
-	}
-
-	if (pst->prop[BATT_STATUS] == POWER_SUPPLY_STATUS_CHARGING) {
-		pr_debug("Battery is charging\n");
-		return;
-	}*/
 
 	rc = read_property_id(bcdev, usb_pst, USB_ONLINE);
 	if (rc < 0) {

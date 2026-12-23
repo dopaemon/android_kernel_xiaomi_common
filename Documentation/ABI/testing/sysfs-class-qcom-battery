@@ -21,6 +21,12 @@ Description:
 		with inhibition. Loss of eligibility or a charger restart
 		cancels the request. A new session needs a new request.
 
+		Repeating an active request within 250 ms of a successful
+		full check rechecks local interlocks, USB input, battery
+		health and FCC. It does not renew the full check interval.
+		Charger notifications and periodic checks always reevaluate
+		all conditions while inhibited.
+
 		Hardware rejection, failed telemetry or mismatched current
 		readback makes the operation fail. During recovery reads can
 		fail with EAGAIN or ENOTCONN. The driver retries a failed
