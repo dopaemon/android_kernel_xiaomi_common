@@ -108,17 +108,17 @@ struct remoteproc_ts {
 };
 
 static void *ucsi_ipc_log;
-static RAW_NOTIFIER_HEAD(ucsi_glink_notifier);
+static BLOCKING_NOTIFIER_HEAD(ucsi_glink_notifier);
 
 int register_ucsi_glink_notifier(struct notifier_block *nb)
 {
-	return raw_notifier_chain_register(&ucsi_glink_notifier, nb);
+	return blocking_notifier_chain_register(&ucsi_glink_notifier, nb);
 }
 EXPORT_SYMBOL(register_ucsi_glink_notifier);
 
 int unregister_ucsi_glink_notifier(struct notifier_block *nb)
 {
-	return raw_notifier_chain_unregister(&ucsi_glink_notifier, nb);
+	return blocking_notifier_chain_unregister(&ucsi_glink_notifier, nb);
 }
 EXPORT_SYMBOL(unregister_ucsi_glink_notifier);
 
@@ -435,7 +435,7 @@ static void ucsi_qti_notify_work(struct work_struct *work)
 					struct constat_info_entry, node);
 		list_del(&entry->node);
 		mutex_unlock(&udev->notify_lock);
-		raw_notifier_call_chain(&ucsi_glink_notifier,
+		blocking_notifier_call_chain(&ucsi_glink_notifier,
 					0, &entry->constat_info);
 		kfree(entry);
 		mutex_lock(&udev->notify_lock);
