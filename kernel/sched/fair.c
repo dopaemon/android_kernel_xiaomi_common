@@ -13503,7 +13503,7 @@ static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
 	if (tg->shares == shares)
 		return 0;
 
-	tg->shares = shares;
+	WRITE_ONCE(tg->shares, shares);
 	for_each_possible_cpu(i) {
 		struct rq *rq = cpu_rq(i);
 		struct sched_entity *se = tg->se[i];
@@ -13512,6 +13512,9 @@ static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
 		/* Propagate contribution to hierarchy */
 		rq_lock_irqsave(rq, &rf);
 		update_rq_clock(rq);
+#ifdef CONFIG_SCHED_HMBIRD
+		hmbird_reweight_group(tg, i);
+#endif
 		for_each_sched_entity(se) {
 			update_load_avg(cfs_rq_of(se), se, UPDATE_TG);
 			update_cfs_group(se);

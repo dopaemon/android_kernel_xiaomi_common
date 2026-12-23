@@ -29,9 +29,8 @@
 #define HB_SWITCHES	5
 #define HB_HEARTBEAT	(10 * HZ)
 
-/* Queue aging targets at 120 Hz and service shares for ordinary queues. */
+/* Queue aging targets at 120 Hz. */
 static const u8 hb_latency_ms[HB_LEVELS] = { 0, 1, 2, 4, 6, 8, 16, 32, 64, 128 };
-static const u8 hb_quota[HB_LEVELS - HB_NORMAL] = { 32, 20, 14, 8, 6 };
 
 /* Match the four window-stat policies used by the Qualcomm governor. */
 enum hb_load_policy {
@@ -74,8 +73,7 @@ struct hb_cpu {
 	u64 frames;
 	unsigned int pressure;
 	u64 selections;
-	unsigned int normal_idx;
-	unsigned int credit;
+	u64 vtime;
 	unsigned int periodic;
 	u64 queued[HB_LEVELS];
 	u64 served[HB_LEVELS];
@@ -187,10 +185,10 @@ static int hb_level(struct task_struct *p, int pipeline)
 {
 	unsigned long roles;
 
+	if (task_has_idle_policy(p))
+		return 9;
 	if (p->flags & PF_KTHREAD)
 		return 6;
-	if (p->policy == SCHED_IDLE)
-		return 9;
 	roles = oplus_get_im_flag(p);
 	if (hb_game_task(p))
 		return p->pid == p->tgid || (roles & BIT(IM_FLAG_RENDER_THREAD)) ||
@@ -279,6 +277,8 @@ static void hb_enable_task(struct task_struct *p, struct scx_enable_args *args)
 	oplus_ddl_stamp(p, 0);
 	p->scx->hb_demand = min_t(unsigned long, p->se.avg.util_avg, SCHED_CAPACITY_SCALE);
 	p->scx->hb_stamp = ktime_get_ns() >> 10;
+	p->scx->hb_vtime = 0;
+	p->scx->hb_weight = 0;
 }
 
 static unsigned long hb_task_demand(struct task_struct *p)
@@ -353,6 +353,111 @@ static void hb_update_pressure(struct hb_cpu *hc, unsigned long capacity)
 	WRITE_ONCE(hc->pressure, bits);
 }
 
+/*
+ * A runnable group contributes its weight to its parent once per CPU,
+ * independently of its number of runnable threads. Only the owner rq
+ * updates this CPU's group loads. Charge elapsed time, not dispatches.
+ */
+static u32 hb_group_weight(struct task_group *tg)
+{
+#ifdef CONFIG_FAIR_GROUP_SCHED
+	return scale_load_down(READ_ONCE(tg->shares));
+#else
+	return sched_weight_from_cgroup(READ_ONCE(tg->scx_weight));
+#endif
+}
+
+/* Called with this CPU's rq locked, including for a live cpu.idle change. */
+void hmbird_reweight_group(struct task_group *tg, int cpu)
+{
+	struct hb_group_cpu *group, *parent;
+	u32 weight;
+
+	if (!tg->parent || !tg->parent->parent)
+		return;
+
+	lockdep_assert_rq_held(cpu_rq(cpu));
+	group = per_cpu_ptr(tg->hb_cpu, cpu);
+	if (!group->load)
+		return;
+	parent = per_cpu_ptr(tg->parent->hb_cpu, cpu);
+	weight = hb_group_weight(tg);
+	parent->load = parent->load - group->weight + weight;
+	group->weight = weight;
+}
+
+static void hb_runnable(struct task_struct *p, u64 flags)
+{
+	int cpu = task_cpu(p);
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
+	struct task_group *tg;
+	u32 weight;
+
+	weight = task_has_idle_policy(p) ? WEIGHT_IDLEPRIO :
+		 sched_prio_to_weight[p->static_prio - MAX_RT_PRIO];
+	p->scx->hb_weight = weight;
+	for (tg = task_group(p); tg->parent; tg = tg->parent) {
+		struct hb_group_cpu *group = per_cpu_ptr(tg->hb_cpu, cpu);
+
+		group->load += weight;
+		if (group->load != weight)
+			break;
+		weight = hb_group_weight(tg);
+		group->weight = weight;
+	}
+
+	/* Don't bank service while asleep or carry debt to another CPU. */
+	if (!p->scx->hb_vtime || (flags & (SCX_ENQ_WAKEUP | ENQUEUE_MIGRATED)))
+		p->scx->hb_vtime = hc->vtime;
+}
+
+static void hb_quiescent(struct task_struct *p, u64 flags)
+{
+	int cpu = task_cpu(p);
+	struct task_group *tg;
+	u32 weight = p->scx->hb_weight;
+
+	if (!weight)
+		return;
+	for (tg = task_group(p); tg->parent; tg = tg->parent) {
+		struct hb_group_cpu *group = per_cpu_ptr(tg->hb_cpu, cpu);
+
+		group->load -= weight;
+		if (group->load)
+			break;
+		weight = group->weight;
+	}
+	p->scx->hb_weight = 0;
+	if (!(flags & DEQUEUE_SAVE))
+		p->scx->hb_vtime = 0;
+}
+
+static void hb_charge(struct rq *rq, u64 delta)
+{
+	struct task_struct *p = rq->curr;
+	struct task_group *tg;
+	u32 weight = p->scx->hb_weight;
+	int cpu = cpu_of(rq);
+	u64 charge;
+
+	if (!weight)
+		return;
+
+	/* Bound a single debit, including after an extended IRQ stall. */
+	charge = min_t(u64, delta, NSEC_PER_SEC);
+	if (weight != SCHED_FIXEDPOINT_SCALE)
+		charge = div_u64(charge * SCHED_FIXEDPOINT_SCALE, weight);
+	for (tg = task_group(p); tg->parent; tg = tg->parent) {
+		struct hb_group_cpu *group = per_cpu_ptr(tg->hb_cpu, cpu);
+		u32 shares = hb_group_weight(tg);
+
+		if (group->load != shares)
+			charge = min_t(u64, mul_u64_u64_div_u64(charge, group->load, shares),
+				       NSEC_PER_SEC);
+	}
+	p->scx->hb_vtime += min_t(u64, charge, NSEC_PER_SEC);
+}
+
 /* Executed with the runqueue locked, without a separate polling timer. */
 static void hmbird_account_runtime(struct rq *rq, u64 delta)
 {
@@ -364,6 +469,7 @@ static void hmbird_account_runtime(struct rq *rq, u64 delta)
 	unsigned long capacity = arch_scale_cpu_capacity(cpu);
 	unsigned long util;
 
+	hb_charge(rq, delta);
 	hb_account_task(rq->curr, now, delta, window, capacity);
 	if (!READ_ONCE(hb_track) ||
 	    (READ_ONCE(hb_app_only) && (rq->curr->flags & PF_KTHREAD)))
@@ -582,9 +688,11 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	}
 	oplus_ddl_stamp(p, expires);
 	if (level >= HB_NORMAL) {
-		/* Bound the advantage of a positive nice weight, as in SCX. */
-		slice = clamp_t(u64, (u64)p->scx->weight * HB_SLICE_NS / 50,
-				HB_SLICE_NS, 4 * HB_SLICE_NS);
+		if (task_has_idle_policy(p) ||
+		    (task_group(p)->parent && hb_group_weight(task_group(p)) == WEIGHT_IDLEPRIO))
+			slice = HB_SLICE_NS / 4;
+		else if (p->static_prio <= DEFAULT_PRIO)
+			slice = 2 * HB_SLICE_NS;
 	}
 	hc->queued[level]++;
 	/* Last runnable tasks must remain available on their own runqueue. */
@@ -596,143 +704,170 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	}
 
 	/* Stamp a soft deadline for the queue aging check. */
-	p->scx->dsq_vtime = ktime_get_ns() + hb_deadline(level);
-	if (expires && time_before64(expires, p->scx->dsq_vtime))
-		p->scx->dsq_vtime = expires;
+	p->scx->hb_deadline = ktime_get_ns() + hb_deadline(level);
+	if (expires && time_before64(expires, p->scx->hb_deadline))
+		p->scx->hb_deadline = expires;
 	dsq = p->nr_cpus_allowed == 1 ? hc->pinned[level] : hb_queues[level];
-	scx_bpf_dispatch(p, dsq->id, slice, flags);
-	if (level < HB_NORMAL && (flags & SCX_ENQ_WAKEUP) &&
-	    rq->curr->sched_class == &ext_sched_class &&
-	    rq->curr->scx->slice > HB_SLICE_NS) {
+	if (flags & SCX_ENQ_HEAD)
+		scx_bpf_dispatch(p, dsq->id, slice, flags);
+	else
+		scx_bpf_dispatch_vtime(p, dsq->id, slice, p->scx->hb_vtime, flags);
+	if ((flags & SCX_ENQ_WAKEUP) && rq->curr->sched_class == &ext_sched_class &&
+	    ((level < HB_NORMAL && rq->curr->scx->slice > HB_SLICE_NS) ||
+	     (!task_has_idle_policy(p) && task_has_idle_policy(rq->curr)))) {
 		rq->curr->scx->slice = 0;
 		resched_curr(rq);
 	}
 }
 
-/* Queue heads can disappear at any time. The SCX consumer revalidates them. */
-static bool hb_head_deadline(struct scx_dispatch_q *dsq, u64 *deadline)
+/*
+ * Inspect at most two heads per active level. The DSQ lock protects
+ * queued tasks, and the normal SCX consume path rechecks eligibility
+ * and ownership after we drop it. Never retain a task pointer here.
+ */
+struct hb_pick {
+	struct scx_dispatch_q *dsq;
+	u64 vtime;
+	u64 deadline;
+	int level;
+};
+
+static void hb_peek(struct scx_dispatch_q *dsq, int level, struct hb_pick *pick)
 {
 	struct sched_ext_entity *head;
+	struct rb_node *node;
 
-	if (!READ_ONCE(dsq->nr))
-		return false;
 	raw_spin_lock(&dsq->lock);
 	head = list_first_entry_or_null(&dsq->fifo, struct sched_ext_entity, dsq_node.fifo);
-	if (head)
-		*deadline = head->dsq_vtime;
-	raw_spin_unlock(&dsq->lock);
-	return head != NULL;
-}
-
-static int hb_expired(struct hb_cpu *hc, unsigned long candidates, u64 now)
-{
-	int level, oldest = -1;
-	u64 earliest = now;
-
-	for_each_set_bit(level, &candidates, HB_LEVELS) {
-		u64 deadline;
-
-		if (hb_head_deadline(hc->pinned[level], &deadline) &&
-		    time_before64(deadline, earliest)) {
-			earliest = deadline;
-			oldest = level;
-		}
-		if (hb_head_deadline(hb_queues[level], &deadline) &&
-		    time_before64(deadline, earliest)) {
-			earliest = deadline;
-			oldest = level;
-		}
+	if (!head) {
+		node = rb_first_cached(&dsq->priq);
+		if (node)
+			head = container_of(node, struct sched_ext_entity, dsq_node.priq);
 	}
-	return oldest;
+	if (head) {
+		pick->dsq = dsq;
+		pick->vtime = head->hb_vtime;
+		pick->deadline = head->hb_deadline;
+		pick->level = level;
+	}
+	raw_spin_unlock(&dsq->lock);
 }
 
-static bool hb_consume(struct hb_cpu *hc, int level)
+static bool hb_before(struct hb_pick *a, struct hb_pick *b, u64 now)
 {
-	struct scx_dispatch_q *first = hc->pinned[level], *second = hb_queues[level];
-	u64 a, b;
+	bool late_a, late_b;
 
-	if (!READ_ONCE(first->nr))
-		return scx_bpf_consume(second->id);
-	if (!READ_ONCE(second->nr))
-		return scx_bpf_consume(first->id);
+	if (b->level < 0)
+		return true;
+	late_a = time_before64(a->deadline, now);
+	late_b = time_before64(b->deadline, now);
+	if (late_a != late_b)
+		return late_a;
+	if (late_a)
+		return time_before64(a->deadline, b->deadline);
 
-	/* Do not favor either queue when both have work for this CPU. */
-	if (hb_head_deadline(second, &b) &&
-	    (!hb_head_deadline(first, &a) || time_before64(b, a)))
-		swap(first, second);
-
-	return scx_bpf_consume(first->id) || scx_bpf_consume(second->id);
+	if (a->level < HB_NORMAL && a->level != b->level)
+		return a->level < b->level;
+	if (a->vtime != b->vtime)
+		return time_before64(a->vtime, b->vtime);
+	return time_before64(a->deadline, b->deadline);
 }
 
+/*
+ * A fresh periodic wake can start promptly, but a CPU-bound periodic
+ * worker must also pay for its CPU time. Bound the lead in virtual time,
+ * leaving room for one 3 ms job and enforcing the burst limit.
+ */
+static bool hb_choose_regular(struct hb_cpu *hc, const struct hb_pick *periodic,
+			      const struct hb_pick *regular, u64 now)
+{
+	if (periodic->level < 0)
+		return true;
+	if (regular->level < 0)
+		return false;
+	if (hc->periodic >= HB_BURST_MAX)
+		return true;
+	if (hc->periodic && time_before64(regular->deadline, now) &&
+	    time_before64(regular->deadline, periodic->deadline))
+		return true;
+
+	return time_after64(periodic->vtime, regular->vtime + 3 * HB_SLICE_NS);
+}
+
+/*
+ * An exhausted but runnable previous task isn't on a DSQ yet. Ignoring
+ * it forces a switch even if the only other work is SCHED_IDLE.
+ */
 static void hb_dispatch(s32 cpu, struct task_struct *prev)
 {
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu);
-	unsigned long ready = 0, regular, periodic;
-	int level, expired = -1;
+	struct hb_pick queued[HB_LEVELS * 2];
+	unsigned long ready = 0;
+	struct hb_pick last = { .level = -1 };
+	u64 now = ktime_get_ns();
+	int level, i;
 
 	for (level = 0; level < HB_LEVELS; level++) {
-		if (hb_ready(hc, level))
-			ready |= BIT(level);
+		struct scx_dispatch_q *dsq[2] = { hc->pinned[level], hb_queues[level] };
+		int q;
+
+		for (q = 0; q < 2; q++) {
+			struct hb_pick *pick = &queued[2 * level + q];
+
+			if (!READ_ONCE(dsq[q]->nr))
+				continue;
+			pick->dsq = NULL;
+			hb_peek(dsq[q], level, pick);
+			if (pick->dsq)
+				ready |= BIT(2 * level + q);
+		}
 	}
 	if (!ready)
 		return;
 
-	/*
-	 * Foreground workers can stay past their targets for several
-	 * slices. After serving one regular task, first try the periodic
-	 * queues so a frame producer need not wait for that entire backlog.
-	 * The existing burst cap still bounds periodic service.
-	 */
-	periodic = ready & GENMASK(HB_NORMAL - 1, 0);
-	regular = ready & ~periodic;
-	if (!hc->periodic && periodic && regular) {
-		if (!is_power_of_2(periodic))
-			expired = hb_expired(hc, periodic, ktime_get_ns());
-	} else if (!is_power_of_2(ready)) {
-		expired = hb_expired(hc, ready, ktime_get_ns());
+	if (prev && (prev->scx->flags & SCX_TASK_QUEUED) &&
+	    !is_migration_disabled(prev) && !scx_ops_disabling()) {
+		last.level = hb_level(prev, oplus_pipeline_hint(prev));
+		last.vtime = prev->scx->hb_vtime;
+		last.deadline = now + hb_deadline(last.level);
 	}
-	while (ready) {
-		regular = ready & GENMASK(HB_LEVELS - 1, HB_NORMAL);
-		if (regular && hc->periodic >= HB_BURST_MAX) {
-			level = hb_expired(hc, regular, ktime_get_ns());
-			if (level < 0)
-				level = __ffs(regular);
-		} else if (expired >= 0) {
-			level = expired;
-		} else if (ready != regular) {
-			level = __ffs(ready);
-		} else {
-			int idx = hc->normal_idx;
 
-			if (!(regular & BIT(idx + HB_NORMAL)) || !hc->credit) {
-				do {
-					idx = (idx + 1) % ARRAY_SIZE(hb_quota);
-				} while (!(regular & BIT(idx + HB_NORMAL)));
-				hc->normal_idx = idx;
-				hc->credit = hb_quota[idx];
-			}
-			level = idx + HB_NORMAL;
+	while (ready) {
+		struct hb_pick regular = { .level = -1 };
+		struct hb_pick periodic = { .level = -1 };
+		struct hb_pick *best;
+
+		if (last.level >= HB_NORMAL)
+			regular = last;
+		else if (last.level >= 0)
+			periodic = last;
+
+		for_each_set_bit(i, &ready, ARRAY_SIZE(queued)) {
+			struct hb_pick *pick = &queued[i];
+			struct hb_pick *slot = pick->level < HB_NORMAL ? &periodic : &regular;
+
+			if (hb_before(pick, slot, now))
+				*slot = *pick;
 		}
-		ready &= ~BIT(level);
-		if (hb_consume(hc, level)) {
-			hc->served[level]++;
-			if (level == expired)
+
+		best = hb_choose_regular(hc, &periodic, &regular, now) ? &regular : &periodic;
+
+		if (best->dsq) {
+			int index = 2 * best->level + (best->dsq == hb_queues[best->level]);
+
+			if (!scx_bpf_consume(best->dsq->id)) {
+				ready &= ~BIT(index);
+				continue;
+			}
+			hc->served[best->level]++;
+			if (time_before64(best->deadline, now))
 				hc->rescue++;
-			if (level < HB_NORMAL) {
-				hc->periodic = min(hc->periodic + 1, HB_BURST_MAX);
-			} else {
-				hc->periodic = 0;
-				if (level == hc->normal_idx + HB_NORMAL && hc->credit)
-					hc->credit--;
-			}
-			return;
 		}
-		if (level == expired)
-			expired = -1;
-		/* All periodic pulls failed, e.g. due to CPU affinity. */
-		if (!hc->periodic && level < HB_NORMAL && ready == regular &&
-		    regular && !is_power_of_2(regular))
-			expired = hb_expired(hc, regular, ktime_get_ns());
+		if (best->level < HB_NORMAL)
+			hc->periodic = min(hc->periodic + 1, HB_BURST_MAX);
+		else
+			hc->periodic = 0;
+		return;
 	}
 }
 
@@ -741,7 +876,14 @@ static void hb_running(struct task_struct *p)
 #ifdef CONFIG_SCHED_HRTICK
 	struct rq *rq = task_rq(p);
 #endif
+	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, task_cpu(p));
 
+	/*
+	 * An aged, very low weight task can be well ahead of its peers.
+	 * Do not carry its whole debit over to freshly waking tasks.
+	 */
+	if (time_after64(p->scx->hb_vtime, hc->vtime))
+		hc->vtime += min_t(u64, p->scx->hb_vtime - hc->vtime, 4 * HB_SLICE_NS);
 	oplus_ddl_running(p);
 #ifdef CONFIG_SCHED_HRTICK
 
@@ -793,7 +935,7 @@ static s32 hb_init(void)
 				return PTR_ERR(dsq);
 			hc->pinned[level] = dsq;
 		}
-		hc->normal_idx = ARRAY_SIZE(hb_quota) - 1;
+		hc->vtime = ktime_get_ns();
 		hc->window_start = ktime_get_ns();
 	}
 	WRITE_ONCE(hb_timeout, 0);
@@ -828,12 +970,14 @@ static void hb_exit(struct scx_exit_info *info)
 static struct sched_ext_ops hmbird_ops = {
 	.select_cpu = hb_select_cpu,
 	.enqueue = hb_enqueue,
+	.runnable = hb_runnable,
+	.quiescent = hb_quiescent,
 	.dispatch = hb_dispatch,
 	.running = hb_running,
 	.enable = hb_enable_task,
 	.init = hb_init,
 	.exit = hb_exit,
-	.flags = SCX_OPS_ENQ_LAST,
+	.flags = SCX_OPS_ENQ_LAST | SCX_OPS_CGROUP_KNOB_WEIGHT,
 	.timeout_ms = 5000,
 	.name = "hmbird",
 };

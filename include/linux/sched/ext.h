@@ -698,9 +698,12 @@ struct sched_ext_entity {
 	 */
 	bool			disallow;	/* reject switching into SCX */
 #ifdef CONFIG_SCHED_HMBIRD
-	/* Fit in the existing alignment gap on 64-bit systems. */
+	/* HMBIRD demand history and service accounting, under the rq lock. */
 	u16			hb_demand;
 	u32			hb_stamp;
+	u64			hb_vtime;
+	u64			hb_deadline;
+	u32			hb_weight;
 #endif
 
 	/* cold fields */

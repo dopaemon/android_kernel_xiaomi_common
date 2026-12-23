@@ -1066,9 +1066,10 @@ static void dequeue_task_scx(struct rq *rq, struct task_struct *p, int deq_flags
 	 * information meaningful to the BPF scheduler and can be suppressed by
 	 * skipping the callbacks if the task is !QUEUED.
 	 */
-	if (SCX_HAS_OP(stopping) && task_current(rq, p)) {
+	if (task_current(rq, p)) {
 		update_curr_scx(rq);
-		SCX_CALL_OP_TASK(SCX_KF_REST, stopping, p, false);
+		if (SCX_HAS_OP(stopping))
+			SCX_CALL_OP_TASK(SCX_KF_REST, stopping, p, false);
 	}
 
 	if (SCX_HAS_OP(quiescent))
@@ -2669,7 +2670,21 @@ void scx_group_set_weight(struct task_group *tg, unsigned long weight)
 		if (SCX_HAS_OP(cgroup_set_weight))
 			SCX_CALL_OP(SCX_KF_SLEEPABLE, cgroup_set_weight,
 				    tg_cgrp(tg), weight);
-		tg->scx_weight = weight;
+		WRITE_ONCE(tg->scx_weight, weight);
+#if defined(CONFIG_SCHED_HMBIRD) && !defined(CONFIG_FAIR_GROUP_SCHED)
+		if (hmbird_active()) {
+			int cpu;
+
+			for_each_possible_cpu(cpu) {
+				struct rq *rq = cpu_rq(cpu);
+				struct rq_flags rf;
+
+				rq_lock_irqsave(rq, &rf);
+				hmbird_reweight_group(tg, cpu);
+				rq_unlock_irqrestore(rq, &rf);
+			}
+		}
+#endif
 	}
 
 	percpu_up_read(&scx_cgroup_rwsem);
@@ -2932,6 +2947,10 @@ static void scx_cgroup_config_knobs(void)
 	else
 		knob_flags = SCX_OPS_ALL_FLAGS;
 
+#if defined(CONFIG_SCHED_HMBIRD) && defined(CONFIG_FAIR_GROUP_SCHED)
+	if (hmbird_active())
+		__set_bit(CPU_CFTYPE_IDLE, mask);
+#endif
 #ifdef CONFIG_UCLAMP_TASK_GROUP
 	/* The core accounts ext tasks through the standard rq clamps. */
 	__set_bit(CPU_CFTYPE_UCLAMP_MIN, mask);

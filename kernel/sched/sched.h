@@ -391,6 +391,14 @@ struct cfs_bandwidth {
 #endif
 };
 
+#ifdef CONFIG_SCHED_HMBIRD
+/* Serialized by the corresponding CPU's rq lock. */
+struct hb_group_cpu {
+	u64 load;
+	u32 weight;
+};
+#endif
+
 /* Task group related information */
 struct task_group {
 	struct cgroup_subsys_state css;
@@ -453,7 +461,11 @@ struct task_group {
 #else
 	ANDROID_KABI_RESERVE(1);
 #endif
+#ifdef CONFIG_SCHED_HMBIRD
+	ANDROID_KABI_USE(2, struct hb_group_cpu __percpu *hb_cpu);
+#else
 	ANDROID_KABI_RESERVE(2);
+#endif
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
 };

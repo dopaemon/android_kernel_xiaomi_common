@@ -10898,6 +10898,9 @@ static inline void alloc_uclamp_sched_group(struct task_group *tg,
 
 static void sched_free_group(struct task_group *tg)
 {
+#ifdef CONFIG_SCHED_HMBIRD
+	free_percpu(tg->hb_cpu);
+#endif
 	free_fair_sched_group(tg);
 	free_rt_sched_group(tg);
 	autogroup_free(tg);
@@ -10933,6 +10936,11 @@ struct task_group *sched_create_group(struct task_group *parent)
 	tg->scx_weight = CGROUP_WEIGHT_DFL;
 #endif
 
+#ifdef CONFIG_SCHED_HMBIRD
+	tg->hb_cpu = alloc_percpu(struct hb_group_cpu);
+	if (!tg->hb_cpu)
+		goto err;
+#endif
 	if (!alloc_fair_sched_group(tg, parent))
 		goto err;
 
