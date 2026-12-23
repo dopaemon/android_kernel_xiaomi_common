@@ -184,6 +184,19 @@ static struct blkcg_policy ioprio_policy = {
 	.pd_free_fn	= ioprio_free_pd,
 };
 
+/* Late boosts, including on a stacked queue, must honor the bio's policy. */
+bool blkcg_ioprio_allows_rt(struct bio *bio)
+{
+	struct ioprio_blkcg *blkcg = ioprio_blkcg_from_bio(bio);
+	enum prio_policy policy;
+
+	if (!blkcg)
+		return true;
+
+	policy = READ_ONCE(blkcg->prio_policy);
+	return policy != POLICY_RESTRICT_TO_BE && policy != POLICY_ALL_TO_IDLE;
+}
+
 void blkcg_set_ioprio(struct bio *bio)
 {
 	struct ioprio_blkcg *blkcg = ioprio_blkcg_from_bio(bio);

@@ -22,6 +22,15 @@ struct gendisk;
 
 #define FC_APPID_LEN              129
 
+#ifdef CONFIG_BLK_CGROUP_IOPRIO
+bool blkcg_ioprio_allows_rt(struct bio *bio);
+#else
+static inline bool blkcg_ioprio_allows_rt(struct bio *bio)
+{
+	return true;
+}
+#endif
+
 #ifdef CONFIG_BLK_CGROUP
 extern struct cgroup_subsys_state * const blkcg_root_css;
 

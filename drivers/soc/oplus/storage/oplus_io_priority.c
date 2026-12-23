@@ -10,6 +10,7 @@
 
 #include <linux/atomic.h>
 #include <linux/blkdev.h>
+#include <linux/blk-cgroup.h>
 #include <linux/blk-mq.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -167,6 +168,7 @@ static void cb_android_vh_check_set_ioprio(void *ignore, struct bio *bio)
 
 	type = bio_to_ioprio_type(bio);
 	if (type == IOPRIO_TYPE_NONE ||
+	    IOPRIO_PRIO_CLASS(bio->bi_ioprio) == IOPRIO_CLASS_IDLE ||
 	    IOPRIO_PRIO_CLASS(bio->bi_ioprio) == IOPRIO_CLASS_RT)
 		return;
 	/* Preserve the sequential write ordering required by bio_set_ioprio(). */
@@ -183,7 +185,8 @@ static void cb_android_vh_check_set_ioprio(void *ignore, struct bio *bio)
 		    !(stats ? ux : is_ux_submitter()))
 			return;
 	}
-	bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, 4);
+	if (blkcg_ioprio_allows_rt(bio))
+		bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, 4);
 }
 
 static void __ioprio_print_stat(struct ioprio_dist_stat *stat, struct seq_file *m)
