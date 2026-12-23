@@ -601,7 +601,7 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	struct backing_dev_info *bdi = inode_to_bdi(ractl->mapping->host);
 	struct file_ra_state *ra = ractl->ra;
 	unsigned long max_pages = ra->ra_pages;
-	unsigned long add_pages;
+	unsigned long untuned, add_pages;
 	pgoff_t index = readahead_index(ractl);
 	pgoff_t expected, prev_index;
 	unsigned int order = folio ? folio_order(folio) : 0;
@@ -613,6 +613,7 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	if (req_size > max_pages && bdi->io_pages > max_pages)
 		max_pages = min(req_size, bdi->io_pages);
 
+	untuned = max_pages;
 	trace_android_vh_ra_tuning_max_page(ractl, &max_pages);
 
 	/*
@@ -630,10 +631,14 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	if (index == expected || index == (ra->start + ra->size)) {
 		ra->start += ra->size;
 		/*
-		 * In the case of MADV_HUGEPAGE, the actual size might exceed
-		 * the readahead window.
+		 * A new background cap applies to the next window, after
+		 * advancing past the old one. Preserve a full marker folio
+		 * and keep the usual MADV_HUGEPAGE behaviour without a cap.
 		 */
-		ra->size = max(ra->size, get_next_ra_size(ra, max_pages));
+		if (max_pages < untuned && ra->size > max_pages)
+			ra->size = max(max_pages, 1UL << order);
+		else
+			ra->size = max(ra->size, get_next_ra_size(ra, max_pages));
 		ra->async_size = ra->size;
 		goto readit;
 	}
