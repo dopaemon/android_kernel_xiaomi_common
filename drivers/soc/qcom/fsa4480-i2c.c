@@ -3,6 +3,7 @@
  * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/cleanup.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/regmap.h>
@@ -52,7 +53,6 @@ struct fsa4480_priv {
 	struct blocking_notifier_head fsa4480_notifier;
 	struct mutex notification_lock;
 #if IS_ENABLED(CONFIG_XM_POWER_SUPPLY)
-	struct power_supply *usb_psy;
 	u32 use_powersupply;
 	int switch_control;
 	bool dio4480;
@@ -84,21 +84,6 @@ static const struct fsa4480_reg_val fsa_reg_i2c_defaults[] = {
 	{FSA4480_SWITCH_SETTINGS, 0x98},
 };
 
-#if IS_ENABLED(CONFIG_XM_POWER_SUPPLY)
-static int fsa4480_check_usb_psy(struct fsa4480_priv *fsa_priv)
-{
-	if (!fsa_priv->usb_psy) {
-		fsa_priv->usb_psy = power_supply_get_by_name("usb");
-		if (!fsa_priv->usb_psy) {
-			pr_err("usb psy not found!\n");
-			return false;
-		}
-	}
-
-	return true;
-}
-#endif
-
 static void fsa4480_usbc_update_settings(struct fsa4480_priv *fsa_priv,
 		u32 switch_control, u32 switch_enable)
 {
@@ -109,9 +94,9 @@ static void fsa4480_usbc_update_settings(struct fsa4480_priv *fsa_priv,
 		return;
 	}
 
-	regmap_read(fsa_priv->regmap, FSA4480_SWITCH_CONTROL, &prev_control);
-	regmap_read(fsa_priv->regmap, FSA4480_SWITCH_SETTINGS, &prev_enable);
-	if (prev_control == switch_control && prev_enable == switch_enable) {
+	if (!regmap_read(fsa_priv->regmap, FSA4480_SWITCH_CONTROL, &prev_control) &&
+	    !regmap_read(fsa_priv->regmap, FSA4480_SWITCH_SETTINGS, &prev_enable) &&
+	    prev_control == switch_control && prev_enable == switch_enable) {
 		dev_dbg(fsa_priv->dev, "%s: settings unchanged\n", __func__);
 		return;
 	}
@@ -174,12 +159,9 @@ static int fsa4480_usbc_event_changed_psupply(struct fsa4480_priv *fsa_priv,
 	if (!dev)
 		return -EINVAL;
 
-	if (fsa4480_check_usb_psy(fsa_priv)) {
-		if (psy != fsa_priv->usb_psy) {
-			dev_dbg(dev, "%s: this event is not usb psy\n", __func__);
-			return 0;
-		}
-	}
+	/* The notifier owns the supply reference for this callback. */
+	if (evt != PSY_EVENT_PROP_CHANGED || !psy || strcmp(psy->desc->name, "usb"))
+		return 0;
 
 	rc = xm_battmngr_read_iio_prop(g_battmngr_iio, PD_PHY,
 			PD_TYPEC_ACCESSORY_MODE, &mode.intval);
@@ -265,7 +247,8 @@ static int fsa4480_usbc_event_changed(struct notifier_block *nb_ptr,
 
 
 	if (fsa_priv->use_powersupply == 2) {
-		if ((evt == BATTMNGR_EVENT_PD) && (data->pd_msg.msg_type == BATTMNGR_MSG_PD_AUDIO))
+		if (evt == BATTMNGR_EVENT_PD && data &&
+		    data->pd_msg.msg_type == BATTMNGR_MSG_PD_AUDIO)
 			return fsa4480_usbc_event_changed_battmngr(fsa_priv, data);
 	} else if (fsa_priv->use_powersupply == 1) {
 		return fsa4480_usbc_event_changed_psupply(fsa_priv, evt, ptr);
@@ -530,6 +513,8 @@ static int fsa4480_usbc_analog_setup_switches(struct fsa4480_priv *fsa_priv)
 }
 #endif
 
+DEFINE_FREE(fsa4480_put_client, struct i2c_client *, if (_T) put_device(&_T->dev))
+
 /*
  * fsa4480_reg_notifier - register notifier block with fsa driver
  *
@@ -542,7 +527,7 @@ int fsa4480_reg_notifier(struct notifier_block *nb,
 			 struct device_node *node)
 {
 	int rc = 0;
-	struct i2c_client *client = of_find_i2c_device_by_node(node);
+	struct i2c_client *client __free(fsa4480_put_client) = of_find_i2c_device_by_node(node);
 	struct fsa4480_priv *fsa_priv;
 
 	if (!client)
@@ -592,7 +577,7 @@ int fsa4480_unreg_notifier(struct notifier_block *nb,
 			     struct device_node *node)
 {
 	int rc = 0;
-	struct i2c_client *client = of_find_i2c_device_by_node(node);
+	struct i2c_client *client __free(fsa4480_put_client) = of_find_i2c_device_by_node(node);
 	struct fsa4480_priv *fsa_priv;
 
 	if (!client)
@@ -650,7 +635,7 @@ int fsa4480_switch_event(struct device_node *node,
 	int switch_control_real = 0;
 	int *switch_control = &switch_control_real;
 #endif
-	struct i2c_client *client = of_find_i2c_device_by_node(node);
+	struct i2c_client *client __free(fsa4480_put_client) = of_find_i2c_device_by_node(node);
 	struct fsa4480_priv *fsa_priv;
 
 	if (!client)
@@ -733,82 +718,13 @@ static int fsa4480_probe(struct i2c_client *i2c)
 	fsa_priv->dev = &i2c->dev;
 
 	fsa_priv->regmap = devm_regmap_init_i2c(i2c, &fsa4480_regmap_config);
-	if (IS_ERR_OR_NULL(fsa_priv->regmap)) {
-		dev_err(fsa_priv->dev, "%s: Failed to initialize regmap: %d\n",
-			__func__, rc);
-		if (!fsa_priv->regmap) {
-			rc = -EINVAL;
-			goto err_data;
-		}
-		rc = PTR_ERR(fsa_priv->regmap);
-		goto err_data;
-	}
+	if (IS_ERR(fsa_priv->regmap))
+		return dev_err_probe(fsa_priv->dev, PTR_ERR(fsa_priv->regmap),
+				     "Cannot initialize regmap\n");
 
 	fsa4480_update_reg_defaults(fsa_priv->regmap);
 
 	devm_regmap_qti_debugfs_register(fsa_priv->dev, fsa_priv->regmap);
-	fsa_priv->nb.notifier_call = fsa4480_usbc_event_changed;
-	fsa_priv->nb.priority = 0;
-
-#if IS_ENABLED(CONFIG_XM_POWER_SUPPLY)
-	rc = of_property_read_u32(fsa_priv->dev->of_node,
-			"qcom,use-power-supply", &use_powersupply);
-	if (rc || use_powersupply == 2) {
-		fsa_priv->use_powersupply = 2;
-		rc = battmngr_notifier_register(&fsa_priv->nb);
-		if (rc) {
-			dev_err(fsa_priv->dev,
-			  "%s: battmngr notifier registration failed: %d\n",
-			  __func__, rc);
-			goto err_data;
-		}
-	} else if (rc || use_powersupply == 1) {
-		fsa_priv->use_powersupply = 1;
-		fsa_priv->usb_psy = power_supply_get_by_name("usb");
-		if (!fsa_priv->usb_psy) {
-			dev_dbg(fsa_priv->dev,
-				"%s: could not get USB psy info: %d\n",
-				__func__, rc);
-		}
-
-		rc = power_supply_reg_notifier(&fsa_priv->nb);
-		if (rc) {
-			dev_err(fsa_priv->dev,
-				"%s: power supply reg failed: %d\n",
-			__func__, rc);
-			goto err_supply;
-		}
-	} else {
-		dev_dbg(fsa_priv->dev,
-			"%s: Looking up %s property failed or disabled\n",
-			__func__, "qcom,use-power-supply");
-
-		fsa_priv->use_powersupply = 0;
-		rc = register_ucsi_glink_notifier(&fsa_priv->nb);
-		if (rc) {
-			dev_err(fsa_priv->dev,
-			  "%s: ucsi glink notifier registration failed: %d\n",
-			  __func__, rc);
-			goto err_data;
-		}
-	}
-#else
-	rc = register_ucsi_glink_notifier(&fsa_priv->nb);
-	if (rc) {
-		dev_err(fsa_priv->dev, "%s: ucsi glink notifier registration failed: %d\n",
-			__func__, rc);
-		goto err_data;
-	}
-#endif
-
-	mutex_init(&fsa_priv->notification_lock);
-	i2c_set_clientdata(i2c, fsa_priv);
-
-	INIT_WORK(&fsa_priv->usbc_analog_work,
-		  fsa4480_usbc_analog_work_fn);
-
-	BLOCKING_INIT_NOTIFIER_HEAD(&fsa_priv->fsa4480_notifier);
-
 #if IS_ENABLED(CONFIG_XM_POWER_SUPPLY)
 	regmap_read(fsa_priv->regmap, ET7480_ID, &reg_val);
 	if (reg_val == DIO4480_ID_VALUE) {
@@ -830,33 +746,41 @@ static int fsa4480_probe(struct i2c_client *i2c)
 		} else {
 			dev_err(fsa_priv->dev,
 				"Failed to get GPIO: %d\n", ret);
-			rc = ret;
-			goto err_gpio;
+			return ret;
 		}
 	}
 	if (fsa_priv->typec_gpio)
 		gpiod_set_value_cansleep(fsa_priv->typec_gpio, 0);
 #endif
 
-	return 0;
+	/* A notifier can queue work as soon as registration succeeds. */
+	mutex_init(&fsa_priv->notification_lock);
+	INIT_WORK(&fsa_priv->usbc_analog_work, fsa4480_usbc_analog_work_fn);
+	BLOCKING_INIT_NOTIFIER_HEAD(&fsa_priv->fsa4480_notifier);
+	fsa_priv->nb.notifier_call = fsa4480_usbc_event_changed;
 
 #if IS_ENABLED(CONFIG_XM_POWER_SUPPLY)
-err_gpio:
-	mutex_destroy(&fsa_priv->notification_lock);
-	if (fsa_priv->use_powersupply == 2) {
-		battmngr_notifier_unregister(&fsa_priv->nb);
-	} else if (fsa_priv->use_powersupply == 1) {
-		power_supply_unreg_notifier(&fsa_priv->nb);
-		power_supply_put(fsa_priv->usb_psy);
+	rc = of_property_read_u32(fsa_priv->dev->of_node,
+				  "qcom,use-power-supply", &use_powersupply);
+	if (rc || use_powersupply == 2) {
+		fsa_priv->use_powersupply = 2;
+		rc = battmngr_notifier_register(&fsa_priv->nb);
+	} else if (use_powersupply == 1) {
+		fsa_priv->use_powersupply = 1;
+		rc = power_supply_reg_notifier(&fsa_priv->nb);
 	} else {
-		unregister_ucsi_glink_notifier(&fsa_priv->nb);
+		rc = register_ucsi_glink_notifier(&fsa_priv->nb);
 	}
-	goto err_data;
-err_supply:
-	power_supply_put(fsa_priv->usb_psy);
+#else
+	rc = register_ucsi_glink_notifier(&fsa_priv->nb);
 #endif
-err_data:
-	return rc;
+	if (rc) {
+		mutex_destroy(&fsa_priv->notification_lock);
+		return dev_err_probe(fsa_priv->dev, rc, "Cannot register Type-C notifier\n");
+	}
+
+	i2c_set_clientdata(i2c, fsa_priv);
+	return 0;
 }
 
 static void fsa4480_remove(struct i2c_client *i2c)
@@ -873,15 +797,14 @@ static void fsa4480_remove(struct i2c_client *i2c)
 	} else if (fsa_priv->use_powersupply == 1) {
 		/* deregister from PMI */
 		power_supply_unreg_notifier(&fsa_priv->nb);
-		power_supply_put(fsa_priv->usb_psy);
 	} else {
 		unregister_ucsi_glink_notifier(&fsa_priv->nb);
 	}
 #else
 	unregister_ucsi_glink_notifier(&fsa_priv->nb);
 #endif
-	fsa4480_usbc_update_settings(fsa_priv, 0x18, 0x98);
 	cancel_work_sync(&fsa_priv->usbc_analog_work);
+	fsa4480_usbc_update_settings(fsa_priv, 0x18, 0x98);
 	pm_relax(fsa_priv->dev);
 	mutex_destroy(&fsa_priv->notification_lock);
 	dev_set_drvdata(&i2c->dev, NULL);
