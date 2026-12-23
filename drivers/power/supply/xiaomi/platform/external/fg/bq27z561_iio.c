@@ -257,7 +257,12 @@ static int fg_iio_read_raw(struct iio_dev *indio_dev,
 		*val1 = bq->batt_id;
 		break;
 	case PSY_IIO_BQFG_RSOC:
-		*val1 = (bq->batt_rm * 10000) / bq->batt_fcc;
+		mutex_lock(&bq->data_lock);
+		if (bq->batt_fcc <= 0 || bq->batt_rm < 0)
+			rc = -ENODATA;
+		else
+			*val1 = mult_frac(bq->batt_rm, 10000, bq->batt_fcc);
+		mutex_unlock(&bq->data_lock);
 		break;
 	case PSY_IIO_BQFG_SHUTDOWN_DELAY:
 		*val1 = bq->shutdown_delay;

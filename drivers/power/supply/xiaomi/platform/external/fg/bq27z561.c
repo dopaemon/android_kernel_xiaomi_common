@@ -2140,19 +2140,18 @@ static int bq_fg_probe(struct i2c_client *client)
 
 	bq_parse_dt(bq);
 
-	g_bq27z561 = bq;
 	bq->regmap = devm_regmap_init_i2c(client, &i2c_bq27z561_regmap_config);
 	if (IS_ERR(bq->regmap))
 		return PTR_ERR(bq->regmap);
+
+	mutex_init(&bq->i2c_rw_lock);
+	mutex_init(&bq->data_lock);
 
 	ret = bq27z561_init_iio_psy(bq);
 	if (ret < 0) {
 		pr_err("Failed to initialize FG IIO PSY, rc=%d\n", ret);
 		return ret;
 	}
-
-	mutex_init(&bq->i2c_rw_lock);
-	mutex_init(&bq->data_lock);
 
 	ret = fg_mac_read_block(bq, FG_MAC_CMD_MANU_NAME, data, sizeof(data));
 	if (ret < 0) {
@@ -2185,6 +2184,7 @@ static int bq_fg_probe(struct i2c_client *client)
 		return ret;
 	}
 
+	g_bq27z561 = bq;
 	INIT_DELAYED_WORK(&bq->monitor_work, fg_monitor_workfunc);
 	schedule_delayed_work(&bq->monitor_work, 10 * HZ);
 

@@ -17,26 +17,28 @@
 
 struct bq2589x *g_bq2589x;
 
+static int bq2589x_read_locked(struct bq2589x *bq, u8 *data, u8 reg)
+{
+	int ret, tries;
+
+	lockdep_assert_held(&bq->bq2589x_i2c_lock);
+	for (tries = 0; tries < 3; tries++) {
+		ret = i2c_smbus_read_byte_data(bq->client, reg);
+		if (ret >= 0) {
+			*data = ret;
+			return 0;
+		}
+		if (tries < 2)
+			usleep_range(200, 300);
+	}
+	*data = 0;
+	return ret;
+}
+
 static int bq2589x_read_byte(struct bq2589x *bq, u8 *data, u8 reg)
 {
-	int ret;
-	int count = 3;
-
-	mutex_lock(&bq->bq2589x_i2c_lock);
-	while (1) {
-		ret = i2c_smbus_read_byte_data(bq->client, reg);
-		if (ret < 0 && count > 1) {
-			dev_err(bq->dev, "failed to read 0x%.2x\n", reg);
-			count--;
-		} else {
-			*data = (u8)ret;
-			break;
-		}
-		udelay(200);
-	}
-	mutex_unlock(&bq->bq2589x_i2c_lock);
-
-	return 0;
+	guard(mutex)(&bq->bq2589x_i2c_lock);
+	return bq2589x_read_locked(bq, data, reg);
 }
 
 static int bq2589x_write_byte(struct bq2589x *bq, u8 reg, u8 data)
@@ -69,7 +71,8 @@ int bq2589x_update_bits(struct bq2589x *bq, u8 reg, u8 mask, u8 data)
 	int ret;
 	u8 tmp;
 
-	ret = bq2589x_read_byte(bq, &tmp, reg);
+	guard(mutex)(&bq->bq2589x_i2c_lock);
+	ret = bq2589x_read_locked(bq, &tmp, reg);
 
 	if (ret)
 		return ret;
@@ -77,7 +80,7 @@ int bq2589x_update_bits(struct bq2589x *bq, u8 reg, u8 mask, u8 data)
 	tmp &= ~mask;
 	tmp |= data & mask;
 
-	return bq2589x_write_byte(bq, reg, tmp);
+	return i2c_smbus_write_byte_data(bq->client, reg, tmp);
 }
 
 int sc89890h_set_hv(struct bq2589x *bq, u8 hv)

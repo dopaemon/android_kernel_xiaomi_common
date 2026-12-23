@@ -24,6 +24,7 @@ static int ln8000_read_reg(struct ln8000_info *info, u8 addr, u8 *data)
 				ret);
 		} else {
 			*data = (u8)ret;
+			break;
 		}
 	}
 	mutex_unlock(&info->i2c_lock);
@@ -510,7 +511,8 @@ void ln8000_update_opmode(struct ln8000_info *info)
 	u8 val;
 
 	/* chack mode status */
-	ln8000_read_reg(info, LN8000_REG_SYS_STS, &val);
+	if (ln8000_read_reg(info, LN8000_REG_SYS_STS, &val) < 0)
+		return;
 	if (val == 0x0) {
 		/* wait for translate state. */
 		msleep(5);
