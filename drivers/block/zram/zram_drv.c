@@ -2181,10 +2181,12 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	struct zcomp_strm *zstrm = NULL;
 	unsigned long element;
 	bool same_filled;
-	u8 prio, prio_max = zram->num_active_comps, last_prio = ZRAM_PRIMARY_COMP;
+	u8 prio, tried = 0, last_prio = ZRAM_PRIMARY_COMP;
+	u8 budget = 1;
+
 #ifdef CONFIG_ZRAM_MULTI_COMP
-	prio_max = min(prio_max, sysctl_zram_recomp_immediate + 1);
-#endif //CONFIG_ZRAM_MULTI_COMP
+	budget += READ_ONCE(sysctl_zram_recomp_immediate);
+#endif
 
 	mem = kmap_local_page(page);
 	same_filled = page_same_filled(mem, &element);
@@ -2192,9 +2194,11 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	if (same_filled)
 		return write_same_filled_page(zram, element, index);
 
-	for (prio = ZRAM_PRIMARY_COMP; prio < prio_max; prio++) {
+	/* A missing priority is not an attempt against the budget. */
+	for (prio = ZRAM_PRIMARY_COMP; prio < ZRAM_MAX_COMPS && tried < budget; prio++) {
 		if (!zram->comps[prio])
 			continue;
+		tried++;
 		last_prio = prio;
 
 		zstrm = zcomp_stream_get(zram->comps[prio]);
@@ -2222,7 +2226,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 		 * just the "immediate" subset) was actually tried.
 		 */
 		return write_incompressible_page(zram, page, index, last_prio,
-						 prio >= zram->num_active_comps);
+						 tried == zram->num_active_comps);
 	}
 
 	handle = zs_malloc(zram->mem_pool, comp_len,

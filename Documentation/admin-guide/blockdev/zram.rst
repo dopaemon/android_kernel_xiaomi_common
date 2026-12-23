@@ -496,6 +496,12 @@ configuration:::
 	#select deflate recompression algorithm, priority 2
 	echo "algo=deflate priority=2" > /sys/block/zramX/recomp_algorithm
 
+The vm.zram_recomp_immediate sysctl sets the number of secondary
+compressors to try on a write that would otherwise store a huge page.
+The default is one. Priorities may have gaps. Empty positions do not
+count towards the limit. Set it to zero to defer all secondary attempts
+to explicit recompression.
+
 Another device attribute that CONFIG_ZRAM_MULTI_COMP enables is recompress,
 which controls recompression.
 
