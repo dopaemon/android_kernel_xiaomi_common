@@ -62,6 +62,8 @@ static struct hb_threshold hb_thresholds[HB_NR_LOADS] = {
 };
 
 struct hb_cpu {
+	/* Single-CPU work cannot be pulled by any other dispatch CPU. */
+	struct scx_dispatch_q *pinned[HB_LEVELS];
 	u64 window_start;
 	u64 busy;
 	u64 last_update;
@@ -524,10 +526,16 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 	return fallback >= 0 ? fallback : prev;
 }
 
+static bool hb_ready(struct hb_cpu *hc, int level)
+{
+	return READ_ONCE(hc->pinned[level]->nr) || READ_ONCE(hb_queues[level]->nr);
+}
+
 static void hb_enqueue(struct task_struct *p, u64 flags)
 {
 	struct rq *rq = task_rq(p);
 	struct hb_cpu *hc = per_cpu_ptr(&hb_cpus, cpu_of(rq));
+	struct scx_dispatch_q *dsq;
 	int level = hb_level(p, oplus_pipeline_hint(p));
 	u64 slice = HB_SLICE_NS;
 	unsigned int ddl = p->policy == SCHED_IDLE ? 0 : oplus_ddl_ms(p);
@@ -546,7 +554,7 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 			level = HB_NORMAL - 1;
 		} else if (!ddl && !is_migration_disabled(p) &&
 			   hc->served[HB_TOP] >= hc->next_top_wakeup &&
-			   READ_ONCE(hb_queues[HB_TOP]->nr)) {
+			   hb_ready(hc, HB_TOP)) {
 			/*
 			 * Android puts both frame producers and compute workers
 			 * in top-app. Let one light wake lead that queue per
@@ -591,7 +599,8 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 	p->scx->dsq_vtime = ktime_get_ns() + hb_deadline(level);
 	if (expires && time_before64(expires, p->scx->dsq_vtime))
 		p->scx->dsq_vtime = expires;
-	scx_bpf_dispatch(p, HB_BASE_ID + level, slice, flags);
+	dsq = p->nr_cpus_allowed == 1 ? hc->pinned[level] : hb_queues[level];
+	scx_bpf_dispatch(p, dsq->id, slice, flags);
 	if (level < HB_NORMAL && (flags & SCX_ENQ_WAKEUP) &&
 	    rq->curr->sched_class == &ext_sched_class &&
 	    rq->curr->scx->slice > HB_SLICE_NS) {
@@ -601,29 +610,58 @@ static void hb_enqueue(struct task_struct *p, u64 flags)
 }
 
 /* Queue heads can disappear at any time. The SCX consumer revalidates them. */
-static int hb_expired(unsigned long candidates, u64 now)
+static bool hb_head_deadline(struct scx_dispatch_q *dsq, u64 *deadline)
 {
 	struct sched_ext_entity *head;
+
+	if (!READ_ONCE(dsq->nr))
+		return false;
+	raw_spin_lock(&dsq->lock);
+	head = list_first_entry_or_null(&dsq->fifo, struct sched_ext_entity, dsq_node.fifo);
+	if (head)
+		*deadline = head->dsq_vtime;
+	raw_spin_unlock(&dsq->lock);
+	return head != NULL;
+}
+
+static int hb_expired(struct hb_cpu *hc, unsigned long candidates, u64 now)
+{
 	int level, oldest = -1;
 	u64 earliest = now;
 
 	for_each_set_bit(level, &candidates, HB_LEVELS) {
-		struct scx_dispatch_q *dsq = hb_queues[level];
 		u64 deadline;
 
-		raw_spin_lock(&dsq->lock);
-		head = list_first_entry_or_null(&dsq->fifo,
-						struct sched_ext_entity, dsq_node.fifo);
-		if (head) {
-			deadline = head->dsq_vtime;
-			if (time_before64(deadline, earliest)) {
-				earliest = deadline;
-				oldest = level;
-			}
+		if (hb_head_deadline(hc->pinned[level], &deadline) &&
+		    time_before64(deadline, earliest)) {
+			earliest = deadline;
+			oldest = level;
 		}
-		raw_spin_unlock(&dsq->lock);
+		if (hb_head_deadline(hb_queues[level], &deadline) &&
+		    time_before64(deadline, earliest)) {
+			earliest = deadline;
+			oldest = level;
+		}
 	}
 	return oldest;
+}
+
+static bool hb_consume(struct hb_cpu *hc, int level)
+{
+	struct scx_dispatch_q *first = hc->pinned[level], *second = hb_queues[level];
+	u64 a, b;
+
+	if (!READ_ONCE(first->nr))
+		return scx_bpf_consume(second->id);
+	if (!READ_ONCE(second->nr))
+		return scx_bpf_consume(first->id);
+
+	/* Do not favor either queue when both have work for this CPU. */
+	if (hb_head_deadline(second, &b) &&
+	    (!hb_head_deadline(first, &a) || time_before64(b, a)))
+		swap(first, second);
+
+	return scx_bpf_consume(first->id) || scx_bpf_consume(second->id);
 }
 
 static void hb_dispatch(s32 cpu, struct task_struct *prev)
@@ -633,7 +671,7 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 	int level, expired = -1;
 
 	for (level = 0; level < HB_LEVELS; level++) {
-		if (READ_ONCE(hb_queues[level]->nr))
+		if (hb_ready(hc, level))
 			ready |= BIT(level);
 	}
 	if (!ready)
@@ -649,14 +687,14 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 	regular = ready & ~periodic;
 	if (!hc->periodic && periodic && regular) {
 		if (!is_power_of_2(periodic))
-			expired = hb_expired(periodic, ktime_get_ns());
+			expired = hb_expired(hc, periodic, ktime_get_ns());
 	} else if (!is_power_of_2(ready)) {
-		expired = hb_expired(ready, ktime_get_ns());
+		expired = hb_expired(hc, ready, ktime_get_ns());
 	}
 	while (ready) {
 		regular = ready & GENMASK(HB_LEVELS - 1, HB_NORMAL);
 		if (regular && hc->periodic >= HB_BURST_MAX) {
-			level = hb_expired(regular, ktime_get_ns());
+			level = hb_expired(hc, regular, ktime_get_ns());
 			if (level < 0)
 				level = __ffs(regular);
 		} else if (expired >= 0) {
@@ -676,7 +714,7 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 			level = idx + HB_NORMAL;
 		}
 		ready &= ~BIT(level);
-		if (scx_bpf_consume(HB_BASE_ID + level)) {
+		if (hb_consume(hc, level)) {
 			hc->served[level]++;
 			if (level == expired)
 				hc->rescue++;
@@ -694,7 +732,7 @@ static void hb_dispatch(s32 cpu, struct task_struct *prev)
 		/* All periodic pulls failed, e.g. due to CPU affinity. */
 		if (!hc->periodic && level < HB_NORMAL && ready == regular &&
 		    regular && !is_power_of_2(regular))
-			expired = hb_expired(regular, ktime_get_ns());
+			expired = hb_expired(hc, regular, ktime_get_ns());
 	}
 }
 
@@ -747,6 +785,14 @@ static s32 hb_init(void)
 		hb_min_capacity = min_t(unsigned long, hb_min_capacity,
 					arch_scale_cpu_capacity(cpu));
 		memset(hc, 0, sizeof(*hc));
+		for (level = 0; level < HB_LEVELS; level++) {
+			u64 id = HB_BASE_ID + (cpu + 1) * HB_LEVELS + level;
+			struct scx_dispatch_q *dsq = create_dsq(id, cpu_to_node(cpu));
+
+			if (IS_ERR(dsq))
+				return PTR_ERR(dsq);
+			hc->pinned[level] = dsq;
+		}
 		hc->normal_idx = ARRAY_SIZE(hb_quota) - 1;
 		hc->window_start = ktime_get_ns();
 	}
