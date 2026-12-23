@@ -6,7 +6,9 @@
  */
 
 #include <errno.h>
-#include <error.h>
+#include <libgen.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,16 +16,14 @@
 #include <time.h>
 #include <pthread.h>
 #include <stdint.h>
-#include <sys/shm.h>
 #include "futextest.h"
 #include "futex2test.h"
 #include "logging.h"
 
 #define TEST_NAME "futex-wait"
-#define WAKE_WAIT_US 10000
 #define NR_FUTEXES 30
 static struct futex_waitv waitv[NR_FUTEXES];
-u_int32_t futexes[NR_FUTEXES] = {0};
+static uint32_t futexes[NR_FUTEXES];
 
 void usage(char *prog)
 {
@@ -34,34 +34,63 @@ void usage(char *prog)
 	       VQUIET, VCRITICAL, VINFO);
 }
 
-void *waiterfn(void *arg)
+static void *waiterfn(void *arg)
 {
 	struct timespec to;
-	int res;
+	int *result = arg;
 
-	/* setting absolute timeout for futex2 */
 	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(waitv, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
-	if (res < 0) {
-		ksft_test_result_fail("futex_waitv returned: %d %s\n",
-				      errno, strerror(errno));
-	} else if (res != NR_FUTEXES - 1) {
-		ksft_test_result_fail("futex_waitv returned: %d, expecting %d\n",
-				      res, NR_FUTEXES - 1);
-	}
-
+		ksft_exit_fail_msg("clock_gettime: %s\n", strerror(errno));
+	to.tv_sec += 3;
+	*result = futex_waitv(waitv, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
+	if (*result < 0)
+		*result = -errno;
 	return NULL;
+}
+
+static void check_wake(unsigned int flags)
+{
+	const int last = NR_FUTEXES - 1;
+	pthread_t waiter;
+	int i, res, result;
+
+	res = pthread_create(&waiter, NULL, waiterfn, &result);
+	if (res)
+		ksft_exit_fail_msg("pthread_create: %s\n", strerror(res));
+
+	/* A fixed sleep cannot guarantee that the waiter is queued under load. */
+	for (i = 0; i < 1000; i++) {
+		usleep(1000);
+		res = futex_wake(u64_to_ptr(waitv[last].uaddr), 1, flags);
+		if (res)
+			break;
+	}
+	if (pthread_join(waiter, NULL))
+		ksft_exit_fail_msg("pthread_join failed\n");
+	ksft_test_result(res == 1 && result == last,
+			 "futex_waitv %s: woken=%d index=%d\n",
+			 flags ? "private" : "shared", res, result);
+}
+
+static void check_error(struct futex_waitv *v, clockid_t clock, int expected,
+			const char *name)
+{
+	struct timespec to;
+	int res, err;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &to))
+		ksft_exit_fail_msg("clock_gettime: %s\n", strerror(errno));
+	to.tv_sec++;
+	res = futex_waitv(v, NR_FUTEXES, 0, &to, clock);
+	err = errno;
+	ksft_test_result(res == -1 && err == expected,
+			 "%s: result=%d errno=%d (expected %d)\n",
+			 name, res, err, expected);
 }
 
 int main(int argc, char *argv[])
 {
-	pthread_t waiter;
-	int res, ret = RET_PASS;
-	struct timespec to;
+	uint32_t *shared;
 	int c, i;
 
 	while ((c = getopt(argc, argv, "cht:v:")) != -1) {
@@ -93,145 +122,29 @@ int main(int argc, char *argv[])
 		waitv[i].__reserved = 0;
 	}
 
-	/* Private waitv */
-	if (pthread_create(&waiter, NULL, waiterfn, NULL))
-		error("pthread_create failed\n", errno);
+	check_wake(FUTEX_PRIVATE_FLAG);
 
-	usleep(WAKE_WAIT_US);
-
-	res = futex_wake(u64_to_ptr(waitv[NR_FUTEXES - 1].uaddr), 1, FUTEX_PRIVATE_FLAG);
-	if (res != 1) {
-		ksft_test_result_fail("futex_wake private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv private\n");
-	}
-
-	/* Shared waitv */
+	/* Anonymous shared memory also works on Android without SysV IPC. */
+	shared = mmap(NULL, sizeof(futexes), PROT_READ | PROT_WRITE,
+		      MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (shared == MAP_FAILED)
+		ksft_exit_fail_msg("mmap: %s\n", strerror(errno));
 	for (i = 0; i < NR_FUTEXES; i++) {
-		int shm_id = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0666);
-
-		if (shm_id < 0) {
-			perror("shmget");
-			exit(1);
-		}
-
-		unsigned int *shared_data = shmat(shm_id, NULL, 0);
-
-		*shared_data = 0;
-		waitv[i].uaddr = (uintptr_t)shared_data;
+		waitv[i].uaddr = (uintptr_t)&shared[i];
 		waitv[i].flags = FUTEX_32;
-		waitv[i].val = 0;
-		waitv[i].__reserved = 0;
 	}
+	check_wake(0);
 
-	if (pthread_create(&waiter, NULL, waiterfn, NULL))
-		error("pthread_create failed\n", errno);
-
-	usleep(WAKE_WAIT_US);
-
-	res = futex_wake(u64_to_ptr(waitv[NR_FUTEXES - 1].uaddr), 1, 0);
-	if (res != 1) {
-		ksft_test_result_fail("futex_wake shared returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv shared\n");
-	}
-
-	for (i = 0; i < NR_FUTEXES; i++)
-		shmdt(u64_to_ptr(waitv[i].uaddr));
-
-	/* Testing a waiter without FUTEX_32 flag */
 	waitv[0].flags = FUTEX_PRIVATE_FLAG;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(waitv, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
-	if (res == EINVAL) {
-		ksft_test_result_fail("futex_waitv private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv without FUTEX_32\n");
-	}
-
-	/* Testing a waiter with an unaligned address */
-	waitv[0].flags = FUTEX_PRIVATE_FLAG | FUTEX_32;
-	waitv[0].uaddr = 1;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(waitv, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
-	if (res == EINVAL) {
-		ksft_test_result_fail("futex_wake private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv with an unaligned address\n");
-	}
-
-	/* Testing a NULL address for waiters.uaddr */
-	waitv[0].uaddr = 0x00000000;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(waitv, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
-	if (res == EINVAL) {
-		ksft_test_result_fail("futex_waitv private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv NULL address in waitv.uaddr\n");
-	}
-
-	/* Testing a NULL address for *waiters */
-	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(NULL, NR_FUTEXES, 0, &to, CLOCK_MONOTONIC);
-	if (res == EINVAL) {
-		ksft_test_result_fail("futex_waitv private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv NULL address in *waiters\n");
-	}
-
-	/* Testing an invalid clockid */
-	if (clock_gettime(CLOCK_MONOTONIC, &to))
-		error("gettime64 failed\n", errno);
-
-	to.tv_sec++;
-
-	res = futex_waitv(NULL, NR_FUTEXES, 0, &to, CLOCK_TAI);
-	if (res == EINVAL) {
-		ksft_test_result_fail("futex_waitv private returned: %d %s\n",
-				      res ? errno : res,
-				      res ? strerror(errno) : "");
-		ret = RET_FAIL;
-	} else {
-		ksft_test_result_pass("futex_waitv invalid clockid\n");
-	}
-
-	ksft_print_cnts();
-	return ret;
+	check_error(waitv, CLOCK_MONOTONIC, EINVAL, "missing FUTEX_32");
+	waitv[0].flags |= FUTEX_32;
+	waitv[0].uaddr = (uintptr_t)shared + 1;
+	check_error(waitv, CLOCK_MONOTONIC, EINVAL, "unaligned address");
+	waitv[0].uaddr = 0;
+	check_error(waitv, CLOCK_MONOTONIC, EFAULT, "NULL futex address");
+	waitv[0].uaddr = (uintptr_t)shared;
+	check_error(NULL, CLOCK_MONOTONIC, EINVAL, "NULL vector");
+	check_error(waitv, CLOCK_TAI, EINVAL, "invalid clockid");
+	munmap(shared, sizeof(futexes));
+	ksft_finished();
 }
