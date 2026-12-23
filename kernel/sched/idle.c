@@ -7,6 +7,8 @@
  *        tasks which are handled in sched/fair.c )
  */
 
+#include <linux/cpuidle_nap.h>
+
 /* Linker adds these: start and end of __cpuidle functions */
 extern char __cpuidle_text_start[], __cpuidle_text_end[];
 
@@ -279,6 +281,8 @@ static void do_idle(void)
 #endif
 
 	while (!need_resched()) {
+		/* ARM64 cannot enter a kernel NEON section with IRQs masked. */
+		cpuidle_nap_prepare();
 		local_irq_disable();
 
 		if (cpu_is_offline(cpu)) {

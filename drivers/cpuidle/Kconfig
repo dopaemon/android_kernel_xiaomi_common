@@ -33,6 +33,16 @@ config CPU_IDLE_GOV_TEO
 	  Some workloads benefit from using it and it generally should be safe
 	  to use.  Say Y here if you are not happy with the alternatives.
 
+config CPU_IDLE_GOV_NAP
+	bool "Nap adaptive idle governor for arm64"
+	depends on ARM64 && KERNEL_MODE_NEON && SMP && HIGH_RES_TIMERS
+	depends on NO_HZ_COMMON && SYSFS
+	help
+	  Learn the sources of idle exits and the cost of wakeup latency.
+	  Use a per-CPU model and driver-specific latency tables. Select
+	  nap through the cpuidle governor interface to use it. Existing
+	  platform governors retain their priority.
+
 config CPU_IDLE_GOV_HALTPOLL
 	bool "Haltpoll governor (for virtualized systems)"
 	depends on KVM_GUEST
