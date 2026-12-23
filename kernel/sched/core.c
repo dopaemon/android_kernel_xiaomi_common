@@ -1774,17 +1774,12 @@ static inline void uclamp_rq_dec(struct rq *rq, struct task_struct *p)
 	enum uclamp_id clamp_id;
 
 	/*
-	 * Avoid any overhead until uclamp is actually used by the userspace.
-	 *
-	 * The condition is constructed such that a NOP is generated when
-	 * sched_uclamp_used is disabled.
+	 * The first userspace clamp request patches the enqueue and dequeue
+	 * sites separately. A task can already have been accounted while
+	 * the dequeue site still sees the disabled static key. Pair each
+	 * increment with a decrement using the per-task active bits in
+	 * uclamp_rq_dec_id(), even during that transition.
 	 */
-	if (!static_branch_unlikely(&sched_uclamp_used))
-		return;
-
-	if (unlikely(!p->sched_class->uclamp_enabled))
-		return;
-
 	for_each_clamp_id(clamp_id)
 		uclamp_rq_dec_id(rq, p, clamp_id);
 }
