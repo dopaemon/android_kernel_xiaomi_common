@@ -3,6 +3,7 @@
 #include "inc/bq27z561_iio.h"
 #include "inc/xm_battery_auth.h"
 #include "inc/xm_soc_smooth.h"
+#include "../xm_iio.h"
 
 static int fg_iio_write_raw(struct iio_dev *indio_dev,
 			    struct iio_chan_spec const *chan, int val1,
@@ -294,24 +295,10 @@ static int fg_iio_read_raw(struct iio_dev *indio_dev,
 	return IIO_VAL_INT;
 }
 
-static int fg_iio_of_xlate(struct iio_dev *indio_dev,
-			   const struct of_phandle_args *iiospec)
-{
-	struct bq_fg_chip *chip = iio_priv(indio_dev);
-	struct iio_chan_spec *iio_chan = chip->iio_chan;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(bq27z561_iio_psy_channels); i++, iio_chan++)
-		if (iio_chan->channel == iiospec->args[0])
-			return i;
-
-	return -EINVAL;
-}
-
 static const struct iio_info fg_iio_info = {
 	.read_raw = fg_iio_read_raw,
 	.write_raw = fg_iio_write_raw,
-	.of_xlate = fg_iio_of_xlate,
+	.fwnode_xlate = xm_iio_xlate,
 };
 
 int bq27z561_init_iio_psy(struct bq_fg_chip *chip)

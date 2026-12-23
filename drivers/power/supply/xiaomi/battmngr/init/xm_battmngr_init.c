@@ -9,7 +9,7 @@ static int battmngr_notifier_call(struct notifier_block *nb,
 {
 	struct battmngr_notify *noti_data = data;
 
-	pr_err("%s: event %d\n", __func__, event);
+	pr_err("%s: event %lu\n", __func__, event);
 
 	switch (event) {
 	case BATTMNGR_EVENT_FG:

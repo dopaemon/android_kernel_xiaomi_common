@@ -60,7 +60,7 @@ static const char *get_usb_type_name(int usb_type)
 	return "Unknown";
 }
 
-static ssize_t real_type_show(struct class *c, struct class_attribute *attr,
+static ssize_t real_type_show(const struct class *c, const struct class_attribute *attr,
 			      char *buf)
 {
 	int real_type = 0;
@@ -79,7 +79,7 @@ static ssize_t real_type_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(real_type);
 
-static ssize_t pd_verifed_show(struct class *c, struct class_attribute *attr,
+static ssize_t pd_verifed_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	int val;
@@ -88,7 +88,7 @@ static ssize_t pd_verifed_show(struct class *c, struct class_attribute *attr,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
 
-static ssize_t pd_verifed_store(struct class *c, struct class_attribute *attr,
+static ssize_t pd_verifed_store(const struct class *c, const struct class_attribute *attr,
 				const char *buf, size_t count)
 {
 	int val;
@@ -107,7 +107,7 @@ static ssize_t pd_verifed_store(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(pd_verifed);
 
-static ssize_t input_current_show(struct class *c, struct class_attribute *attr,
+static ssize_t input_current_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int val, temp;
@@ -123,7 +123,7 @@ static ssize_t input_current_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(input_current);
 
-static ssize_t cp_ibus_slave_show(struct class *c, struct class_attribute *attr,
+static ssize_t cp_ibus_slave_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int val;
@@ -135,8 +135,8 @@ static ssize_t cp_ibus_slave_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(cp_ibus_slave);
 
-static ssize_t cp_ibus_master_show(struct class *c,
-				   struct class_attribute *attr, char *buf)
+static ssize_t cp_ibus_master_show(const struct class *c,
+				   const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -147,7 +147,7 @@ static ssize_t cp_ibus_master_show(struct class *c,
 }
 static CLASS_ATTR_RO(cp_ibus_master);
 
-static ssize_t cp_ibus_delta_show(struct class *c, struct class_attribute *attr,
+static ssize_t cp_ibus_delta_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int val, val1, val2;
@@ -162,8 +162,8 @@ static ssize_t cp_ibus_delta_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(cp_ibus_delta);
 
-static ssize_t cp_present_slave_show(struct class *c,
-				     struct class_attribute *attr, char *buf)
+static ssize_t cp_present_slave_show(const struct class *c,
+				     const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -175,8 +175,8 @@ static ssize_t cp_present_slave_show(struct class *c,
 }
 static CLASS_ATTR_RO(cp_present_slave);
 
-static ssize_t cp_present_master_show(struct class *c,
-				      struct class_attribute *attr, char *buf)
+static ssize_t cp_present_master_show(const struct class *c,
+				      const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -188,8 +188,8 @@ static ssize_t cp_present_master_show(struct class *c,
 }
 static CLASS_ATTR_RO(cp_present_master);
 
-static ssize_t cp_vbus_voltage_show(struct class *c,
-				    struct class_attribute *attr, char *buf)
+static ssize_t cp_vbus_voltage_show(const struct class *c,
+				    const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -200,8 +200,8 @@ static ssize_t cp_vbus_voltage_show(struct class *c,
 }
 static CLASS_ATTR_RO(cp_vbus_voltage);
 
-static ssize_t cp_vbat_voltage_show(struct class *c,
-				    struct class_attribute *attr, char *buf)
+static ssize_t cp_vbat_voltage_show(const struct class *c,
+				    const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -212,7 +212,7 @@ static ssize_t cp_vbat_voltage_show(struct class *c,
 }
 static CLASS_ATTR_RO(cp_vbat_voltage);
 
-static ssize_t vbus_voltage_show(struct class *c, struct class_attribute *attr,
+static ssize_t vbus_voltage_show(const struct class *c, const struct class_attribute *attr,
 				 char *buf)
 {
 	int val;
@@ -224,7 +224,7 @@ static ssize_t vbus_voltage_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(vbus_voltage);
 
-static ssize_t vbat_voltage_show(struct class *c, struct class_attribute *attr,
+static ssize_t vbat_voltage_show(const struct class *c, const struct class_attribute *attr,
 				 char *buf)
 {
 	int val;
@@ -236,7 +236,7 @@ static ssize_t vbat_voltage_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(vbat_voltage);
 
-static ssize_t cell_voltage_show(struct class *c, struct class_attribute *attr,
+static ssize_t cell_voltage_show(const struct class *c, const struct class_attribute *attr,
 				 char *buf)
 {
 	int val;
@@ -248,7 +248,7 @@ static ssize_t cell_voltage_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(cell_voltage);
 
-static ssize_t soc_decimal_show(struct class *c, struct class_attribute *attr,
+static ssize_t soc_decimal_show(const struct class *c, const struct class_attribute *attr,
 				char *buf)
 {
 	int val;
@@ -259,8 +259,8 @@ static ssize_t soc_decimal_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(soc_decimal);
 
-static ssize_t soc_decimal_rate_show(struct class *c,
-				     struct class_attribute *attr, char *buf)
+static ssize_t soc_decimal_rate_show(const struct class *c,
+				     const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -270,7 +270,7 @@ static ssize_t soc_decimal_rate_show(struct class *c,
 }
 static CLASS_ATTR_RO(soc_decimal_rate);
 
-static ssize_t verify_digest_show(struct class *c, struct class_attribute *attr,
+static ssize_t verify_digest_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	get_verify_digest(buf);
@@ -278,8 +278,8 @@ static ssize_t verify_digest_show(struct class *c, struct class_attribute *attr,
 	return scnprintf(buf, PAGE_SIZE, "%s", buf);
 }
 
-static ssize_t verify_digest_store(struct class *c,
-				   struct class_attribute *attr,
+static ssize_t verify_digest_store(const struct class *c,
+				   const struct class_attribute *attr,
 				   const char *buf, size_t count)
 {
 	char kbuf[70] = { 0 };
@@ -293,7 +293,7 @@ static ssize_t verify_digest_store(struct class *c,
 }
 static CLASS_ATTR_RW(verify_digest);
 
-static ssize_t chip_ok_show(struct class *c, struct class_attribute *attr,
+static ssize_t chip_ok_show(const struct class *c, const struct class_attribute *attr,
 			    char *buf)
 {
 	int val;
@@ -305,7 +305,7 @@ static ssize_t chip_ok_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(chip_ok);
 
-static ssize_t apdo_max_show(struct class *c, struct class_attribute *attr,
+static ssize_t apdo_max_show(const struct class *c, const struct class_attribute *attr,
 			     char *buf)
 {
 	int val;
@@ -321,7 +321,7 @@ static ssize_t apdo_max_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(apdo_max);
 
-static ssize_t fastchg_mode_show(struct class *c, struct class_attribute *attr,
+static ssize_t fastchg_mode_show(const struct class *c, const struct class_attribute *attr,
 				 char *buf)
 {
 	int val;
@@ -333,7 +333,7 @@ static ssize_t fastchg_mode_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fastchg_mode);
 
-static ssize_t soh_show(struct class *c, struct class_attribute *attr,
+static ssize_t soh_show(const struct class *c, const struct class_attribute *attr,
 			char *buf)
 {
 	int val;
@@ -344,8 +344,8 @@ static ssize_t soh_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(soh);
 
-static ssize_t connector_temp_show(struct class *c,
-				   struct class_attribute *attr, char *buf)
+static ssize_t connector_temp_show(const struct class *c,
+				   const struct class_attribute *attr, char *buf)
 {
 	int val = 0;
 
@@ -367,8 +367,8 @@ static ssize_t connector_temp_show(struct class *c,
 	}
 }
 
-static ssize_t connector_temp_store(struct class *c,
-				    struct class_attribute *attr,
+static ssize_t connector_temp_store(const struct class *c,
+				    const struct class_attribute *attr,
 				    const char *buf, size_t count)
 {
 	int val;
@@ -385,7 +385,7 @@ static ssize_t connector_temp_store(struct class *c,
 }
 static CLASS_ATTR_RW(connector_temp);
 
-static ssize_t authentic_show(struct class *c, struct class_attribute *attr,
+static ssize_t authentic_show(const struct class *c, const struct class_attribute *attr,
 			      char *buf)
 {
 	int val = 0;
@@ -395,7 +395,7 @@ static ssize_t authentic_show(struct class *c, struct class_attribute *attr,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
 
-static ssize_t authentic_store(struct class *c, struct class_attribute *attr,
+static ssize_t authentic_store(const struct class *c, const struct class_attribute *attr,
 			       const char *buf, size_t count)
 {
 	int val;
@@ -410,8 +410,8 @@ static ssize_t authentic_store(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(authentic);
 
-static ssize_t cc_orientation_show(struct class *c,
-				   struct class_attribute *attr, char *buf)
+static ssize_t cc_orientation_show(const struct class *c,
+				   const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -421,8 +421,8 @@ static ssize_t cc_orientation_show(struct class *c,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
 
-static ssize_t cc_orientation_store(struct class *c,
-				    struct class_attribute *attr,
+static ssize_t cc_orientation_store(const struct class *c,
+				    const struct class_attribute *attr,
 				    const char *buf, size_t count)
 {
 	int val;
@@ -437,7 +437,7 @@ static ssize_t cc_orientation_store(struct class *c,
 }
 static CLASS_ATTR_RW(cc_orientation);
 
-static ssize_t typec_mode_show(struct class *c, struct class_attribute *attr,
+static ssize_t typec_mode_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	int val;
@@ -449,7 +449,7 @@ static ssize_t typec_mode_show(struct class *c, struct class_attribute *attr,
 
 static CLASS_ATTR_RO(typec_mode);
 
-static ssize_t resistance_show(struct class *c, struct class_attribute *attr,
+static ssize_t resistance_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	int val = 0;
@@ -459,7 +459,7 @@ static ssize_t resistance_show(struct class *c, struct class_attribute *attr,
 
 static CLASS_ATTR_RO(resistance);
 
-static ssize_t resistance_id_show(struct class *c, struct class_attribute *attr,
+static ssize_t resistance_id_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int val;
@@ -471,7 +471,7 @@ static ssize_t resistance_id_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(resistance_id);
 
-static ssize_t input_suspend_show(struct class *c, struct class_attribute *attr,
+static ssize_t input_suspend_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int val;
@@ -481,8 +481,8 @@ static ssize_t input_suspend_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t input_suspend_store(struct class *c,
-				   struct class_attribute *attr,
+static ssize_t input_suspend_store(const struct class *c,
+				   const struct class_attribute *attr,
 				   const char *buf, size_t count)
 {
 	int val;
@@ -511,7 +511,7 @@ static ssize_t input_suspend_store(struct class *c,
 }
 static CLASS_ATTR_RW(input_suspend);
 
-static ssize_t usb_real_type_show(struct class *c, struct class_attribute *attr,
+static ssize_t usb_real_type_show(const struct class *c, const struct class_attribute *attr,
 				  char *buf)
 {
 	int real_type = 0;
@@ -530,7 +530,7 @@ static ssize_t usb_real_type_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(usb_real_type);
 
-static ssize_t adapter_id_show(struct class *c, struct class_attribute *attr,
+static ssize_t adapter_id_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	uint32_t adapter_id;
@@ -543,8 +543,8 @@ static ssize_t adapter_id_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(adapter_id);
 
-static ssize_t quick_charge_type_show(struct class *c,
-				      struct class_attribute *attr, char *buf)
+static ssize_t quick_charge_type_show(const struct class *c,
+				      const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -554,7 +554,7 @@ static ssize_t quick_charge_type_show(struct class *c,
 }
 static CLASS_ATTR_RO(quick_charge_type);
 
-static ssize_t power_max_show(struct class *c, struct class_attribute *attr,
+static ssize_t power_max_show(const struct class *c, const struct class_attribute *attr,
 			      char *buf)
 {
 	int val;
@@ -565,8 +565,8 @@ static ssize_t power_max_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(power_max);
 
-static ssize_t shutdown_delay_show(struct class *c,
-				   struct class_attribute *attr, char *buf)
+static ssize_t shutdown_delay_show(const struct class *c,
+				   const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -577,7 +577,7 @@ static ssize_t shutdown_delay_show(struct class *c,
 }
 static CLASS_ATTR_RO(shutdown_delay);
 
-static ssize_t fg_temp_max_show(struct class *c, struct class_attribute *attr,
+static ssize_t fg_temp_max_show(const struct class *c, const struct class_attribute *attr,
 				char *buf)
 {
 	int val;
@@ -589,7 +589,7 @@ static ssize_t fg_temp_max_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fg_temp_max);
 
-static ssize_t fg_time_ot_show(struct class *c, struct class_attribute *attr,
+static ssize_t fg_time_ot_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	int val;
@@ -601,7 +601,7 @@ static ssize_t fg_time_ot_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fg_time_ot);
 
-static ssize_t fg_rsoc_show(struct class *c, struct class_attribute *attr,
+static ssize_t fg_rsoc_show(const struct class *c, const struct class_attribute *attr,
 			    char *buf)
 {
 	int val;
@@ -612,7 +612,7 @@ static ssize_t fg_rsoc_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fg_rsoc);
 
-static ssize_t fg_reg_rsoc_show(struct class *c, struct class_attribute *attr,
+static ssize_t fg_reg_rsoc_show(const struct class *c, const struct class_attribute *attr,
 				char *buf)
 {
 	int val;
@@ -624,7 +624,7 @@ static ssize_t fg_reg_rsoc_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fg_reg_rsoc);
 
-static ssize_t smart_batt_show(struct class *c, struct class_attribute *attr,
+static ssize_t smart_batt_show(const struct class *c, const struct class_attribute *attr,
 			       char *buf)
 {
 	int val;
@@ -633,7 +633,7 @@ static ssize_t smart_batt_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t smart_batt_store(struct class *c, struct class_attribute *attr,
+static ssize_t smart_batt_store(const struct class *c, const struct class_attribute *attr,
 				const char *buf, size_t count)
 {
 	int val;
@@ -684,8 +684,8 @@ static ssize_t smart_batt_store(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(smart_batt);
 
-static ssize_t night_charging_show(struct class *c,
-				   struct class_attribute *attr, char *buf)
+static ssize_t night_charging_show(const struct class *c,
+				   const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -693,8 +693,8 @@ static ssize_t night_charging_show(struct class *c,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t night_charging_store(struct class *c,
-				    struct class_attribute *attr,
+static ssize_t night_charging_store(const struct class *c,
+				    const struct class_attribute *attr,
 				    const char *buf, size_t count)
 {
 	int val;
@@ -708,8 +708,8 @@ static ssize_t night_charging_store(struct class *c,
 }
 static CLASS_ATTR_RW(night_charging);
 
-static ssize_t battery_input_suspend_show(struct class *c,
-					  struct class_attribute *attr,
+static ssize_t battery_input_suspend_show(const struct class *c,
+					  const struct class_attribute *attr,
 					  char *buf)
 {
 	int val;
@@ -718,8 +718,8 @@ static ssize_t battery_input_suspend_show(struct class *c,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t battery_input_suspend_store(struct class *c,
-					   struct class_attribute *attr,
+static ssize_t battery_input_suspend_store(const struct class *c,
+					   const struct class_attribute *attr,
 					   const char *buf, size_t count)
 {
 	int val, rc;
@@ -738,7 +738,7 @@ static ssize_t battery_input_suspend_store(struct class *c,
 }
 static CLASS_ATTR_RW(battery_input_suspend);
 
-static ssize_t set_icl_show(struct class *c, struct class_attribute *attr,
+static ssize_t set_icl_show(const struct class *c, const struct class_attribute *attr,
 			    char *buf)
 {
 	int val;
@@ -748,7 +748,7 @@ static ssize_t set_icl_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t set_icl_store(struct class *c, struct class_attribute *attr,
+static ssize_t set_icl_store(const struct class *c, const struct class_attribute *attr,
 			     const char *buf, size_t count)
 {
 	int val, rc;
@@ -767,7 +767,7 @@ static ssize_t set_icl_store(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(set_icl);
 
-static ssize_t vindpm_volt_show(struct class *c, struct class_attribute *attr,
+static ssize_t vindpm_volt_show(const struct class *c, const struct class_attribute *attr,
 				char *buf)
 {
 	int val;
@@ -777,7 +777,7 @@ static ssize_t vindpm_volt_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
-static ssize_t vindpm_volt_store(struct class *c, struct class_attribute *attr,
+static ssize_t vindpm_volt_store(const struct class *c, const struct class_attribute *attr,
 				 const char *buf, size_t count)
 {
 	int val;
@@ -796,8 +796,8 @@ static ssize_t vindpm_volt_store(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(vindpm_volt);
 
-static ssize_t disable_thermal_show(struct class *c,
-				    struct class_attribute *attr, char *buf)
+static ssize_t disable_thermal_show(const struct class *c,
+				    const struct class_attribute *attr, char *buf)
 {
 	int val;
 
@@ -806,8 +806,8 @@ static ssize_t disable_thermal_show(struct class *c,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
 }
 
-static ssize_t disable_thermal_store(struct class *c,
-				     struct class_attribute *attr,
+static ssize_t disable_thermal_store(const struct class *c,
+				     const struct class_attribute *attr,
 				     const char *buf, size_t count)
 {
 	int val, rc;
@@ -893,5 +893,5 @@ int battmngr_class_init(struct xm_battmngr *battmngr)
 
 void battmngr_class_exit(struct xm_battmngr *battmngr)
 {
-	class_destroy(&battmngr->battmngr_class);
+	class_unregister(&battmngr->battmngr_class);
 }

@@ -1881,7 +1881,7 @@ int calc_delta_time(ktime_t time_last, int *delta_time)
 	if (*delta_time < 0)
 		*delta_time = 0;
 
-	bq_dbg(PR_DEBUG, "now:%ld, last:%ld, delta:%d\n", time_now, time_last,
+	bq_dbg(PR_DEBUG, "now:%lld, last:%lld, delta:%d\n", time_now, time_last,
 	       *delta_time);
 
 	return 0;
@@ -1902,7 +1902,7 @@ static void fg_monitor_workfunc(struct work_struct *work)
 
 	if (!bq->fv_votable || !bq->smart_batt_votable) {
 		bq_dbg(PR_OEM,
-		       "get fv votable or smart_batt_votable failed %d\n");
+		       "get fv votable or smart_batt_votable failed\n");
 		return;
 	}
 
@@ -2076,9 +2076,9 @@ static int fg_set_term_config(struct bq_fg_chip *bq)
 	return ret;
 }
 
-static int bq_fg_probe(struct i2c_client *client,
-		       const struct i2c_device_id *id)
+static int bq_fg_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	int ret;
 	struct bq_fg_chip *bq;
 	u8 *regs;
@@ -2086,13 +2086,14 @@ static int bq_fg_probe(struct i2c_client *client,
 	char data[32];
 	static int probe_cnt = 0;
 
+	if (!id)
+		return -ENODEV;
 	pr_err("%s probe_cnt = %d\n", __func__, ++probe_cnt);
 	indio_dev = devm_iio_device_alloc(&client->dev, sizeof(*bq));
+	if (!indio_dev)
+		return -ENOMEM;
 	bq = iio_priv(indio_dev);
 	bq->indio_dev = indio_dev;
-
-	if (!bq)
-		return -ENOMEM;
 
 	bq->dev = &client->dev;
 	bq->client = client;
@@ -2141,8 +2142,8 @@ static int bq_fg_probe(struct i2c_client *client,
 
 	g_bq27z561 = bq;
 	bq->regmap = devm_regmap_init_i2c(client, &i2c_bq27z561_regmap_config);
-	if (!bq->regmap)
-		return -ENODEV;
+	if (IS_ERR(bq->regmap))
+		return PTR_ERR(bq->regmap);
 
 	ret = bq27z561_init_iio_psy(bq);
 	if (ret < 0) {
@@ -2232,16 +2233,15 @@ static int bq_fg_resume(struct device *dev)
 	return 0;
 }
 
-static int bq_fg_remove(struct i2c_client *client)
+static void bq_fg_remove(struct i2c_client *client)
 {
 	struct bq_fg_chip *bq = i2c_get_clientdata(client);
 
-	mutex_destroy(&bq->data_lock);
-	mutex_destroy(&bq->i2c_rw_lock);
-
+	cancel_delayed_work_sync(&bq->monitor_work);
 	sysfs_remove_group(&bq->dev->kobj, &fg_attr_group);
-
-	return 0;
+	device_init_wakeup(bq->dev, false);
+	if (g_bq27z561 == bq)
+		g_bq27z561 = NULL;
 }
 
 static void bq_fg_shutdown(struct i2c_client *client)

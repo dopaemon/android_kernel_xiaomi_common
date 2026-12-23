@@ -98,7 +98,7 @@ static int read_range_data_from_node(struct device_node *node,
 	per_tuple_length = sizeof(struct range_data) / sizeof(u32);
 	if (length % per_tuple_length) {
 		stepchg_err("%s: %s length (%d) should be multiple of %d\n",
-			    prop_str, length, per_tuple_length);
+			    __func__, prop_str, length, per_tuple_length);
 		return -EINVAL;
 	}
 	tuples = length / per_tuple_length;

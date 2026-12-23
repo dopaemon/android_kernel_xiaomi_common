@@ -1764,8 +1764,7 @@ static void bq2589x_dump_regs_workfunc(struct work_struct *work)
 	schedule_delayed_work(&bq->dump_regs_work, msecs_to_jiffies(300000));
 }
 
-static int bq2589x_charger_probe(struct i2c_client *client,
-				 const struct i2c_device_id *id)
+static int bq2589x_charger_probe(struct i2c_client *client)
 {
 	struct iio_dev *indio_dev;
 	struct bq2589x *bq;
@@ -1776,12 +1775,9 @@ static int bq2589x_charger_probe(struct i2c_client *client,
 	pr_err("%s probe_cnt = %d\n", __func__, ++probe_cnt);
 
 	indio_dev = devm_iio_device_alloc(&client->dev, sizeof(*bq));
-	bq = iio_priv(indio_dev);
-	if (!bq) {
-		dev_err(&client->dev, "%s: out of memory\n", __func__);
+	if (!indio_dev)
 		return -ENOMEM;
-	}
-
+	bq = iio_priv(indio_dev);
 	bq->indio_dev = indio_dev;
 	bq->dev = &client->dev;
 	bq->client = client;

@@ -543,7 +543,7 @@ static ssize_t current_state_show(struct device *dev,
 
 	if (adapter_dev != NULL && adapter_dev->ops != NULL &&
 	    adapter_dev->ops->get_current_state) {
-		adapter_dev->ops->get_current_state(adapter_dev);
+		(adapter_dev->ops->get_current_state)(adapter_dev);
 	}
 	class_err("%s: current_state is %d\n", __func__,
 		  adapter_dev->current_state);
@@ -714,7 +714,7 @@ void adapter_class_exit(void)
 
 int adapter_class_init(void)
 {
-	adapter_class = class_create(THIS_MODULE, "Charging_Adapter");
+	adapter_class = class_create("Charging_Adapter");
 	if (IS_ERR(adapter_class)) {
 		class_err(
 			"Unable to create Charging Adapter class; errno = %ld\n",
