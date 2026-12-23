@@ -546,6 +546,8 @@ static unsigned int uksm_sleep_jiffies;
 
 /* The real value for the uksmd next sleep */
 static unsigned int uksm_sleep_real;
+static unsigned int quiet_misses;
+static unsigned int uksm_settings_seq;
 
 /* Saved value for user input uksm_sleep_jiffies when it's enlarged */
 static unsigned int uksm_sleep_saved;
@@ -4665,6 +4667,7 @@ static noinline void uksm_do_scan(void)
 	unsigned long vpages, max_cpu_ratio;
 	unsigned long long start_time, end_time, scan_time;
 	unsigned int expected_jiffies;
+	unsigned long shared = uksm_pages_sharing;
 
 	might_sleep();
 
@@ -4867,11 +4870,25 @@ rm_slot:
 
 		if (expected_jiffies > uksm_sleep_real)
 			uksm_sleep_real = expected_jiffies;
-
-		/* We have a 60 second up bound for responsiveness. */
-		if (jiffies_to_msecs(uksm_sleep_real) > MSEC_PER_SEC * 60)
-			uksm_sleep_real = msecs_to_jiffies(1000);
 	}
+
+	/*
+	 * Back off only after consecutive unproductive quiet scans. Keep
+	 * sampling for new candidates and resume at once under pressure.
+	 * Leave the scan budget, explicit minimum sleep and other governors
+	 * alone.
+	 */
+	if (uksm_cpu_governor == UKSM_GOV_QUIET && shared == uksm_pages_sharing &&
+	    global_zone_page_state(NR_FREE_PAGES) > READ_ONCE(totalreserve_pages)) {
+		if (quiet_misses < 16)
+			quiet_misses++;
+		if (quiet_misses >= 4)
+			uksm_sleep_real = max_t(unsigned int, uksm_sleep_real,
+				msecs_to_jiffies(min(100U << (quiet_misses / 4), 1000U)));
+	} else {
+		quiet_misses = 0;
+	}
+	uksm_sleep_real = min_t(unsigned int, uksm_sleep_real, 60 * HZ);
 
 	return;
 }
@@ -4887,7 +4904,10 @@ static int uksm_scan_thread(void *nothing)
 	set_user_nice(current, 5);
 
 	while (!kthread_should_stop()) {
+		unsigned int seq;
+
 		mutex_lock(&uksm_thread_mutex);
+		seq = uksm_settings_seq;
 		if (ksmd_should_run())
 			uksm_do_scan();
 		mutex_unlock(&uksm_thread_mutex);
@@ -4895,7 +4915,9 @@ static int uksm_scan_thread(void *nothing)
 		try_to_freeze();
 
 		if (ksmd_should_run()) {
-			schedule_timeout_interruptible(uksm_sleep_real);
+			wait_event_freezable_timeout(uksm_thread_wait,
+				kthread_should_stop() || READ_ONCE(uksm_settings_seq) != seq,
+				uksm_sleep_real);
 			uksm_sleep_times++;
 		} else {
 			wait_event_freezable(uksm_thread_wait,
@@ -5098,6 +5120,14 @@ static int uksm_memory_callback(struct notifier_block *self,
 	static struct kobj_attribute _name##_attr = \
 		__ATTR(_name, 0644, _name##_show, _name##_store)
 
+static void uksm_settings_changed(void)
+{
+	lockdep_assert_held(&uksm_thread_mutex);
+	quiet_misses = 0;
+	WRITE_ONCE(uksm_settings_seq, uksm_settings_seq + 1);
+	wake_up_interruptible(&uksm_thread_wait);
+}
+
 static ssize_t max_cpu_percentage_show(struct kobject *kobj,
 				    struct kobj_attribute *attr, char *buf)
 {
@@ -5122,6 +5152,7 @@ static ssize_t max_cpu_percentage_store(struct kobject *kobj,
 
 	mutex_lock(&uksm_thread_mutex);
 	uksm_max_cpu_percentage = max_cpu_percentage;
+	uksm_settings_changed();
 	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
@@ -5148,6 +5179,7 @@ static ssize_t sleep_millisecs_store(struct kobject *kobj,
 	mutex_lock(&uksm_thread_mutex);
 	uksm_sleep_jiffies = msecs_to_jiffies(msecs);
 	uksm_sleep_saved = uksm_sleep_jiffies;
+	uksm_settings_changed();
 	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
@@ -5208,6 +5240,7 @@ static ssize_t cpu_governor_store(struct kobject *kobj,
 	WRITE_ONCE(uksm_cpu_governor, n);
 	init_performance_values();
 	uksm_calc_scan_pages();
+	uksm_settings_changed();
 	mutex_unlock(&uksm_thread_mutex);
 
 	return count;
@@ -5234,10 +5267,8 @@ static ssize_t run_store(struct kobject *kobj, struct kobj_attribute *attr,
 
 	mutex_lock(&uksm_thread_mutex);
 	WRITE_ONCE(uksm_run, flags);
+	uksm_settings_changed();
 	mutex_unlock(&uksm_thread_mutex);
-
-	if (flags & UKSM_RUN_MERGE)
-		wake_up_interruptible(&uksm_thread_wait);
 
 	return count;
 }
