@@ -11,6 +11,8 @@
  *  Always use brw_page, life becomes simpler. 12 May 1998 Eric Biederman
  */
 
+#include <linux/lru_cast.h>
+#include <linux/backing-dev.h>
 #include <linux/mm.h>
 #include <linux/kernel_stat.h>
 #include <linux/gfp.h>
@@ -56,8 +58,14 @@ static void __end_swap_bio_write(struct bio *bio)
 	folio_end_writeback(folio);
 }
 
+static inline u64 swap_bio_dev(struct bio *bio)
+{
+	return bio->bi_bdev->bd_disk->bdi->id;
+}
+
 static void end_swap_bio_write(struct bio *bio)
 {
+	lru_cast_evict_io_end(swap_bio_dev(bio), folio_nr_pages(bio_first_folio_all(bio)));
 	__end_swap_bio_write(bio);
 	bio_put(bio);
 }
@@ -230,6 +238,17 @@ static int __init kcompressd_sysctl_init(void)
 }
 late_initcall(kcompressd_sysctl_init);
 
+/* Time a zswap hit once, whether kswapd queued it or wrote it directly. */
+static bool swap_store_zswap(struct folio *folio)
+{
+	u64 t0 = lru_cast_evict_start();
+
+	if (!zswap_store(folio))
+		return false;
+	lru_cast_evict_cpu(t0, folio_nr_pages(folio));
+	return true;
+}
+
 /* Write @folio out as swap_writepage() would and drop the queue's reference. */
 static void kcompressd_swapout(struct folio *folio)
 {
@@ -241,7 +260,7 @@ static void kcompressd_swapout(struct folio *folio)
 		.for_reclaim = 1,
 	};
 
-	if (zswap_store(folio)) {
+	if (swap_store_zswap(folio)) {
 		folio_start_writeback(folio);
 		folio_unlock(folio);
 		folio_end_writeback(folio);
@@ -267,6 +286,14 @@ static bool kcompressd_store(struct folio *folio)
 	if (!current_is_kswapd() || (current->flags & PF_MEMALLOC_NOIO))
 		return false;
 
+#ifdef CONFIG_LRU_CAST
+	/* vm.kcompressd remains the system-wide maximum, including zero. */
+	if (lru_cast_enabled() || static_branch_unlikely(&kcompressd_force_key)) {
+		if (!kcompressd_active())
+			return false;
+		depth = min_t(unsigned int, depth, abs(READ_ONCE(lru_cast_kcompressd)));
+	}
+#endif
 	if (!depth || unlikely(!kcd))
 		return false;
 
@@ -400,7 +427,7 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 	 */
 	if (kcompressd_store(folio))
 		return 0;
-	if (zswap_store(folio)) {
+	if (swap_store_zswap(folio)) {
 		folio_start_writeback(folio);
 		folio_unlock(folio);
 		folio_end_writeback(folio);
@@ -538,13 +565,17 @@ static void swap_writepage_bdev_sync(struct page *page,
 	struct bio_vec bv;
 	struct bio bio;
 	struct folio *folio = page_folio(page);
+	unsigned long nr = folio_nr_pages(folio);
+	u64 t0 = lru_cast_evict_start();
 	bool written = false;
 
 	trace_android_rvh_swap_writepage_bdev_sync(sis->bdev,
 		swap_page_sector(&folio->page) + get_start_sect(sis->bdev),
 		&folio->page, &written);
-	if (written)
+	if (written) {
+		lru_cast_evict_cpu(t0, nr);
 		return;
+	}
 
 	bio_init(&bio, sis->bdev, &bv, 1,
 		 REQ_OP_WRITE | REQ_SWAP | wbc_to_write_flags(wbc));
@@ -559,6 +590,7 @@ static void swap_writepage_bdev_sync(struct page *page,
 
 	submit_bio_wait(&bio);
 	__end_swap_bio_write(&bio);
+	lru_cast_evict_cpu(t0, nr);
 }
 
 static void swap_writepage_bdev_async(struct page *page,
@@ -578,6 +610,7 @@ static void swap_writepage_bdev_async(struct page *page,
 	count_swpout_vm_event(folio);
 	folio_start_writeback(folio);
 	folio_unlock(folio);
+	lru_cast_evict_io_begin(swap_bio_dev(bio));
 	submit_bio(bio);
 }
 
@@ -759,14 +792,19 @@ void swap_readpage(struct page *page, bool synchronous, struct swap_iocb **plug)
 	}
 	delayacct_swapin_start();
 
+	lru_cast_wait_swap_read(folio->swap.val, folio_nr_pages(folio));
 	if (zswap_load(folio)) {
 		folio_mark_uptodate(folio);
 		folio_unlock(folio);
 	} else if (data_race(sis->flags & SWP_FS_OPS)) {
+		if (lru_cast_wait_swap_mine(folio->swap.val, folio_nr_pages(folio)))
+			lru_cast_wait_swap_queued(inode_to_bdi(file_inode(sis->swap_file))->id);
 		swap_readpage_fs(page, plug);
 	} else if (synchronous || (sis->flags & SWP_SYNCHRONOUS_IO)) {
 		swap_readpage_bdev_sync(folio, sis);
 	} else {
+		if (lru_cast_wait_swap_mine(folio->swap.val, folio_nr_pages(folio)))
+			lru_cast_wait_swap_queued(sis->bdev->bd_disk->bdi->id);
 		swap_readpage_bdev_async(folio, sis);
 	}
 

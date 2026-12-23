@@ -25,6 +25,7 @@
  * Copyright (C) 2020 Alibaba, Inc, Alex Shi
  */
 
+#include <linux/lru_cast.h>
 #include <linux/page_counter.h>
 #include <linux/memcontrol.h>
 #include <linux/cgroup.h>
@@ -5448,6 +5449,9 @@ struct mem_cgroup *mem_cgroup_get_from_ino(unsigned long ino)
 static int alloc_mem_cgroup_per_node_info(struct mem_cgroup *memcg, int node)
 {
 	struct mem_cgroup_per_node *pn;
+#ifdef CONFIG_LRU_CAST
+	struct lru_cast_vec *vec;
+#endif
 
 	pn = kmem_cache_alloc_node(memcg_pn_cachep, GFP_KERNEL | __GFP_ZERO,
 				   node);
@@ -5462,6 +5466,15 @@ static int alloc_mem_cgroup_per_node_info(struct mem_cgroup *memcg, int node)
 	}
 
 	lruvec_init(&pn->lruvec);
+#ifdef CONFIG_LRU_CAST
+	vec = kvzalloc_node(sizeof(*vec), GFP_KERNEL_ACCOUNT, node);
+	if (!vec) {
+		free_percpu(pn->lruvec_stats_percpu);
+		kfree(pn);
+		return 1;
+	}
+	lru_cast_init_lruvec(&pn->lruvec, vec);
+#endif
 	pn->memcg = memcg;
 
 	memcg->nodeinfo[node] = pn;
@@ -5475,6 +5488,10 @@ static void free_mem_cgroup_per_node_info(struct mem_cgroup *memcg, int node)
 	if (!pn)
 		return;
 
+#ifdef CONFIG_LRU_CAST
+	lru_cast_exit_lruvec(&pn->lruvec);
+	kvfree(pn->lruvec.lrugen.cast);
+#endif
 	free_percpu(pn->lruvec_stats_percpu);
 	kfree(pn);
 }

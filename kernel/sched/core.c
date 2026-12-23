@@ -4720,6 +4720,11 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
 #ifdef CONFIG_SCHED_POC_SELECTOR
 	p->poc_sync = POC_SYNC_INIT;
 #endif
+#ifdef CONFIG_LRU_CAST
+	p->rt.lru_cast_wait = 0;
+	p->rt.lru_cast_wait_where = 0;
+	p->rt.lru_cast_wait_swap = 0;
+#endif
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
 	p->se.cfs_rq			= NULL;
@@ -5628,6 +5633,7 @@ context_switch(struct rq *rq, struct task_struct *prev,
 		 */
 		switch_mm_irqs_off(prev->active_mm, next->mm, next);
 		lru_gen_use_mm(next->mm);
+		lru_cast_use_mm(next->mm);
 
 		if (!prev->mm) {                        // from kernel
 			/* will mmdrop_lazy_tlb() in finish_task_switch(). */
@@ -5923,6 +5929,7 @@ void scheduler_tick(void)
 	rq_lock(rq, &rf);
 
 	curr = rq->curr;
+	lru_cast_use_mm(curr->mm);
 	psi_account_irqtime(rq, curr, NULL);
 
 	update_rq_clock(rq);

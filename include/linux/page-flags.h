@@ -607,6 +607,12 @@ CLEARPAGEFLAG(SwapCache, swapcache, PF_NO_TAIL)
 PAGEFLAG_FALSE(SwapCache, swapcache)
 #endif
 
+#ifdef CONFIG_LRU_CAST
+/* Reuse a spare Android bit without shifting the zone or node fields. */
+#define PG_rekey PG_oem_reserved_4
+FOLIO_FLAG(rekey, FOLIO_PF_HEAD)
+#endif
+
 PAGEFLAG(Unevictable, unevictable, PF_HEAD)
 	__CLEARPAGEFLAG(Unevictable, unevictable, PF_HEAD)
 	TESTCLEARFLAG(Unevictable, unevictable, PF_HEAD)

@@ -15,6 +15,7 @@
  *          (lots of bits borrowed from Ingo Molnar & Andrew Morton)
  */
 
+#include <linux/lru_cast.h>
 #include <linux/stddef.h>
 #include <linux/mm.h>
 #include <linux/highmem.h>
@@ -101,6 +102,23 @@ typedef int __bitwise fpi_t;
  *       reporting).
  */
 #define FPI_TO_TAIL		((__force fpi_t)BIT(1))
+
+#ifdef CONFIG_LRU_CAST
+/* CAST: @page's state word (mm/lru_cast/core/store.c) pulled in, to be written */
+static inline void lru_cast_prefetch_word(struct page *page)
+{
+	if (lru_cast_enabled()) {
+		u32 *states = READ_ONCE(lru_cast_states);
+
+		if (states)
+			prefetchw(states + page_to_pfn(page));
+	}
+}
+#else
+static inline void lru_cast_prefetch_word(struct page *page)
+{
+}
+#endif
 
 /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
 static DEFINE_MUTEX(pcp_batch_high_lock);
@@ -1328,6 +1346,7 @@ static __always_inline bool free_pages_prepare(struct page *page,
 			return false;
 	}
 
+	lru_cast_reset(page, order);	/* before the flags go: it reads one */
 	page_cpupid_reset_last(page);
 	page->flags &= ~PAGE_FLAGS_CHECK_AT_PREP;
 	trace_android_vh_mm_free_page(page);
@@ -1713,6 +1732,7 @@ inline void post_alloc_hook(struct page *page, unsigned int order,
 	bool init = !want_init_on_free() && want_init_on_alloc(gfp_flags) &&
 			!should_skip_init(gfp_flags);
 
+	lru_cast_prefetch_word(page);	/* not from a list above: asked for before it is cleared */
 	trace_android_vh_post_alloc_hook(page, order, &init);
 	zero_tags = init && (gfp_flags & __GFP_ZEROTAGS);
 
@@ -3104,6 +3124,13 @@ get_list:
 		page = list_first_entry(list, struct page, pcp_list);
 		list_del(&page->pcp_list);
 		pcp->count -= 1 << order;
+		/*
+		 * CAST: the page this CPU takes next, its state word asked
+		 * for now: written as the page enters the LRU, it is there
+		 * by then, a page fault from now and not a page's clearing.
+		 */
+		if (!list_empty(list))
+			lru_cast_prefetch_word(list_first_entry(list, struct page, pcp_list));
 	} while (check_new_pages(page, order));
 
 	return page;

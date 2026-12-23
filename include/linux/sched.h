@@ -652,8 +652,18 @@ struct sched_rt_entity {
 	struct rt_rq			*my_q;
 #endif
 
+#ifdef CONFIG_LRU_CAST
+	/* Per-task fault timing, independent of scheduling class. */
+	_ANDROID_KABI_REPLACE(_ANDROID_KABI_RESERVE(1); _ANDROID_KABI_RESERVE(2),
+			      struct {
+				u8 lru_cast_wait;
+				u16 lru_cast_wait_where;
+				unsigned long lru_cast_wait_swap;
+			      });
+#else
 	ANDROID_KABI_RESERVE(1);
 	ANDROID_KABI_RESERVE(2);
+#endif
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
 } __randomize_layout;

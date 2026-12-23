@@ -470,8 +470,14 @@ struct lru_gen_folio {
 	struct hlist_nulls_node list;
 #endif
 
+#ifdef CONFIG_LRU_CAST
+	/* CAST metadata is external to preserve the Android lruvec layout. */
+	ANDROID_KABI_USE(1, struct lru_cast_vec *cast);
+	ANDROID_KABI_USE(2, bool cast_on);
+#else
 	ANDROID_KABI_RESERVE(1);
 	ANDROID_KABI_RESERVE(2);
+#endif
 };
 
 enum {

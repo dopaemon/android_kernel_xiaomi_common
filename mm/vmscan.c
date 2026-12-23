@@ -711,6 +711,21 @@ unsigned long zone_reclaimable_pages(struct zone *zone)
 
 	nr = zone_page_state_snapshot(zone, NR_ZONE_INACTIVE_FILE) +
 		zone_page_state_snapshot(zone, NR_ZONE_ACTIVE_FILE);
+	/*
+	 * CAST: file under the clean-file floor is not reclaimable, no
+	 * global reclaim takes it; counted in, should_reclaim_retry() would
+	 * keep retrying a node with nothing left it may take. The floor is
+	 * node-wide; each zone is charged its share by the file it holds.
+	 */
+	if (lru_cast_enabled() && nr) {
+		struct pglist_data *pgdat = zone->zone_pgdat;
+		unsigned long node_file = node_page_state(pgdat, NR_ACTIVE_FILE) +
+					  node_page_state(pgdat, NR_INACTIVE_FILE);
+		unsigned long floor = lru_cast_floor_file_pages(pgdat);
+
+		if (floor && node_file)
+			nr -= min(nr, mult_frac(nr, min(floor, node_file), node_file));
+	}
 	if (can_reclaim_anon_pages(NULL, zone_to_nid(zone), NULL))
 		nr += zone_page_state_snapshot(zone, NR_ZONE_INACTIVE_ANON) +
 			zone_page_state_snapshot(zone, NR_ZONE_ACTIVE_ANON);
@@ -1672,6 +1687,39 @@ static enum folio_references folio_check_references(struct folio *folio,
 	}
 #endif
 
+	/*
+	 * CAST: the folio goes if its key still puts it at or below the
+	 * bucket reclaim takes from; above, it goes back to M under its key.
+	 * The key is all there is to ask: a read reaches it by whatever way
+	 * it was seen -- a read(), a fault, the walker's young bits, or a
+	 * young pte found now, a read the folio had not been credited with
+	 * and counted here -- and the folio's place in the ring may be older
+	 * than its last read. Executable file text in use stays whatever its
+	 * key, from the first use seen, as legacy reclaim keeps it: it is
+	 * small, and a program's code evicted is one stalled. Its read is
+	 * counted as the most a word holds (lru_cast_access_kept()), which
+	 * puts it at the top of the ring.
+	 *
+	 * The first young pte after the folio came in may be no more than the
+	 * fault that brought it -- counted already as its entry -- or that and
+	 * more: the bit cannot tell. As legacy does with a folio referenced
+	 * once, it is given another round instead (the mark cleared, it goes
+	 * round its bucket once, behind its equals), and the next young pte is
+	 * counted.
+	 */
+	if (lru_cast_enabled() && lru_cast_folio_on(folio)) {
+		if (referenced_ptes) {
+			if ((vm_flags & VM_EXEC) && folio_is_file_lru(folio)) {
+				lru_cast_access_kept(folio);
+				return FOLIOREF_ACTIVATE;
+			}
+			if (referenced_folio)
+				return FOLIOREF_ACTIVATE;
+			lru_cast_access_young(folio);
+		}
+		return lru_cast_still_victim(folio) ? FOLIOREF_RECLAIM : FOLIOREF_ACTIVATE;
+	}
+
 	if (referenced_ptes) {
 		/*
 		 * All mapped folios start out with page table
@@ -2572,6 +2620,53 @@ move:
 	return nr_taken;
 }
 
+#ifdef CONFIG_LRU_CAST
+/*
+ * CAST's victims (mm/lru_cast/reclaim.c): the inactive list is the
+ * newcomers' FIFO window W, the active part M a ring of buckets by key.
+ * CAST picks; the accounting stays here.
+ */
+static unsigned long lru_cast_isolate_folios(unsigned long nr_to_scan,
+		struct lruvec *lruvec, struct list_head *dst,
+		unsigned long *nr_scanned, struct scan_control *sc, int type)
+{
+	enum lru_list lru_w = type ? LRU_INACTIVE_FILE : LRU_INACTIVE_ANON;
+	enum lru_list lru_m = lru_w + LRU_ACTIVE;
+	struct lru_cast_scan s = {
+		.type = type,
+		.reclaim_idx = sc->reclaim_idx,
+		.may_unmap = sc->may_unmap,
+		.nr_to_scan = nr_to_scan,
+		.nr_w = lruvec_lru_size(lruvec, lru_w, MAX_NR_ZONES),
+		.nr_m = lruvec_lru_size(lruvec, lru_m, MAX_NR_ZONES),
+	};
+	unsigned long skipped = 0;
+	int zid;
+
+	lru_cast_isolate(lruvec, &s, dst);
+
+	for (zid = 0; zid < MAX_NR_ZONES; zid++) {
+		if (!s.skipped[zid])
+			continue;
+		__count_zid_vm_events(PGSCAN_SKIP, zid, s.skipped[zid]);
+		skipped += s.skipped[zid];
+	}
+	*nr_scanned = s.nr_scanned;
+	trace_mm_vmscan_lru_isolate(sc->reclaim_idx, sc->order, nr_to_scan,
+				    s.nr_scanned, skipped, s.nr_taken, lru_w);
+	update_lru_sizes(lruvec, lru_w, s.taken_w);
+	update_lru_sizes(lruvec, lru_m, s.taken_m);
+	return s.nr_taken;
+}
+#else
+static unsigned long lru_cast_isolate_folios(unsigned long nr_to_scan,
+		struct lruvec *lruvec, struct list_head *dst,
+		unsigned long *nr_scanned, struct scan_control *sc, int type)
+{
+	return 0;
+}
+#endif /* CONFIG_LRU_CAST */
+
 /**
  * folio_isolate_lru() - Try to isolate a folio from its LRU list.
  * @folio: Folio to isolate from its LRU list.
@@ -2622,9 +2717,10 @@ EXPORT_SYMBOL_GPL(folio_isolate_lru);
  * the LRU list will go small and be scanned faster than necessary, leading to
  * unnecessary swapping, thrashing and OOM.
  */
-static int too_many_isolated(struct pglist_data *pgdat, int file,
+static int too_many_isolated(struct lruvec *lruvec, int file,
 		struct scan_control *sc)
 {
+	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	unsigned long inactive, isolated;
 	bool too_many;
 
@@ -2641,6 +2737,12 @@ static int too_many_isolated(struct pglist_data *pgdat, int file,
 		inactive = node_page_state(pgdat, NR_INACTIVE_ANON);
 		isolated = node_page_state(pgdat, NR_ISOLATED_ANON);
 	}
+	/* CAST weighs the pages in flight by how many will come back (lru_cast.h) */
+	if (lru_cast_on(lruvec)) {
+		too_many = lru_cast_too_many_isolated(pgdat, file, isolated,
+						      gfp_has_io_fs(sc->gfp_mask));
+		goto out;
+	}
 
 	/*
 	 * GFP_NOIO/GFP_NOFS callers are allowed to isolate more pages, so they
@@ -2651,7 +2753,7 @@ static int too_many_isolated(struct pglist_data *pgdat, int file,
 		inactive >>= 3;
 
 	too_many = isolated > inactive;
-
+out:
 	/* Wake up tasks throttled due to too_many_isolated. */
 	if (!too_many)
 		wake_throttle_isolated(pgdat);
@@ -2770,7 +2872,7 @@ unsigned long shrink_inactive_list(unsigned long nr_to_scan,
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	bool stalled = false;
 
-	while (unlikely(too_many_isolated(pgdat, file, sc))) {
+	while (unlikely(too_many_isolated(lruvec, file, sc))) {
 		if (stalled)
 			return 0;
 
@@ -2785,10 +2887,18 @@ unsigned long shrink_inactive_list(unsigned long nr_to_scan,
 
 	lru_add_drain();
 
+	/* reclaim at work: the walker is to tell of what it is about to weigh */
+	if (lru_cast_on(lruvec))
+		lru_cast_walk_ask();
+
 	spin_lock_irq(&lruvec->lru_lock);
 
-	nr_taken = isolate_lru_folios(nr_to_scan, lruvec, &folio_list,
-				     &nr_scanned, sc, lru);
+	if (lru_cast_on(lruvec))
+		nr_taken = lru_cast_isolate_folios(nr_to_scan, lruvec, &folio_list,
+						    &nr_scanned, sc, file);
+	else
+		nr_taken = isolate_lru_folios(nr_to_scan, lruvec, &folio_list,
+					      &nr_scanned, sc, lru);
 
 	__mod_node_page_state(pgdat, NR_ISOLATED_ANON + file, nr_taken);
 	item = PGSCAN_KSWAPD + reclaimer_offset();
@@ -3075,6 +3185,11 @@ EXPORT_SYMBOL_GPL(reclaim_pages);
 static unsigned long shrink_list(enum lru_list lru, unsigned long nr_to_scan,
 				 struct lruvec *lruvec, struct scan_control *sc)
 {
+	/* CAST: either list's share of the scan picks from both parts */
+	if (lru_cast_on(lruvec))
+		return shrink_inactive_list(nr_to_scan, lruvec, sc,
+					    is_file_lru(lru) ? LRU_INACTIVE_FILE : LRU_INACTIVE_ANON);
+
 	if (is_active_lru(lru)) {
 		if (sc->may_deactivate & (1 << is_file_lru(lru)))
 			shrink_active_list(nr_to_scan, lruvec, sc, lru);
@@ -3149,16 +3264,29 @@ enum scan_balance {
 	SCAN_FILE,
 };
 
+/*
+ * The global static key changes before lru_gen_change_state() has moved
+ * every cgroup. Direct reclaim against memory.max must scan the lists
+ * owned by this particular lruvec, even while another one is converting.
+ */
+static bool reclaim_uses_lru_gen(struct lruvec *lruvec)
+{
+#ifdef CONFIG_LRU_GEN
+	return READ_ONCE(lruvec->lrugen.enabled);
+#else
+	return false;
+#endif
+}
+
 static void prepare_scan_count(pg_data_t *pgdat, struct scan_control *sc)
 {
 	unsigned long file;
 	struct lruvec *target_lruvec;
 	bool bypass = false;
 
-	if (lru_gen_enabled())
-		return;
-
 	target_lruvec = mem_cgroup_lruvec(sc->target_mem_cgroup, pgdat);
+	if (reclaim_uses_lru_gen(target_lruvec))
+		return;
 
 	/*
 	 * Flush the memory cgroup stats, so that we read accurate per-memcg
@@ -3304,6 +3432,42 @@ static void get_scan_count(struct lruvec *lruvec, struct scan_control *sc,
 	if (cgroup_reclaim(sc) && !swappiness) {
 		scan_balance = SCAN_FILE;
 		goto out;
+	}
+
+
+	/*
+	 * CAST presses both types toward anon's share of memory, the share
+	 * that loses least by the types' measured miss-ratio curves and what
+	 * their refaults cost, with a swappiness of its own, held within
+	 * 1..199 (mm/lru_cast/balance.c). File under the clean-file floor is
+	 * not on offer.
+	 */
+	if (lru_cast_on(lruvec)) {
+		u64 weight[ANON_AND_FILE];
+
+		switch (lru_cast_pick(lruvec, swappiness, sc->priority,
+				       !sc->anon_below_min || sc->clean_below_min,
+				       !sc->clean_below_min, weight)) {
+		case LRU_CAST_ANON:
+			scan_balance = SCAN_ANON;
+			goto out;
+		case LRU_CAST_FILE:
+			scan_balance = SCAN_FILE;
+			goto out;
+		case LRU_CAST_EQUAL:
+			scan_balance = SCAN_EQUAL;
+			goto out;
+		case LRU_CAST_BOTH:
+			fraction[0] = weight[LRU_CAST_ANON];
+			fraction[1] = weight[LRU_CAST_FILE];
+			denominator = MAX_SWAPPINESS;
+			scan_balance = SCAN_FRACT;
+			goto out;
+		default:
+			for_each_evictable_lru(lru)
+				nr[lru] = 0;
+			return;
+		}
 	}
 
 	/*
@@ -3491,7 +3655,8 @@ out:
 		 * Don't reclaim anon/file pages when the amount is
 		 * below the watermark of the same type.
 		 */
-		if (file ? sc->clean_below_min : sc->anon_below_min)
+		if (file ? sc->clean_below_min :
+		    (sc->anon_below_min && !sc->clean_below_min))
 			scan = 0;
 
 		nr[lru] = scan;
@@ -3530,7 +3695,12 @@ static void prepare_workingset_protection(pg_data_t *pgdat, struct scan_control 
 	unsigned long node_mem_total;
 	struct sysinfo i;
 
-	if (!(sysctl_workingset_protection)) {
+	/*
+	 * Node-wide floors must not prevent a cgroup from reclaiming its
+	 * own pages. A small memory.max may be below both thresholds on
+	 * an otherwise idle device. Respect memory.min/low separately.
+	 */
+	if (!sysctl_workingset_protection || cgroup_reclaim(sc)) {
 		sc->anon_below_min = 0;
 		sc->clean_below_low = 0;
 		sc->clean_below_min = 0;
@@ -3605,7 +3775,8 @@ static void prepare_workingset_protection(pg_data_t *pgdat, struct scan_control 
 
 #ifdef CONFIG_LRU_GEN
 
-#ifdef CONFIG_LRU_GEN_ENABLED
+/* with CAST, CAST comes on at boot: MGLRU only without it (init_lru_gen()) */
+#if defined(CONFIG_LRU_GEN_ENABLED) && !defined(CONFIG_LRU_CAST)
 DEFINE_STATIC_KEY_ARRAY_TRUE(lru_gen_caps, NR_LRU_GEN_CAPS);
 #define get_cap(cap)	static_branch_likely(&lru_gen_caps[cap])
 #else
@@ -6190,12 +6361,15 @@ static bool drain_evictable(struct lruvec *lruvec)
 	return true;
 }
 
-static void lru_gen_change_state(bool enabled)
+static int lru_gen_change_state(bool enabled)
 {
 	static DEFINE_MUTEX(state_mutex);
 
 	struct mem_cgroup *memcg;
+	int err = 0;
 
+	/* CAST, on the same lists, is never on with it (mm/lru_cast/control.c) */
+	lru_cast_switch_begin();
 	cgroup_lock();
 	cpus_read_lock();
 	get_online_mems();
@@ -6203,6 +6377,11 @@ static void lru_gen_change_state(bool enabled)
 
 	if (enabled == lru_gen_enabled())
 		goto unlock;
+
+	if (enabled && lru_cast_is_enabled()) {
+		err = -EBUSY;
+		goto unlock;
+	}
 
 	if (enabled)
 		static_branch_enable_cpuslocked(&lru_gen_caps[LRU_GEN_CORE]);
@@ -6221,7 +6400,7 @@ static void lru_gen_change_state(bool enabled)
 			VM_WARN_ON_ONCE(!seq_is_valid(lruvec));
 			VM_WARN_ON_ONCE(!state_is_valid(lruvec));
 
-			lruvec->lrugen.enabled = enabled;
+			WRITE_ONCE(lruvec->lrugen.enabled, enabled);
 
 			while (!(enabled ? fill_evictable(lruvec) : drain_evictable(lruvec))) {
 				spin_unlock_irq(&lruvec->lru_lock);
@@ -6239,6 +6418,8 @@ unlock:
 	put_online_mems();
 	cpus_read_unlock();
 	cgroup_unlock();
+	lru_cast_switch_end();
+	return err;
 }
 
 /******************************************************************************
@@ -6299,9 +6480,12 @@ static ssize_t enabled_store(struct kobject *kobj, struct kobj_attribute *attr,
 	for (i = 0; i < NR_LRU_GEN_CAPS; i++) {
 		bool enabled = caps & BIT(i);
 
-		if (i == LRU_GEN_CORE)
-			lru_gen_change_state(enabled);
-		else if (enabled)
+		if (i == LRU_GEN_CORE) {
+			int err = lru_gen_change_state(enabled);
+
+			if (err)
+				return err;
+		} else if (enabled)
 			static_branch_enable(&lru_gen_caps[i]);
 		else
 			static_branch_disable(&lru_gen_caps[i]);
@@ -6757,6 +6941,16 @@ static int __init init_lru_gen(void)
 	debugfs_create_file("lru_gen", 0644, NULL, NULL, &lru_gen_rw_fops);
 	debugfs_create_file("lru_gen_full", 0444, NULL, NULL, &lru_gen_ro_fops);
 
+	/* CAST off (lru_cast=0): MGLRU comes on if it would have without CAST */
+	if (IS_ENABLED(CONFIG_LRU_GEN_ENABLED) && IS_ENABLED(CONFIG_LRU_CAST) &&
+	    !lru_gen_change_state(true)) {
+		int i;
+
+		for (i = 0; i < NR_LRU_GEN_CAPS; i++)
+			if (i != LRU_GEN_CORE)
+				static_branch_enable(&lru_gen_caps[i]);
+	}
+
 	return 0;
 };
 late_initcall(init_lru_gen);
@@ -6791,7 +6985,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
 	bool shrink_bypass = false;
 	unsigned int orig_may_deactivate = sc->may_deactivate;
 
-	if (lru_gen_enabled() && !root_reclaim(sc)) {
+	if (!root_reclaim(sc) && reclaim_uses_lru_gen(lruvec)) {
 		lru_gen_shrink_lruvec(lruvec, sc);
 		return;
 	}
@@ -6828,8 +7022,10 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
 	if (nr_reclaimed >= nr_to_reclaim)
 		goto out;
 
+	/* CAST reclaims active anon directly even with no inactive window. */
 	while (nr[LRU_INACTIVE_ANON] || nr[LRU_ACTIVE_FILE] ||
-					nr[LRU_INACTIVE_FILE]) {
+	       nr[LRU_INACTIVE_FILE] ||
+	       (lru_cast_on(lruvec) && nr[LRU_ACTIVE_ANON])) {
 		unsigned long nr_anon, nr_file, percentage;
 		unsigned long nr_scanned;
 
@@ -6908,9 +7104,10 @@ out:
 
 	/*
 	 * Even if we did not try to evict anon pages at all, we want to
-	 * rebalance the anon lru active/inactive ratio.
+	 * rebalance the anon lru active/inactive ratio. CAST has no
+	 * active list to age.
 	 */
-	if (can_age_anon_pages(lruvec_pgdat(lruvec), sc) &&
+	if (!lru_cast_on(lruvec) && can_age_anon_pages(lruvec_pgdat(lruvec), sc) &&
 	    inactive_is_low(lruvec, LRU_INACTIVE_ANON))
 		shrink_active_list(SWAP_CLUSTER_MAX, lruvec,
 				   sc, LRU_ACTIVE_ANON);
@@ -7103,6 +7300,9 @@ again:
 	prepare_scan_count(pgdat, sc);
 
 	prepare_workingset_protection(pgdat, sc);
+	if (lru_cast_enabled() && !(cgroup_reclaim(sc) && !sc->proactive) &&
+	    lru_cast_floor_holds(pgdat))
+		sc->clean_below_min = true;
 
 	shrink_node_memcgs(pgdat, sc);
 
@@ -7811,6 +8011,10 @@ static void kswapd_age_node(struct pglist_data *pgdat, struct scan_control *sc)
 		lru_gen_age_node(pgdat, sc);
 		return;
 	}
+
+	/* CAST has no active list to age: its order is the key */
+	if (lru_cast_enabled())
+		return;
 
 	if (!can_age_anon_pages(pgdat, sc))
 		return;

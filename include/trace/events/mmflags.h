@@ -104,6 +104,12 @@
 
 #define DEF_PAGEFLAG_NAME(_name) { 1UL <<  PG_##_name, __stringify(_name) }
 
+#ifdef CONFIG_LRU_CAST
+#define IF_HAVE_PG_CAST IF_HAVE_PG_OEM_RESERVED(rekey)
+#else
+#define IF_HAVE_PG_CAST IF_HAVE_PG_OEM_RESERVED(oem_reserved_4)
+#endif
+
 #define __def_pageflag_names						\
 	DEF_PAGEFLAG_NAME(locked),					\
 	DEF_PAGEFLAG_NAME(waiters),					\
@@ -136,7 +142,7 @@ IF_HAVE_PG_ARCH_X(arch_3)						\
 IF_HAVE_PG_OEM_RESERVED(oem_reserved_1)					\
 IF_HAVE_PG_OEM_RESERVED(oem_reserved_2)					\
 IF_HAVE_PG_OEM_RESERVED(oem_reserved_3)					\
-IF_HAVE_PG_OEM_RESERVED(oem_reserved_4)					\
+IF_HAVE_PG_CAST								\
 IF_HAVE_PG_OEM_RESERVED(oem_reserved_5)
 
 #define show_page_flags(flags)						\

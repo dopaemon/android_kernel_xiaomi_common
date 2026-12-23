@@ -2,6 +2,7 @@
 #ifndef LINUX_MM_INLINE_H
 #define LINUX_MM_INLINE_H
 
+#include <linux/lru_cast.h>
 #include <linux/atomic.h>
 #include <linux/huge_mm.h>
 #include <linux/swap.h>
@@ -104,7 +105,8 @@ static __always_inline enum lru_list folio_lru_list(struct folio *folio)
 
 #ifdef CONFIG_LRU_GEN
 
-#ifdef CONFIG_LRU_GEN_ENABLED
+/* as mm/vmscan.c's lru_gen_caps */
+#if defined(CONFIG_LRU_GEN_ENABLED) && !defined(CONFIG_LRU_CAST)
 static inline bool lru_gen_enabled(void)
 {
 	DECLARE_STATIC_KEY_TRUE(lru_gen_caps[NR_LRU_GEN_CAPS]);
@@ -373,6 +375,10 @@ void lruvec_add_folio(struct lruvec *lruvec, struct folio *folio)
 
 	if (lru_gen_add_folio(lruvec, folio, false))
 		return;
+	if (lru_cast_add_folio(lruvec, folio, false))
+		return;
+	if (lru_cast_on(lruvec))
+		lru = folio_lru_list(folio);
 
 	trace_android_vh_add_page_to_lrulist(folio, false, lru);
 	update_lru_size(lruvec, lru, folio_zonenum(folio),
@@ -393,6 +399,10 @@ void lruvec_add_folio_tail(struct lruvec *lruvec, struct folio *folio)
 
 	if (lru_gen_add_folio(lruvec, folio, true))
 		return;
+	if (lru_cast_add_folio(lruvec, folio, true))
+		return;
+	if (lru_cast_on(lruvec))
+		lru = folio_lru_list(folio);
 
 	trace_android_vh_add_page_to_lrulist(folio, false, lru);
 	update_lru_size(lruvec, lru, folio_zonenum(folio),
