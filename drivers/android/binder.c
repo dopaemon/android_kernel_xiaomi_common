@@ -6327,6 +6327,13 @@ static int binder_mmap(struct file *filp, struct vm_area_struct *vma)
 	return binder_alloc_mmap_handler(&proc->alloc, vma);
 }
 
+struct binder_async_usage **binder_async_cache(struct binder_alloc *alloc)
+{
+	struct binder_proc *proc = container_of(alloc, struct binder_proc, alloc);
+
+	return &proc_wrapper(proc)->async_usage;
+}
+
 static int binder_open(struct inode *nodp, struct file *filp)
 {
 	struct binder_proc_wrap *proc_wrap;

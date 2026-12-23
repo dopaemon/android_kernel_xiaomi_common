@@ -24,7 +24,7 @@
 #include <linux/highmem.h>
 #include <linux/sizes.h>
 #include <linux/hash.h>
-#include "binder_internal.h"
+#include "binder_alloc.h"
 #include "binder_trace.h"
 #include <trace/hooks/binder.h>
 
@@ -403,11 +403,6 @@ struct binder_async_usage {
 	struct binder_sender_usage senders[1 << BINDER_ASYNC_BITS];
 };
 
-static struct binder_proc_wrap *alloc_wrapper(struct binder_alloc *alloc)
-{
-	return proc_wrapper(container_of(alloc, struct binder_proc, alloc));
-}
-
 static struct binder_sender_usage *binder_sender(struct binder_async_usage *usage,
 						  pid_t pid)
 {
@@ -434,20 +429,20 @@ static struct binder_sender_usage *binder_sender(struct binder_async_usage *usag
 static void binder_async_free_locked(struct binder_alloc *alloc,
 				     struct binder_buffer *buffer, size_t size)
 {
-	struct binder_proc_wrap *wrap = alloc_wrapper(alloc);
+	struct binder_async_usage **cache = binder_async_cache(alloc);
 	struct binder_sender_usage *sender;
 
-	if (!wrap->async_usage)
+	if (!*cache)
 		return;
 
 	/* Hysteresis avoids a new walk for each free/allocate pair. */
 	if (alloc->free_async_space >= alloc->buffer_size / 4) {
-		kfree(wrap->async_usage);
-		wrap->async_usage = NULL;
+		kfree(*cache);
+		*cache = NULL;
 		return;
 	}
 
-	sender = binder_sender(wrap->async_usage, buffer->pid);
+	sender = binder_sender(*cache, buffer->pid);
 	if (sender) {
 		sender->count--;
 		sender->bytes -= size;
@@ -456,8 +451,8 @@ static void binder_async_free_locked(struct binder_alloc *alloc,
 
 static bool debug_low_async_space_locked(struct binder_alloc *alloc, size_t size)
 {
-	struct binder_proc_wrap *wrap = alloc_wrapper(alloc);
-	struct binder_async_usage *usage = wrap->async_usage;
+	struct binder_async_usage **cache = binder_async_cache(alloc);
+	struct binder_async_usage *usage = *cache;
 	struct binder_sender_usage *sender = NULL;
 	size_t total_alloc_size = 0;
 	int pid = current->tgid;
@@ -519,7 +514,7 @@ static bool debug_low_async_space_locked(struct binder_alloc *alloc, size_t size
 			}
 		}
 		if (snapshot)
-			wrap->async_usage = snapshot;
+			*cache = snapshot;
 	}
 
 	/*
@@ -1058,7 +1053,7 @@ void binder_alloc_deferred_release(struct binder_alloc *alloc)
 		}
 	}
 	spin_unlock(&alloc->lock);
-	kfree(alloc_wrapper(alloc)->async_usage);
+	kfree(*binder_async_cache(alloc));
 	kvfree(alloc->pages);
 	if (alloc->mm)
 		mmdrop(alloc->mm);

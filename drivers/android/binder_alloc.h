@@ -125,6 +125,7 @@ struct binder_buffer *binder_alloc_new_buf(struct binder_alloc *alloc,
 					   size_t offsets_size,
 					   size_t extra_buffers_size,
 					   int is_async);
+struct binder_async_usage **binder_async_cache(struct binder_alloc *alloc);
 void binder_alloc_init(struct binder_alloc *alloc);
 int binder_alloc_shrinker_init(void);
 void binder_alloc_shrinker_exit(void);
