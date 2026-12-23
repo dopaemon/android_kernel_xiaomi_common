@@ -97,71 +97,56 @@ static int xm_charger_smart_batt_vote_callback(struct votable *votable,
 	return ret;
 }
 
+static void xm_charger_release_votes(void *data)
+{
+	struct xm_charger *charger = data;
+
+	destroy_votable(charger->smart_batt_votable);
+	destroy_votable(charger->input_suspend_votable);
+	destroy_votable(charger->awake_votable);
+	destroy_votable(charger->usb_icl_votable);
+	destroy_votable(charger->fv_votable);
+	destroy_votable(charger->fcc_votable);
+}
+
 int xm_charger_create_votable(struct xm_charger *charger)
 {
-	int rc = 0;
+	struct votable *v;
+	int rc;
 
-	charger_err("%s: Start\n", __func__);
+	rc = devm_add_action_or_reset(charger->dev, xm_charger_release_votes, charger);
+	if (rc)
+		return rc;
 
-	charger->fcc_votable = create_votable(
-		"FCC", VOTE_MIN, xm_charger_fcc_vote_callback, charger);
-	if (IS_ERR(charger->fcc_votable)) {
-		rc = PTR_ERR(charger->fcc_votable);
-		charger->fcc_votable = NULL;
-		destroy_votable(charger->fcc_votable);
-		charger_err("%s: failed to create voter FCC\n", __func__);
-	}
+	v = create_votable("FCC", VOTE_MIN, xm_charger_fcc_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->fcc_votable = v;
 
-	charger->fv_votable = create_votable(
-		"FV", VOTE_MIN, xm_charger_fv_vote_callback, charger);
-	if (IS_ERR(charger->fv_votable)) {
-		rc = PTR_ERR(charger->fv_votable);
-		charger->fv_votable = NULL;
-		destroy_votable(charger->fv_votable);
-		charger_err("%s: failed to create voter FV\n", __func__);
-	}
+	v = create_votable("FV", VOTE_MIN, xm_charger_fv_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->fv_votable = v;
 
-	charger->usb_icl_votable = create_votable(
-		"ICL", VOTE_MIN, xm_charger_icl_vote_callback, charger);
-	if (IS_ERR(charger->usb_icl_votable)) {
-		rc = PTR_ERR(charger->usb_icl_votable);
-		charger->usb_icl_votable = NULL;
-		destroy_votable(charger->usb_icl_votable);
-		charger_err("%s: failed to create voter ICL\n", __func__);
-	}
+	v = create_votable("ICL", VOTE_MIN, xm_charger_icl_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->usb_icl_votable = v;
 
-	charger->awake_votable = create_votable(
-		"AWAKE", VOTE_SET_ANY, xm_charger_awake_vote_callback, charger);
-	if (IS_ERR(charger->awake_votable)) {
-		rc = PTR_ERR(charger->awake_votable);
-		charger->awake_votable = NULL;
-		destroy_votable(charger->awake_votable);
-		charger_err("%s: failed to create voter AWAKE\n", __func__);
-	}
+	v = create_votable("AWAKE", VOTE_SET_ANY, xm_charger_awake_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->awake_votable = v;
 
-	charger->input_suspend_votable =
-		create_votable("INPUT_SUSPEND", VOTE_SET_ANY,
-			       xm_charger_input_suspend_vote_callback, charger);
-	if (IS_ERR(charger->input_suspend_votable)) {
-		rc = PTR_ERR(charger->input_suspend_votable);
-		charger->input_suspend_votable = NULL;
-		destroy_votable(charger->input_suspend_votable);
-		charger_err("%s: failed to create voter INPUT_SUSPEND\n",
-			    __func__);
-	}
+	v = create_votable("INPUT_SUSPEND", VOTE_SET_ANY,
+			   xm_charger_input_suspend_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->input_suspend_votable = v;
 
-	charger->smart_batt_votable =
-		create_votable("SMART_BATT", VOTE_MIN,
-			       xm_charger_smart_batt_vote_callback, charger);
-	if (IS_ERR(charger->smart_batt_votable)) {
-		rc = PTR_ERR(charger->smart_batt_votable);
-		charger->smart_batt_votable = NULL;
-		destroy_votable(charger->smart_batt_votable);
-		charger_err("%s: failed to create voter SMART_BATT\n",
-			    __func__);
-	}
-
-	charger_err("%s: End\n", __func__);
-
-	return rc;
+	v = create_votable("SMART_BATT", VOTE_MIN, xm_charger_smart_batt_vote_callback, charger);
+	if (IS_ERR(v))
+		return PTR_ERR(v);
+	charger->smart_batt_votable = v;
+	return 0;
 }

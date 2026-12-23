@@ -29,24 +29,12 @@ static int log_level = 2;
 
 static bool is_batt_available(struct step_chg_info *chip)
 {
-	if (!chip->batt_psy)
-		chip->batt_psy = power_supply_get_by_name("battery");
-
-	if (!chip->batt_psy)
-		return false;
-
-	return true;
+	return chip->batt_psy != NULL;
 }
 
 static bool is_usb_available(struct step_chg_info *chip)
 {
-	if (!chip->usb_psy)
-		chip->usb_psy = power_supply_get_by_name("usb");
-
-	if (!chip->usb_psy)
-		return false;
-
-	return true;
+	return chip->usb_psy != NULL;
 }
 
 static bool is_input_present(struct step_chg_info *chip)
@@ -56,8 +44,6 @@ static bool is_input_present(struct step_chg_info *chip)
 		0,
 	};
 
-	if (!chip->usb_psy)
-		chip->usb_psy = power_supply_get_by_name("usb");
 	if (chip->usb_psy) {
 		rc = power_supply_get_property(
 			chip->usb_psy, POWER_SUPPLY_PROP_PRESENT, &pval);
@@ -940,6 +926,8 @@ int xm_stepchg_jeita_init(struct xm_charger *charger, bool step_chg_enable,
 		return -ENOMEM;
 
 	chip->dev = charger->dev;
+	chip->batt_psy = charger->batt_psy;
+	chip->usb_psy = charger->usb_psy;
 	chip->step_chg_enable = step_chg_enable;
 	chip->sw_jeita_enable = sw_jeita_enable;
 	chip->jeita_arb_en = false;

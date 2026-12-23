@@ -4,15 +4,6 @@
 struct xm_charger *g_xm_charger;
 EXPORT_SYMBOL(g_xm_charger);
 
-static void charger_check_battery_psy(struct xm_charger *charger)
-{
-	if (!charger->batt_psy) {
-		charger->batt_psy = power_supply_get_by_name("battery");
-		if (!charger->batt_psy)
-			charger_err("%s batt psy not found!\n", __func__);
-	}
-}
-
 static void update_pd_bc12_active(struct xm_charger *charger,
 				  struct battmngr_notify *noti_data)
 {
@@ -218,7 +209,6 @@ static int usb_psy_get_prop(struct power_supply *psy,
 	int rc = 0, mode;
 	struct xm_charger *charger = power_supply_get_drvdata(psy);
 
-	charger_check_battery_psy(charger);
 	//update_usb_type(charger);
 
 	switch (psp) {
@@ -477,14 +467,11 @@ int xm_charger_init(struct xm_charger *charger)
 
 	rc = xm_chg_feature_init(charger);
 	if (rc < 0) {
+		xm_step_chg_deinit();
 		charger_err("%s: Couldn't init xm_chg_feature_init rc=%d\n",
 			    __func__, rc);
 		return rc;
 	}
-
-	charger->batt_psy = power_supply_get_by_name("battery");
-	if (!charger->usb_psy)
-		charger_err("%s get batt psy fail\n", __func__);
 
 	chg_votable_init(charger);
 	xm_charger_thermal(charger);

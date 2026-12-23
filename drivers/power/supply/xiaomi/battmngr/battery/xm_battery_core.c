@@ -4,15 +4,6 @@
 struct xm_battery *g_xm_battery;
 EXPORT_SYMBOL(g_xm_battery);
 
-static void batt_check_charger_psy(struct xm_battery *battery)
-{
-	if (!battery->usb_psy) {
-		battery->usb_psy = power_supply_get_by_name("usb");
-		if (!battery->usb_psy)
-			battery_err("%s usb psy not found!\n", __func__);
-	}
-}
-
 int battery_process_event_fg(struct battmngr_notify *noti_data)
 {
 	int rc = 0;
@@ -161,8 +152,6 @@ static int batt_psy_get_prop(struct power_supply *psy,
 	int chg_online = 0, chg_present = 0, fg_status = 0;
 	struct xm_battery *battery = power_supply_get_drvdata(psy);
 
-	batt_check_charger_psy(battery);
-
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
 		rc = xm_battmngr_read_iio_prop(g_battmngr_iio, MAIN_CHG,
@@ -307,8 +296,6 @@ static int batt_psy_set_prop(struct power_supply *psy,
 	int rc = 0;
 	struct xm_battery *battery = power_supply_get_drvdata(psy);
 
-	batt_check_charger_psy(battery);
-
 	switch (prop) {
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
 		if (battery->usb_psy)
@@ -412,10 +399,6 @@ int xm_battery_init(struct xm_battery *battery)
 			    __func__, rc);
 		return rc;
 	}
-
-	battery->usb_psy = power_supply_get_by_name("usb");
-	if (!battery->usb_psy)
-		battery_err("%s get usb psy fail\n", __func__);
 
 	battery_err("%s: End\n", __func__);
 

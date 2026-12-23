@@ -52,6 +52,16 @@ static void generate_xm_charge_uvent(struct work_struct *work)
 	return;
 }
 
+static void xm_batt_feature_deinit(void *data)
+{
+	struct batt_feature_info *chip = data;
+
+	if (!chip)
+		return;
+
+	cancel_delayed_work_sync(&chip->xm_prop_change_work);
+}
+
 int xm_batt_feature_init(struct xm_battery *battery)
 {
 	struct batt_feature_info *chip;
@@ -77,18 +87,5 @@ int xm_batt_feature_init(struct xm_battery *battery)
 	battery->batt_feature = chip;
 	battery_err("%s: End\n", __func__);
 
-	return 0;
-}
-
-void xm_batt_feature_deinit(void)
-{
-	struct batt_feature_info *chip = g_xm_battery->batt_feature;
-
-	if (!chip)
-		return;
-
-	cancel_delayed_work_sync(&chip->xm_prop_change_work);
-	chip = NULL;
-
-	return;
+	return devm_add_action_or_reset(chip->dev, xm_batt_feature_deinit, chip);
 }

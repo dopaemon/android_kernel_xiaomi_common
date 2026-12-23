@@ -31,6 +31,20 @@ static int battmngr_notifier_call(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+/* Registered before the child resources, so these outlive their callbacks. */
+static void xm_manager_clear(void *data)
+{
+	struct xm_battmngr *manager = data;
+
+	if (g_battmngr_noti == &manager->battmngr_noti) {
+		g_battmngr = NULL;
+		g_battmngr_noti = NULL;
+		g_battmngr_iio = NULL;
+		g_xm_battery = NULL;
+		g_xm_charger = NULL;
+	}
+}
+
 static int xm_battmngr_probe(struct platform_device *pdev)
 {
 	struct xm_battmngr *battmngr;
@@ -52,6 +66,9 @@ static int xm_battmngr_probe(struct platform_device *pdev)
 	g_xm_charger = &battmngr->charger;
 	g_battmngr_noti = &battmngr->battmngr_noti;
 	mutex_init(&g_battmngr_noti->notify_lock);
+	rc = devm_add_action_or_reset(&pdev->dev, xm_manager_clear, battmngr);
+	if (rc)
+		return rc;
 
 	rc = xm_battmngr_iio_init(&battmngr->battmngr_iio);
 	if (rc < 0) {
@@ -65,14 +82,18 @@ static int xm_battmngr_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	/* Both supplies belong to this manager and share its lifetime. */
+	battmngr->charger.batt_psy = battmngr->battery.batt_psy;
 	rc = xm_charger_init(&battmngr->charger);
 	if (rc < 0) {
 		pr_err("xm_charger_init failed rc=%d\n", rc);
 		return rc;
 	}
 
+	battmngr->battery.usb_psy = battmngr->charger.usb_psy;
 	rc = battmngr_class_init(battmngr);
 	if (rc < 0) {
+		xm_charger_deinit();
 		pr_err("battmngr_class_init failed rc=%d\n", rc);
 		return rc;
 	}
@@ -80,8 +101,9 @@ static int xm_battmngr_probe(struct platform_device *pdev)
 	battmngr->battmngr_nb.notifier_call = battmngr_notifier_call;
 	rc = battmngr_notifier_register(&battmngr->battmngr_nb);
 	if (rc < 0) {
-		pr_err("%s: register battmngr notifier fail\n", __func__);
-		return -EINVAL;
+		battmngr_class_exit(battmngr);
+		xm_charger_deinit();
+		return rc;
 	}
 
 	g_battmngr = battmngr;
@@ -94,10 +116,10 @@ static int xm_battmngr_remove(struct platform_device *pdev)
 {
 	struct xm_battmngr *battmngr = platform_get_drvdata(pdev);
 
-	xm_charger_deinit();
+	g_battmngr = NULL;
+	battmngr_notifier_unregister(&battmngr->battmngr_nb);
 	battmngr_class_exit(battmngr);
-	devm_kfree(&pdev->dev, battmngr);
-	platform_set_drvdata(pdev, NULL);
+	xm_charger_deinit();
 
 	return 0;
 }
