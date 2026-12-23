@@ -486,21 +486,6 @@ static void kvmalloc_check_use_vmalloc(void *data, size_t size,
 	}
 }
 
-static void should_alloc_pages_retry(void *data, gfp_t gfp_mask,
-				     int order, int *alloc_flags, int migratetype,
-				     struct zone *preferred_zone,
-				     struct page **p_page, bool *should_alloc_retry)
-{
-	if (unlikely(test_task_ux(current)) && !in_interrupt() &&
-	    preferred_zone->nr_reserved_highatomic >= (SZ_8M >> PAGE_SHIFT) &&
-	    !(*alloc_flags & ALLOC_RESERVES) && !(gfp_mask & __GFP_NORETRY)) {
-		*alloc_flags |= ALLOC_NON_BLOCK;
-		*should_alloc_retry = true;
-	} else {
-		*should_alloc_retry = false;
-	}
-}
-
 static void unreserve_highatomic_bypass(void *data, bool force,
 					struct zone *zone,
 					bool *skip_unreserve_highatomic)
@@ -588,11 +573,6 @@ static int register_uxmem_opt_vendor_hooks(void)
 	if (ret)
 		goto err_kvmalloc;
 
-	ret = register_trace_android_vh_should_alloc_pages_retry(
-			should_alloc_pages_retry, NULL);
-	if (ret)
-		goto err_retry;
-
 	ret = register_trace_android_vh_unreserve_highatomic_bypass(
 			unreserve_highatomic_bypass, NULL);
 	if (ret)
@@ -621,8 +601,6 @@ err_meminfo:
 err_rmqueue:
 	unregister_trace_android_vh_unreserve_highatomic_bypass(unreserve_highatomic_bypass, NULL);
 err_highatomic:
-	unregister_trace_android_vh_should_alloc_pages_retry(should_alloc_pages_retry, NULL);
-err_retry:
 	unregister_trace_android_vh_kvmalloc_node_use_vmalloc(kvmalloc_check_use_vmalloc, NULL);
 err_kvmalloc:
 	unregister_trace_android_vh_free_unref_page_bypass(uxmempool_refill, NULL);
@@ -637,7 +615,6 @@ static void unregister_uxmem_opt_vendor_hooks(void)
 	unregister_trace_android_vh_si_meminfo_adjust(meminfo_adjust, NULL);
 	unregister_trace_android_vh_rmqueue_bulk_bypass(fill_pcplist_from_uxmempool, NULL);
 	unregister_trace_android_vh_unreserve_highatomic_bypass(unreserve_highatomic_bypass, NULL);
-	unregister_trace_android_vh_should_alloc_pages_retry(should_alloc_pages_retry, NULL);
 	unregister_trace_android_vh_kvmalloc_node_use_vmalloc(kvmalloc_check_use_vmalloc, NULL);
 	unregister_trace_android_vh_free_unref_page_bypass(uxmempool_refill, NULL);
 	unregister_trace_android_vh_alloc_pages_reclaim_bypass(get_page_from_uxmempool, NULL);
