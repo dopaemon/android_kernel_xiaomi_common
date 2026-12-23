@@ -2835,13 +2835,6 @@ static void zram_reset_device(struct zram *zram)
 	up_write(&zram->init_lock);
 }
 
-static inline u64 _round_up(u64 num, u64 multiple) {
-    if (multiple == 0) return num;
-    u64 remainder = num % multiple;
-    if (remainder == 0) return num;
-    return num + multiple - remainder;
-}
-
 #ifdef CONFIG_ZRAM_AUTO_SIZE
 u64 calculate_pressure_factor_log_slow_to_fast_kernel(u64 mem_pressure, u64 zram_pressure, u64 min_num, u64 max_num) {
     s32 pressure_diff = 0;
@@ -2899,60 +2892,25 @@ static ssize_t disksize_store(struct device *dev,
 
 #ifdef CONFIG_ZRAM_AUTO_SIZE
 	if (sysfs_streq(buf, "auto")) {
-        unsigned long total_mem = (u64)totalram_pages() << PAGE_SHIFT; // 总物理内存
-        unsigned int num_cores = num_online_cpus(); // 在线 CPU 核心数
-        u64 base_ratio;
-		u64 target_size;
-        u64 combined_pressure_factor_percent;
+		u64 total_mem = (u64)totalram_pages() << PAGE_SHIFT;
+		unsigned int mem_pressure, zram_pressure;
+		u64 factor, low, high;
 
-        // 1. 优化 base_ratio 的计算：确保 8 核时达到 100%
-        // 每个核心贡献 13%，上限 100%
-        base_ratio = min(num_cores * 13ULL, 100ULL); 
-        
-        // 计算基于内存和核心数的初始目标大小
-        target_size = div64_ul(total_mem * base_ratio, 100ULL);
+		spin_lock(&zram->pressure_lock);
+		mem_pressure = zram->historical_mem_pressure;
+		zram_pressure = zram->historical_zram_pressure;
+		spin_unlock(&zram->pressure_lock);
 
-        // 2. 引入历史内存和 Zram 压力因子
-        spin_lock(&zram->pressure_lock);
-        unsigned int mem_pressure = zram->historical_mem_pressure;
-        unsigned int zram_pressure = zram->historical_zram_pressure;
-        spin_unlock(&zram->pressure_lock);
-
-        combined_pressure_factor_percent = 100ULL; // 默认压力因子为 100% (不增加也不减少)
-
-        // 根据压力数据调整因子
-    	combined_pressure_factor_percent = calculate_pressure_factor_log_slow_to_fast_kernel(mem_pressure, zram_pressure, 100ULL, 200ULL);
-
-        // 应用压力因子
-        target_size = div64_ul(target_size * combined_pressure_factor_percent, 100ULL);
-
-        // 3. 向上取整到最近的 GB
-        target_size = _round_up(target_size, 1ULL << 30);
-
-        // 4. 调整 clamp 范围：允许 Zram 大小超过物理内存
-        // 最小 Zram 1GB，或总内存的 1/8 （取两者最大值）
-        u64 min_allowed_size = max(1ULL * 1024 * 1024 * 1024ULL, div64_ul(total_mem, 8ULL)); 
-        // 最大 Zram 可以是 64GB，或总内存的 2 倍（取两者最小值）
-        u64 max_allowed_size = min(64ULL * 1024 * 1024 * 1024ULL, total_mem * 2ULL); 
-        
-        // 确保最小不会超过最大
-        if (min_allowed_size > max_allowed_size) {
-            min_allowed_size = max_allowed_size; 
-        }
-
-        target_size = clamp(target_size, min_allowed_size, max_allowed_size);
-        
-        pr_info("zram: auto-calculated disksize: %llu (mem: %luGB, cores: %u, pressure: %u:%u, factor: %llu%%)\n",
-                target_size, total_mem >> 30, num_cores, mem_pressure, zram_pressure, combined_pressure_factor_percent);
-
-		disksize = target_size;
-    } else {
-        // 用户手动设置 Zram 大小
-        disksize  = memparse(buf, NULL);
-	}
-#else
-	disksize = memparse(buf, NULL);
+		factor = calculate_pressure_factor_log_slow_to_fast_kernel(
+				mem_pressure, zram_pressure, 100, 200);
+		disksize = div_u64(total_mem * min(num_online_cpus() * 13U, 100U), 100);
+		disksize = round_up(div_u64(disksize * factor, 100), 1ULL << 30);
+		high = min_t(u64, 64ULL << 30, total_mem * 2);
+		low = min(high, max_t(u64, 1ULL << 30, total_mem / 8));
+		disksize = clamp(disksize, low, high);
+	} else
 #endif
+		disksize = memparse(buf, NULL);
 
 	if (!disksize || disksize > (ULONG_MAX - PAGE_SIZE))
 		return -EINVAL;
@@ -3343,8 +3301,6 @@ static int zram_add(void)
 {
 	struct zram *zram;
 	int ret, device_id;
-	unsigned long total_mem = (u64)totalram_pages() << PAGE_SHIFT; // 总物理内存
-	u64 default_disksize = _round_up(total_mem, 1ULL << 30);
 
 	zram = kzalloc(sizeof(struct zram), GFP_KERNEL);
 	if (!zram)
@@ -3393,37 +3349,8 @@ static int zram_add(void)
 
 	comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);
 
-	/* Actual capacity set using sysfs (/sys/block/zram<id>/disksize */
+	/* Userspace selects backing storage and codecs before disksize. */
 	set_capacity(zram->disk, 0);
-
-	down_write(&zram->init_lock);
-	if (!zram_meta_alloc(zram, default_disksize)) {
-		up_write(&zram->init_lock);
-		ret = -ENOMEM;
-		goto out_cleanup_disk;
-	}
-
-	for (u32 prio = 0; prio < ZRAM_MAX_COMPS; prio++) {
-		if (!zram->comp_algs[prio])
-			continue;
-
-		struct zcomp *comp = zcomp_create(zram->comp_algs[prio]);
-		if (IS_ERR(comp)) {
-			pr_err("Cannot initialise %s compressing backend\n",
-				zram->comp_algs[prio]);
-			zram_destroy_comps(zram); // 清理已创建的压缩器
-			zram_meta_free(zram, default_disksize); // 释放元数据
-			up_write(&zram->init_lock);
-			ret = PTR_ERR(comp);
-			goto out_cleanup_disk;
-		}
-		zram->comps[prio] = comp;
-		zram->num_active_comps++;
-	}
-
-	zram->disksize = default_disksize;
-	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
-	up_write(&zram->init_lock);
 
 #ifdef CONFIG_ZRAM_WRITEBACK
 	ret = zram_init_shrinker(zram);
@@ -3464,7 +3391,7 @@ static int zram_add(void)
 		goto out_shrinker;
 
 	zram_debugfs_register(zram);
-	pr_info("Added device: %s with default size %llu bytes\n", zram->disk->disk_name, default_disksize);
+	pr_info("Added device: %s\n", zram->disk->disk_name);
 	return device_id;
 
 out_shrinker:
@@ -3473,7 +3400,6 @@ out_shrinker:
 out_reset:
 #endif
 	zram_reset_device(zram);
-out_cleanup_disk:
 	put_disk(zram->disk);
 out_free_idr:
 	idr_remove(&zram_index_idr, device_id);

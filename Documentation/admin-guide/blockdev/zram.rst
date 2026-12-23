@@ -118,6 +118,10 @@ custom crypto compression modules (implementing S/W or H/W compression).
 ===============
 
 Set disk size by writing the value to sysfs node 'disksize'.
+Devices start uninitialized, including devices added through hot_add.
+Configure backing storage and compression before this write. With
+CONFIG_ZRAM_AUTO_SIZE, writing 'auto' requests a size based on memory,
+online CPUs and pressure history. Explicit sizes are still accepted.
 The value can be either in bytes or you can use mem suffixes.
 Examples::
 

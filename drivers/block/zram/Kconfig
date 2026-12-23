@@ -108,7 +108,10 @@ config ZRAM_MULTI_COMP
 	  requires ZRAM_TRACK_ENTRY_ACTIME.
 
 config ZRAM_AUTO_SIZE
-	tristate "zram auto size"
+	bool "Allow automatic zram sizing through sysfs"
+	depends on ZRAM
 	default y
 	help
-	  define this config to add zram auto size
+	  Accept "auto" in disksize to derive the capacity from RAM, CPU
+	  count and the stored pressure history. New devices still start
+	  with zero capacity so userspace can configure them first.
