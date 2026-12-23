@@ -389,6 +389,22 @@ static bool sugov_cpu_is_busy(struct sugov_cpu *sg_cpu)
 	if (!sg_cpu || !cpu_possible(sg_cpu->cpu))
 		return false;
 
+#if defined(CONFIG_SCHED_CLASS_EXT) && defined(CONFIG_UCLAMP_TASK)
+	/*
+	 * uclamp_rq_is_capped() compares the clamp with CFS and RT PELT.
+	 * An ext task can keep the CPU busy without contributing to either.
+	 * Let the clamped request replace the previous high frequency even
+	 * when there was no intervening idle entry.
+	 */
+	if (scx_enabled() && uclamp_is_used()) {
+		struct rq *rq = cpu_rq(sg_cpu->cpu);
+
+		if (rq->scx->nr_running &&
+		    uclamp_rq_get(rq, UCLAMP_MAX) < SCHED_CAPACITY_SCALE)
+			return false;
+	}
+#endif
+
 	idle_calls = tick_nohz_get_idle_calls_cpu(sg_cpu->cpu);
 	ret = idle_calls == sg_cpu->saved_idle_calls;
 
