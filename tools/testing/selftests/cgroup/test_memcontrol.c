@@ -56,9 +56,13 @@ cleanup:
 int alloc_anon(const char *cgroup, void *arg)
 {
 	size_t size = (unsigned long)arg;
-	char *buf, *ptr;
+	char *buf;
+	volatile char *ptr;
 
 	buf = malloc(size);
+	if (!buf)
+		return -1;
+	/* A plain store followed by free() can disappear at -O2. */
 	for (ptr = buf; ptr < buf + size; ptr += PAGE_SIZE)
 		*ptr = 0;
 
@@ -172,7 +176,8 @@ cleanup_free:
 static int alloc_anon_50M_check(const char *cgroup, void *arg)
 {
 	size_t size = MB(50);
-	char *buf, *ptr;
+	char *buf;
+	volatile char *ptr;
 	long anon, current;
 	int ret = -1;
 
@@ -292,7 +297,8 @@ static int alloc_anon_noexit(const char *cgroup, void *arg)
 {
 	int ppid = getppid();
 	size_t size = (unsigned long)arg;
-	char *buf, *ptr;
+	char *buf;
+	volatile char *ptr;
 
 	buf = malloc(size);
 	if (buf == NULL) {
@@ -373,11 +379,7 @@ static int test_memcg_protection(const char *root, bool min)
 	long c[4];
 	long current;
 	int i, attempts;
-	int fd;
-
-	fd = get_temp_fd();
-	if (fd < 0)
-		goto cleanup;
+	int fd[3] = { -1, -1, -1 };
 
 	parent[0] = cg_name(root, "memcg_test_0");
 	if (!parent[0])
@@ -427,11 +429,15 @@ static int test_memcg_protection(const char *root, bool min)
 		if (cg_create(children[i]))
 			goto cleanup;
 
-		if (i > 2)
+		if (i >= ARRAY_SIZE(fd))
 			continue;
 
-		cg_run_nowait(children[i], alloc_pagecache_50M_noexit,
-			      (void *)(long)fd);
+		/* Concurrent ftruncate/read on one file shares offsets and pages. */
+		fd[i] = get_temp_fd();
+		if (fd[i] < 0 ||
+		    cg_run_nowait(children[i], alloc_pagecache_50M_noexit,
+				  (void *)(long)fd[i]) < 0)
+			goto cleanup;
 	}
 
 	if (cg_write(parent[1],   attribute, "50M"))
@@ -449,7 +455,7 @@ static int test_memcg_protection(const char *root, bool min)
 	while (!values_close(cg_read_long(parent[1], "memory.current"),
 			     MB(150), 3)) {
 		if (attempts++ > 5)
-			break;
+			goto cleanup;
 		sleep(1);
 	}
 
@@ -526,7 +532,9 @@ cleanup:
 		cg_destroy(parent[i]);
 		free(parent[i]);
 	}
-	close(fd);
+	for (i = 0; i < ARRAY_SIZE(fd); i++)
+		if (fd[i] >= 0)
+			close(fd[i]);
 	return ret;
 }
 
@@ -795,7 +803,7 @@ static bool reclaim_until(const char *memcg, long goal)
  */
 static int test_memcg_reclaim(const char *root)
 {
-	int ret = KSFT_FAIL, fd, retries;
+	int ret = KSFT_FAIL, fd = -1, retries;
 	char *memcg;
 	long current, expected_usage;
 
@@ -855,7 +863,8 @@ static int test_memcg_reclaim(const char *root)
 cleanup:
 	cg_destroy(memcg);
 	free(memcg);
-	close(fd);
+	if (fd >= 0)
+		close(fd);
 
 	return ret;
 }
@@ -864,7 +873,8 @@ static int alloc_anon_50M_check_swap(const char *cgroup, void *arg)
 {
 	long mem_max = (long)arg;
 	size_t size = MB(50);
-	char *buf, *ptr;
+	char *buf;
+	volatile char *ptr;
 	long mem_current, swap_current;
 	int ret = -1;
 
@@ -1066,7 +1076,7 @@ cleanup:
 
 static int tcp_client(const char *cgroup, unsigned short port)
 {
-	const char server[] = "localhost";
+	const char server[] = "::1";
 	struct addrinfo *ai;
 	char servport[6];
 	int retries = 0x10; /* nice round number */
@@ -1074,7 +1084,7 @@ static int tcp_client(const char *cgroup, unsigned short port)
 	long allocated;
 
 	allocated = cg_read_long(cgroup, "memory.current");
-	snprintf(servport, sizeof(servport), "%hd", port);
+	snprintf(servport, sizeof(servport), "%hu", port);
 	ret = getaddrinfo(server, servport, NULL, &ai);
 	if (ret)
 		return ret;
@@ -1126,6 +1136,7 @@ free_ainfo:
 static int test_memcg_sock(const char *root)
 {
 	int bind_retries = 5, ret = KSFT_FAIL, pid, err;
+	int retries = 100;
 	unsigned short port;
 	char *memcg;
 
@@ -1182,8 +1193,12 @@ static int test_memcg_sock(const char *root)
 	if (cg_read_long(memcg, "memory.current") < 0)
 		goto cleanup;
 
-	if (cg_read_key_long(memcg, "memory.stat", "sock "))
-		goto cleanup;
+	/* TCP cleanup and the per-CPU memory counters can lag task exit. */
+	while (cg_read_key_long(memcg, "memory.stat", "sock ")) {
+		if (!--retries)
+			goto cleanup;
+		usleep(10000);
+	}
 
 	ret = KSFT_PASS;
 
@@ -1398,7 +1413,7 @@ static int test_memcg_inotify_delete_file(const char *root)
 {
 	int ret = KSFT_FAIL;
 	char *memcg = NULL;
-	int fd, wd;
+	int fd = -1, wd;
 
 	memcg = cg_name(root, "memcg_test_0");
 
@@ -1443,7 +1458,7 @@ static int test_memcg_inotify_delete_dir(const char *root)
 {
 	int ret = KSFT_FAIL;
 	char *memcg = NULL;
-	int fd, wd;
+	int fd = -1, wd;
 
 	memcg = cg_name(root, "memcg_test_0");
 
