@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# Wired charge inhibition on Xiaomi SM8450, SM8475 and SM7475
+# Wired charge inhibition on Xiaomi boards
 
-The kernel can ask the charger firmware to stop charging the battery while
+The Waipio driver can ask the charger firmware to stop charging the battery while
 leaving USB input available. A successful request confirms a zero fast
 charge current (FCC) reading. Actual battery current depends on the charger,
 firmware and system load. A weak supply can still leave the battery
@@ -41,9 +41,40 @@ BQ_FG_2S, XM_POWER_SUPPLY and the standalone LN8000 and SC8551A pump
 drivers are off. No pump driver, new module or additional load entry is
 needed. The SM7475 device tree inherits the SM8475 charger definition.
 
+## SM7450 and the Ziyi charger
+
+Ziyi has a separate charger stack. The GLINK battery node is disabled.
+The [Ziyi overlay](../../../arch/arm64/boot/dts/vendor/qcom/l9ds_charger.dtsi)
+uses a BQ2589x-compatible switch charger, two LN8000 pumps, the BQ27Z561
+gauge and RT1711H USB PD. Its `xiaomi,battmngr` node opts in with
+`xiaomi,usb-charge-inhibit` and four additional IIO channels. Keep the
+DT and provider modules together.
+
+Use [ziyi_charger.config](../../../arch/arm64/configs/vendor/ziyi_charger.config)
+as a fragment with an ARM64 Diwali configuration that provides IIO,
+I2C, Type-C, GPIO and the battery manager dependencies. The fragment
+selects only the charger stack. This tree still lacks the complete
+Diwali base platform and has no standalone Ziyi boot image target.
+Leave this fragment out of the Waipio and Cape builds.
+
+The three controls below share the same polarity on both platforms.
+On Ziyi the manager requires wired input, a healthy gauge reading and
+both pumps already in standby. It rejects an active PPS session. The
+request holds the pumps in standby and clears the main charger enable
+bit. The driver checks the hardware before reporting success. Other
+charger requests remain in force, including a thermal stop. Release
+restores the current normal switch-charger request before dropping the
+pump holds. Hardware errors trigger recovery. During recovery, read
+errors indicate that the state is uncertain.
+
+The Ziyi overlay has been combined with Diwali, Diwali-P and Diwali LTE
+reference bases. The manager, controls and fault paths have been tested
+with simulated providers. Physical validation of the regulator, pumps,
+gauge and USB input remains necessary.
+
 ## Control contract
 
-Use a matching kernel, modules and DT images. The driver requires the
+Use a matching kernel, modules and DT images. The GLINK driver requires the
 Waipio compatible and the `xiaomi,usb-charge-inhibit` property. It boots
 with inhibition off. Use one policy owner and one of these interfaces.
 
@@ -58,7 +89,7 @@ legacy DT the first file is absent and the old `bypass_charge` loop varies
 the USB input limit through MTBF. Do not use the presence of that class
 file alone to infer firmware support.
 
-The driver uses the existing [Xiaomi FCC property](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/mayfly-s-oss/drivers/power/supply/qti_battery_charger.c#L1630-L1648)
+The GLINK driver uses the existing [Xiaomi FCC property](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/mayfly-s-oss/drivers/power/supply/qti_battery_charger.c#L1630-L1648)
 (`BATT_CONSTANT_CURRENT`, ID 12, µA). It checks USB, wireless, reverse
 boost on equipped devices, input suspension, VBUS and actual battery
 telemetry. The battery must be present and healthy, at least 1% charged

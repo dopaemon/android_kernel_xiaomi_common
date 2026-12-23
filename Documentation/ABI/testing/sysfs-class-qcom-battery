@@ -2,14 +2,15 @@ What:		/sys/class/power_supply/battery/battery_charging_enabled
 Date:		December 2026
 Contact:	linux-pm@vger.kernel.org
 Description:
-		Read/write boolean for Xiaomi Waipio devices with the
+		Read/write boolean for Xiaomi Waipio and Ziyi boards with the
 		xiaomi,usb-charge-inhibit device tree property. The default
 		is 1. Write 0 to inhibit battery charging on wired power.
 		Write 1 to remove this request. A read returns 0 or 1 with
 		a trailing newline. Poll for changes using POLLPRI.
 
-		The driver verifies a zero constant charge current vote
-		with the remote charger. USB input stays available. Other
+		Waipio verifies a zero charge current vote with the remote
+		charger. Ziyi verifies the switch charger enable bit and
+		both pumps in standby. USB input stays available. Other
 		charging limits and the battery protection circuits still
 		apply. The value reports the requested policy. It does not
 		measure battery current or indicate electrical isolation.
@@ -21,7 +22,11 @@ Description:
 		with inhibition. Loss of eligibility or a charger restart
 		cancels the request. A new session needs a new request.
 
-		Repeating an active request within 250 ms of a successful
+		Ziyi rejects PPS, active pumps, OTG, missing IIO channels
+		and indeterminate hardware state. The Ziyi driver checks
+		every request and watches battery manager notifications.
+
+		On Waipio, repeating a request within 250 ms of a successful
 		full check rechecks local interlocks, USB input, battery
 		health and FCC. It does not renew the full check interval.
 		Charger notifications and periodic checks always reevaluate

@@ -143,6 +143,7 @@
 		status = "ok";
 		#io-channel-cells = <1>;
 		compatible = "xiaomi,battmngr";
+		xiaomi,usb-charge-inhibit;
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&vbus_ntc_ctrl>;
@@ -317,7 +318,11 @@
 			<&rt17xx_pd PSY_IIO_RT_TYPEC_ADAPTER_ID>,
 
 			<&pmk8350_vadc PMK8350_ADC7_AMUX_THM2_100K_PU>,
-			<&pmk8350_vadc PMK8350_ADC7_AMUX_THM3_100K_PU>;
+			<&pmk8350_vadc PMK8350_ADC7_AMUX_THM3_100K_PU>,
+			<&ln8000_master PSY_IIO_LN_STANDBY>,
+			<&ln8000_slave PSY_IIO_LN_STANDBY>,
+			<&bq27z561_fg PSY_IIO_BQFG_CHARGE_OK>,
+			<&bq25890_main PSY_IIO_SYV_INHIBIT>;
 
 		io-channel-names = "ln_present",
 			"ln_charging_enabled",
@@ -416,7 +421,11 @@
 			"rt_typec_adapter_id",
 
 			"chg_pump_therm",
-			"typec_conn_therm";
+			"typec_conn_therm",
+			"ln_standby",
+			"ln_standby_slave",
+			"bqfg_charge_ok",
+			"syv_inhibit";
 	};
 };
 
