@@ -787,6 +787,26 @@ struct wake_q_node {
 	struct wake_q_node *next;
 };
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+/* Learned WF_SYNC honesty of a waker, see kernel/sched/fair.c */
+struct poc_sync {
+	u64				mark;		/* times the pending sync wake, see poc_sync_flip() */
+	u16				hist;		/* last 16 resolved sync wakes, bit = 1: a lie */
+	u16				chain;		/* same 16, bit = 1: more sync wakes joined it */
+	u8				lie_log2;	/* log2 of how long a lie ran on, in ns, rounded up */
+	u8				on_waker_cpu:1;	/* pending wake's wakee on our CPU may preempt us */
+	u8				sampled:1;	/* hist holds at least one resolved sync wake */
+	u8				joined:1;	/* the pending wake has had others join it */
+	u8				explore:4;	/* preemptible handoffs, wraps: 0 = sample one */
+};
+
+/*
+ * a new task: 16 lies of 16us each, so it earns a handoff by 16 honest wakes;
+ * no chained wakes, as only an observed one should count
+ */
+#define POC_SYNC_INIT	((struct poc_sync){ .hist = 0xffff, .lie_log2 = 14 })
+#endif
+
 struct kmap_ctrl {
 #ifdef CONFIG_KMAP_LOCAL
 	int				idx;
@@ -1600,8 +1620,13 @@ struct task_struct {
 #else
 	ANDROID_KABI_RESERVE(3);
 #endif
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	_ANDROID_KABI_REPLACE(_ANDROID_KABI_RESERVE(4); _ANDROID_KABI_RESERVE(5),
+			      struct poc_sync poc_sync);
+#else
 	ANDROID_KABI_RESERVE(4);
 	ANDROID_KABI_RESERVE(5);
+#endif
 
 #ifdef CONFIG_SYSVIPC
 	ANDROID_KABI_USE(6, struct sysv_sem sysvsem);

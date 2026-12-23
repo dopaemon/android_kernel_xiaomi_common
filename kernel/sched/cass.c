@@ -106,7 +106,7 @@ bool cass_cpu_allowed(struct task_struct *p, int cpu)
 static __always_inline
 bool cass_cpu_better(const struct cass_cpu_cand *a,
 		     const struct cass_cpu_cand *b, unsigned long p_util,
-		     unsigned long uc_min, int this_cpu, int prev_cpu, bool sync)
+		     unsigned long uc_min, int this_cpu, int prev_cpu, bool sync, int hint)
 {
 #define cass_cmp(a, b) ({ res = (a) - (b); })
 #define cass_eq(a, b) ({ res = (a) == (b); })
@@ -162,6 +162,10 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(b->exit_lat, a->exit_lat))
 		goto done;
 
+	/* Preserve fit and exit latency before using the idle hint. */
+	if (hint >= 0 && cass_cmp(a->cpu == hint, b->cpu == hint))
+		goto done;
+
 	/* Prefer the previous CPU */
 	if (cass_eq(a->cpu, prev_cpu) || !cass_cmp(b->cpu, prev_cpu))
 		goto done;
@@ -184,11 +188,20 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 	int this_cpu = raw_smp_processor_id();
 	unsigned long p_util, uc_min;
 	bool has_idle = false;
+	int hint = -1;
 	int cidx = 0, cpu;
 
 	/* Get the utilization and uclamp minimum threshold for this CFS task */
 	p_util = task_util_est(p);
 	uc_min = uclamp_eff_value(p, UCLAMP_MIN);
+
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (static_branch_likely(&poc_selector_active)) {
+		if (sync)
+			sync = poc_sync_handoff(p, prev_cpu, this_cpu, sync);
+		hint = poc_idle_hint(p, prev_cpu, prev_cpu);
+	}
+#endif
 
 	/* Let the caller fall back if the vendor scheduler rejects all CPUs */
 	cands[0].cpu = -1;
@@ -211,6 +224,12 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		/* Once CASS requires idle, skip busy CPUs before evaluating load. */
+		if (has_idle && hint >= 0 && cpu != hint && !(sync && cpu == this_cpu) &&
+		    READ_ONCE(rq->nr_running) && !sched_idle_cpu(cpu))
+			continue;
+#endif
 		/* Skip CPUs that the vendor scheduler doesn't allow, if any */
 		if (!cass_cpu_allowed(p, cpu))
 			continue;
@@ -314,12 +333,15 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 		 */
 		if (best == curr ||
 		    cass_cpu_better(curr, best, p_util, uc_min, this_cpu, prev_cpu,
-				    sync)) {
+				    sync, hint)) {
 			best = curr;
 			cidx ^= 1;
 		}
 	}
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	poc_note_placed(best->cpu, hint);
+#endif
 	return best->cpu;
 }
 

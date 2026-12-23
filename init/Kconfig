@@ -1348,6 +1348,15 @@ config CHECKPOINT_RESTORE
 
 	  If unsure, say N here.
 
+config SCHED_POC_SELECTOR
+	bool "Piece-Of-Cake idle CPU selector"
+	depends on 64BIT && SMP
+	help
+	  Cache idle CPUs by last-level cache domain. The fair scheduler
+	  uses fast lookup on symmetric domains. On heterogeneous CPUs,
+	  CASS and HMBIRD use it only within their placement constraints.
+	  The selector can be disabled through kernel.sched_poc_selector.
+
 config SCHED_CASS
 	bool "Capacity Aware Superset Scheduler"
 	depends on SMP

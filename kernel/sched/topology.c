@@ -1650,6 +1650,10 @@ sd_init(struct sched_domain_topology_level *tl,
 		sd->shared = *per_cpu_ptr(sdd->sds, sd_id);
 		atomic_inc(&sd->shared->ref);
 		atomic_set(&sd->shared->nr_busy_cpus, sd_weight);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		if (atomic_read(&sd->shared->ref) == 1)
+			poc_sd_shared_init(sd, sd_id);
+#endif
 	}
 
 	sd->private = sdd;
@@ -2217,7 +2221,7 @@ static int __sdt_alloc(const struct cpumask *cpu_map)
 
 			*per_cpu_ptr(sdd->sd, j) = sd;
 
-			sds = kzalloc_node(sizeof(struct sched_domain_shared),
+			sds = kzalloc_node(sched_shared_size(),
 					GFP_KERNEL, cpu_to_node(j));
 			if (!sds)
 				return -ENOMEM;

@@ -7029,6 +7029,10 @@ enqueue_throttle:
 
 static void set_next_buddy(struct sched_entity *se);
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+#include "poc_sync.h"
+#endif
+
 /*
  * The dequeue_task method is called before nr_running is
  * decreased. We remove the task from the rbtree and
@@ -7043,6 +7047,10 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	bool was_sched_idle = sched_idle_rq(rq);
 
 	util_est_dequeue(&rq->cfs, p);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (task_sleep)
+		poc_sync_note_sleep(p);
+#endif
 #ifdef CONFIG_SCHED_BORE
 	if (task_sleep && entity_is_task(se)) {
 		cfs_rq = cfs_rq_of(se);
@@ -7764,6 +7772,10 @@ static inline bool asym_fits_cpu(unsigned long util,
 	return true;
 }
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+#include "poc_selector.c"
+#endif
+
 /*
  * Try and locate an idle core/thread in the LLC cache domain.
  */
@@ -7789,6 +7801,23 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
 	 * per-cpu select_rq_mask usage
 	 */
 	lockdep_assert_irqs_disabled();
+
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (static_branch_likely(&poc_selector_active) && !sched_asym_cpucap_active()) {
+		int hint = poc_idle_hint(p, prev, target);
+
+		if (hint >= 0) {
+			bool allowed = true;
+
+			trace_android_rvh_is_cpu_allowed(p, hint, &allowed);
+			if (allowed) {
+				p->recent_used_cpu = prev;
+				poc_note_placed(hint, hint);
+				return hint;
+			}
+		}
+	}
+#endif
 
 	if ((available_idle_cpu(target) || sched_idle_cpu(target)) &&
 	    asym_fits_cpu(task_util, util_min, util_max, target))
@@ -8476,7 +8505,12 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
 		new_cpu = find_idlest_cpu(sd, p, cpu, prev_cpu, sd_flag);
 	} else if (wake_flags & WF_TTWU) { /* XXX always ? */
 		/* Fast path */
-		new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		if (!static_branch_likely(&poc_selector_active) ||
+		    sched_asym_cpucap_active() ||
+		    !poc_sync_handoff(p, prev_cpu, new_cpu, sync))
+#endif
+			new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
 	}
 	rcu_read_unlock();
 
@@ -8559,6 +8593,10 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	trace_android_rvh_check_preempt_wakeup_ignore(curr, &ignore);
 	if (ignore)
 		return;
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (poc_sync_wakee_waits(rq, curr, p, wake_flags))
+		return;
+#endif
 
 	/*
 	 * This is possible from callers such as attach_tasks(), in which we

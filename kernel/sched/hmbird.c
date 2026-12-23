@@ -566,6 +566,9 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 	unsigned int best_penalty = UINT_MAX;
 	u64 now, window;
 	int cpu, best = -1, fallback = -1;
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	int hint = -1;
+#endif
 	int level, pipeline, preferred;
 
 	if (p->nr_cpus_allowed == 1 || is_migration_disabled(p))
@@ -580,6 +583,10 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 		need = max_t(unsigned long, need, SCHED_CAPACITY_SCALE / 2);
 	need = min_t(unsigned long, need, uclamp_eff_value(p, UCLAMP_MAX));
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (static_branch_likely(&poc_selector_active))
+		hint = poc_idle_hint(p, prev, prev);
+#endif
 	now = ktime_get_ns();
 	window = hb_window_ns();
 	for_each_cpu_and(cpu, p->cpus_ptr, cpu_active_mask) {
@@ -616,6 +623,12 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 			} else if (cap != best_cap) {
 				if (fits ? cap > best_cap : cap < best_cap)
 					continue;
+#ifdef CONFIG_SCHED_POC_SELECTOR
+			} else if (hint >= 0 && (cpu == hint || best == hint)) {
+				/* Only break ties after fit, pressure, pipeline and capacity. */
+				if (best == hint)
+					continue;
+#endif
 			} else if (cpu != prev) {
 				continue;
 			}
@@ -632,6 +645,9 @@ static s32 hb_select_cpu(struct task_struct *p, s32 prev, u64 wake_flags)
 		best = thermal_apps_pick_cpu(p, best, idle_masks.cpu);
 #endif
 	if (best >= 0 && test_and_clear_cpu_idle(best)) {
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		poc_note_placed(best, hint);
+#endif
 		this_cpu_inc(hb_cpus.selections);
 		p->scx->flags |= SCX_TASK_ENQ_LOCAL;
 		return best;

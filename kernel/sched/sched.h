@@ -1284,7 +1284,11 @@ struct rq {
 #else
 	ANDROID_KABI_RESERVE(1);
 #endif
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	ANDROID_KABI_USE(2, u64 poc_busy_bit);
+#else
 	ANDROID_KABI_RESERVE(2);
+#endif
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
 };
@@ -2105,6 +2109,7 @@ static inline const struct cpumask *task_user_cpus(struct task_struct *p)
 }
 #endif /* CONFIG_SMP */
 
+#include "poc_selector.h"
 #include "stats.h"
 
 #if defined(CONFIG_SCHED_CORE) && defined(CONFIG_SCHEDSTATS)
