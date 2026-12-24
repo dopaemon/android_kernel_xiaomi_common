@@ -11,7 +11,8 @@ name: SM8450 6.6 | DoraCore Kleaf AnyKernel3 (boot, vendor_boot, dtbo, vendor_dl
 # which are mapped onto the Kleaf platform paths the BUILD files use.
 # The result is an AnyKernel3 zip: boot and vendor_boot are patched on the
 # device (kernel, dtb, vendor ramdisk modules), dtbo, vendor_dlkm and
-# system_dlkm are flashed whole.
+# system_dlkm are flashed whole. Marble also ships a compact pair for
+# installations with insufficient space to grow the logical partitions.
 
 on:
   workflow_dispatch:
@@ -158,9 +159,11 @@ jobs:
           set -euo pipefail
           echo "BUILD_DATE=$(TZ=Asia/Ho_Chi_Minh date +'%Y-%m%d-%H%M')" >> $GITHUB_ENV
           sudo apt-get update
+          test_deps=()
+          if [[ $DEVICE == marble ]]; then test_deps=(binutils qemu-user); fi
           sudo apt-get install -y --no-install-recommends \
             git curl python3 python-is-python3 aria2 unzip zip lz4 cpio \
-            e2fsprogs attr kmod util-linux \
+            e2fsprogs attr kmod util-linux "${test_deps[@]}" \
             bc bison flex make libssl-dev libelf-dev dwarves binutils-aarch64-linux-gnu
           mkdir -p "$HOME/bin"
           curl -fsSL --retry 5 https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
@@ -210,6 +213,25 @@ jobs:
           ln -sfn sm8450-kernel/vendor/xiaomi/sm8450-build sm8450-build
           ln -sfn sm8450-kernel/arch/arm64/boot/dts/vendor sm8450-devicetrees
           ls -l "$KP/vendor/xiaomi"
+
+      - name: Checkout AnyKernel3
+        run: |
+          set -euo pipefail
+          AK3="$GITHUB_WORKSPACE/AnyKernel3"
+          # Use the same pinned ARM tools for the installer tests and the ZIP.
+          git init -q "$AK3"
+          git -C "$AK3" fetch -q --depth=1 "$AK3_REPO" "$AK3_COMMIT"
+          git -C "$AK3" checkout -q FETCH_HEAD
+
+      - name: Test Marble module selection and recovery installer
+        if: matrix.device == 'marble'
+        run: |
+          set -euo pipefail
+          test -s "$MODULE_LISTS/modules.load.recovery" ||
+            { echo '::error::Marble requires modules.load.recovery'; exit 1; }
+          python3 -B tools/ci/tests/test_sm8450_compact.py -v
+          bash tools/ci/tests/sm8450_installer.sh "$GITHUB_WORKSPACE/AnyKernel3" "$KP/tools/mkbootimg" \
+            2>&1 | tee "$GITHUB_WORKSPACE/build-$DEVICE-installer.log"
 
       - name: Prepare gki_defconfig
         run: |
@@ -280,11 +302,6 @@ jobs:
         run: |
           set -euo pipefail
           AK3="$GITHUB_WORKSPACE/AnyKernel3"
-          # Upstream AnyKernel3 (pinned): its magiskboot handles the hdr v4
-          # vendor_boot ramdisk table ("dlkm" fragment).
-          git init -q "$AK3"
-          git -C "$AK3" fetch -q --depth=1 "$AK3_REPO" "$AK3_COMMIT"
-          git -C "$AK3" checkout -q FETCH_HEAD
           rm -rf "$AK3/.git" "$AK3/.github" "$AK3/README.md" "$AK3/modules" "$AK3/patch" "$AK3/ramdisk"
           curl -fsSL --retry 5 -o "$RUNNER_TEMP/sm8450-banner" \
             https://raw.githubusercontent.com/dopaemon/Anykernel3/f799c9f8be162ce0b0c3d43ea07207bbd8df85b6/banner
@@ -306,6 +323,26 @@ jobs:
           ZIP_NAME="DoraCore-${DEVICE}-SM8450-6.6-${{ github.event.inputs.BUILD_TARGET }}-AK3-${BUILD_DATE}.zip"
           zip -r9 "$GITHUB_WORKSPACE/$ZIP_NAME" . -x '.git*'
           echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
+
+      - name: Verify Marble DLKM images in the final ZIP
+        if: matrix.device == 'marble'
+        run: |
+          set -euo pipefail
+          checked=$(mktemp -d)
+          trap 'rm -rf "$checked"' EXIT
+          unzip -q "$ZIP_NAME" -d "$checked"
+          cd "$checked"
+          sha256sum -c --quiet payload.sha256
+          echo '### Marble DLKM image sizes in bytes' >> "$GITHUB_STEP_SUMMARY"
+          for part in vendor_dlkm system_dlkm; do
+            for img in "$part.img" "compact/$part.img"; do
+              test -s "$img" || { echo "::error::Missing $img in Marble ZIP"; exit 1; }
+              cmp "$PACK_OUT/$img" "$img"
+              grep -Fxq "$(sha256sum "./$img")" payload.sha256 ||
+                { echo "::error::Missing checksum for $img"; exit 1; }
+              stat -c '- %n — %s' "$img" >> "$GITHUB_STEP_SUMMARY"
+            done
+          done
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
