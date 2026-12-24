@@ -199,21 +199,23 @@ void lru_cast_returned(struct pglist_data *pgdat, int type, unsigned long nr)
 }
 
 /*
- * Too many of a type's pages isolated for a direct reclaimer to take
- * more (lru_cast.h): of the pages in flight, those that will come back,
- * the share r of evictions faulted back within the ghosts' window, would
- * be more than a batch; an eighth of one for a caller that may do IO and
- * FS, as upstream gives GFP_NOIO and GFP_NOFS callers eight times the
- * room. Isolated * r > batch, without the division.
+ * One reclaimer can isolate SWAP_CLUSTER_MAX pages in a single pass.
+ * Permit at least two full batches so a normal kswapd batch and small
+ * per-CPU accounting deltas cannot stall an allocating task. Scale the
+ * remaining budget by the observed fraction of pages refaulted.
  */
 bool lru_cast_too_many_isolated(struct pglist_data *pgdat, int type, unsigned long isolated,
 				bool io_fs)
 {
 	struct lru_cast_clock *c = &lru_cast_clock_of(pgdat);
-	unsigned long out = data_race(c->shadowed[type]);
-	unsigned long back = min(data_race(c->returned[type]), out);
-	unsigned long batch = io_fs ? SWAP_CLUSTER_MAX / 8 : SWAP_CLUSTER_MAX;
+	unsigned long out, back;
+	unsigned long batch = io_fs ? SWAP_CLUSTER_MAX : 8 * SWAP_CLUSTER_MAX;
 
+	if (isolated <= 2 * batch)
+		return false;
+
+	out = data_race(c->shadowed[type]);
+	back = min(data_race(c->returned[type]), out);
 	return isolated * back > batch * out;
 }
 

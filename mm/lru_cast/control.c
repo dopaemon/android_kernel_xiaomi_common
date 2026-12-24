@@ -11,9 +11,9 @@
  * key lru_cast_enabled_key covers the hooks that have no lruvec at hand
  * (reads, frees, migration).
  *
- * Boot: lru_cast=0 starts with CAST off, and the state words are not set
- * up until it is first switched on. At run time:
- * /sys/kernel/mm/lru_cast/enabled. While it is off the state words go
+ * At boot LRU_GEN_ENABLED selects MGLRU unless lru_cast=1 is given.
+ * The first activation allocates the state words. The runtime control
+ * is /sys/kernel/mm/lru_cast/enabled. While it is off the state words go
  * stale (nothing resets them at free); they are all cleared before it comes
  * back on, and with them goes all it had learnt: the shadows it left
  * (lru_cast_ghosts_forget()) and the controllers (lru_cast_tune_init()).
@@ -39,7 +39,7 @@
 DEFINE_STATIC_KEY_TRUE(lru_cast_enabled_key);
 
 /* what a new lruvec starts with */
-static bool lru_cast_active __read_mostly = true;
+static bool lru_cast_active __read_mostly = !IS_ENABLED(CONFIG_LRU_GEN_ENABLED);
 static DEFINE_MUTEX(lru_cast_switch_lock);
 
 #define LRU_CAST_BATCH	1024

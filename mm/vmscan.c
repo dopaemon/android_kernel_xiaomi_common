@@ -2933,6 +2933,10 @@ unsigned long shrink_inactive_list(unsigned long nr_to_scan,
 	__count_vm_events(PGSTEAL_ANON + file, nr_reclaimed);
 	spin_unlock_irq(&lruvec->lru_lock);
 
+	/* A direct reclaimer may be asleep even if kswapd is the only scanner. */
+	if (lru_cast_enabled())
+		wake_throttle_isolated(pgdat);
+
 	lru_note_cost(lruvec, file, stat.nr_pageout, nr_scanned - nr_reclaimed);
 	mem_cgroup_uncharge_list(&folio_list);
 	free_unref_page_list(&folio_list);
@@ -6952,7 +6956,7 @@ static int __init init_lru_gen(void)
 	debugfs_create_file("lru_gen", 0644, NULL, NULL, &lru_gen_rw_fops);
 	debugfs_create_file("lru_gen_full", 0444, NULL, NULL, &lru_gen_ro_fops);
 
-	/* CAST off (lru_cast=0): MGLRU comes on if it would have without CAST */
+	/* Honor the configured default unless CAST was requested at boot. */
 	if (IS_ENABLED(CONFIG_LRU_GEN_ENABLED) && IS_ENABLED(CONFIG_LRU_CAST) &&
 	    !lru_gen_change_state(true)) {
 		int i;

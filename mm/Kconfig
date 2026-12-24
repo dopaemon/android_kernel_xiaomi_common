@@ -1413,9 +1413,9 @@ config LRU_CAST
 	  frame, 1/1024 of memory, set up when it first runs.
 
 	  It shares storage with the multi-gen LRU. The two are never on at
-	  once. CAST is on at boot unless lru_cast=0 is given, and then the
-	  multi-gen LRU is as LRU_GEN_ENABLED says. At run time, one is
-	  switched off before the other is switched on:
+	  once. LRU_GEN_ENABLED selects MGLRU at boot. Otherwise CAST
+	  starts by default. Override the CAST choice with lru_cast=1 or
+	  lru_cast=0. At run time, switch one off before enabling the other:
 	  /sys/kernel/mm/lru_cast/enabled, /sys/kernel/mm/lru_gen/enabled.
 
 config LRU_GEN
@@ -1431,8 +1431,8 @@ config LRU_GEN_ENABLED
 	bool "Enable by default"
 	depends on LRU_GEN
 	help
-	  This option enables the multi-gen LRU by default. With LRU_CAST,
-	  only when booted with lru_cast=0.
+	  This option enables the multi-gen LRU by default, including
+	  builds with LRU_CAST unless booted with lru_cast=1.
 
 config LRU_GEN_STATS
 	bool "Full stats for debugging"

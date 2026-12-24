@@ -13,8 +13,8 @@ Boot and runtime selection
 --------------------------
 
 CONFIG_LRU_CAST requires CONFIG_LRU_GEN. The Waipio performance build
-includes both policies and boots into CAST. With the kernel argument
-``lru_cast=0``, CONFIG_LRU_GEN_ENABLED selects MGLRU at boot. If CAST
+includes both policies and boots into MGLRU (CONFIG_LRU_GEN_ENABLED).
+Pass ``lru_cast=1`` to start with CAST for testing. If CAST
 cannot allocate its state at boot it also falls back to that setting.
 
 From an administrative shell, inspect the actual policy and counters::
@@ -29,11 +29,11 @@ The low bit of ``lru_gen/enabled`` indicates the MGLRU core. A zero
 in both core switches selects the classic lists. Trying to enable either
 core while the other is active returns EBUSY. A policy change moves
 folios between lists and may take time on a busy device. To switch to
-MGLRU with all supported capabilities, then back to CAST::
+CAST for testing, then restore MGLRU with all supported capabilities::
 
-    echo 0 > lru_cast/enabled && echo 7 > lru_gen/enabled
-    cat lru_cast/enabled lru_gen/enabled
     echo 0 > lru_gen/enabled && echo 1 > lru_cast/enabled
+    cat lru_cast/enabled lru_gen/enabled
+    echo 0 > lru_cast/enabled && echo 7 > lru_gen/enabled
     cat lru_cast/enabled lru_gen/enabled
 
 Memory, swap and limits

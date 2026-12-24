@@ -29,7 +29,7 @@ userspace protocols and performance of the original Fengchi stack are unknown.
 | Frequency limits | Per-policy scaling_min_freq_limit bounds the userspace minimum request. cpufreq_health reports floor and ceiling history, OPP voltages and WALT boost intervals. |
 | Per-app CPU policy | [`/dev/thermal_apps`](../../../Documentation/ABI/testing/dev-thermal_apps) accepts a package name to request full CPU demand while it runs. Prefix the name with a minus to remove it. Shared thermal limits remain in force. |
 | Synchronization | /dev/oplus_sync provides privileged software timelines using the existing Linux sync framework. |
-| Memory | UKSM, [CAST](../../../Documentation/admin-guide/mm/lru_cast.rst) by default, optional MGLRU, UX memory helpers, dynamic readahead, proactive compaction and global reclaim tuning under /proc/oplus_mem. |
+| Memory | UKSM, MGLRU by default, optional [CAST](../../../Documentation/admin-guide/mm/lru_cast.rst), UX memory helpers, dynamic readahead, proactive compaction and global reclaim tuning under /proc/oplus_mem. |
 | Compressed swap | zram.ko stays in system_dlkm with LZ4 as the primary compressor. Packed backing blocks are an independent implementation. Packing is opt-in per device with an appropriate backing device. |
 | Storage | The referenced LineageOS fstab uses F2FS for userdata and ext4 for system partitions. EROFS page sharing and codecs apply when EROFS is actually mounted. SPADFS is optional. |
 | Network | BBR3 and FQ are kernel defaults. FQ-CoDel, BBR, BBRplus, Brutal, ipset, IPVLAN, IPVTAP and MACVTAP are available. |
@@ -50,7 +50,7 @@ owned by the HAL. Boot and manual registrations have power_mode equal to 0.
 | [BORE 7.1.0r2](../../../Documentation/scheduler/bore-android.rst) | Enabled for the fair class. Full HMBIRD retains its own weights. | `head /proc/bore` |
 | [POC Selector 3.0.2](../../../Documentation/scheduler/poc-android.rst) | Enabled. CASS and HMBIRD check placement constraints before using a candidate. | `cat /sys/kernel/poc_selector/status/active` |
 | [Nap 0.7.1](../../../Documentation/admin-guide/pm/nap-arm64.rst) | Available for testing. The Qualcomm idle governor retains its higher priority. | `cat /sys/devices/system/cpu/cpuidle/current_governor` |
-| CAST 0.3.2 | Enabled. Boot with `lru_cast=0` for MGLRU. | `cat /sys/kernel/mm/lru_cast/enabled /sys/kernel/mm/lru_gen/enabled` |
+| CAST 0.3.2 | MGLRU is the default. Use `lru_cast=1` to test CAST. | `cat /sys/kernel/mm/lru_cast/enabled /sys/kernel/mm/lru_gen/enabled` |
 | [ZRAM-IR 1.4](../../../Documentation/admin-guide/blockdev/zram.rst) | One extra attempt by default when a secondary compressor is configured. | `cat /proc/sys/vm/zram_recomp_immediate /sys/block/zram0/recomp_algorithm` |
 
 The [Charcoal patch list](https://github.com/V10lator/linux-charcoal/blob/dfe38f01a107e8f15725fb053754f612acb72ed9/PKGBUILD)
