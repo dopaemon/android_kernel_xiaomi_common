@@ -37,6 +37,12 @@ static int blank_state = 1, sec_blank_state = 1;
 
 #include "qti_battery_charger.h"
 
+/* Observed on Mayfly when the Type-C firmware rejects USB_SCOPE. */
+#define WAIPIO_SCOPE_REJECTED	514
+#define USB_SCOPE_RETRY_SEC	60
+
+static const struct battery_chg_match_data battery_chg_match_data_waipio;
+
 /* Keep the existing mAh/minute conversion for the Waipio firmware. */
 static bool fix_battery_usage = true;
 module_param(fix_battery_usage, bool, 0444);
@@ -196,6 +202,7 @@ static int battery_chg_fw_write(struct battery_chg_dev *bcdev, void *data,
 static int battery_chg_xfer(struct battery_chg_dev *bcdev, void *data, int len,
 			    u32 expected, u32 *result)
 {
+	const struct battery_charger_req_msg *req = data;
 	int generation, rc;
 
 	guard(mutex)(&bcdev->rw_lock);
@@ -206,6 +213,16 @@ static int battery_chg_xfer(struct battery_chg_dev *bcdev, void *data, int len,
 	}
 	if (bcdev->debug_battery_detected && bcdev->block_tx)
 		return expected ? -EBUSY : 0;
+
+	/*
+	 * Uevents and sysfs readers can queue behind the same failed USB
+	 * scope read. Recheck under rw_lock so only the first reaches the
+	 * DSP. Do not return a stale role or skip any control transaction.
+	 */
+	if (!expected && len == sizeof(*req) &&
+	    req->hdr.opcode == BC_USB_STATUS_GET && req->property_id == USB_SCOPE &&
+	    ktime_get_boottime_seconds() < READ_ONCE(bcdev->scope_retry_after))
+		return -ENODATA;
 
 	reinit_completion(&bcdev->ack);
 	bcdev->error_prop = false;
@@ -367,8 +384,10 @@ static void battery_chg_state_cb(void *priv, enum pmic_glink_state state)
 		return;
 	}
 	atomic_set(&bcdev->state, state);
-	if (state == PMIC_GLINK_STATE_DOWN)
+	if (state == PMIC_GLINK_STATE_DOWN) {
+		WRITE_ONCE(bcdev->scope_retry_after, 0);
 		atomic_inc(&bcdev->link_generation);
+	}
 	if (state == PMIC_GLINK_STATE_UP)
 		schedule_work(&bcdev->subsys_up_work);
 	else if (state == PMIC_GLINK_STATE_DOWN)
@@ -495,9 +514,19 @@ static bool validate_message(struct battery_chg_dev *bcdev,
 	}
 
 	if (resp_msg->ret_code) {
-		pr_err_ratelimited("Error in response for opcode %#x prop_id %u, rc=%d\n",
-			resp_msg->hdr.opcode, resp_msg->property_id,
-			(int)resp_msg->ret_code);
+		if (resp_msg->hdr.opcode == BC_USB_STATUS_GET &&
+		    resp_msg->property_id == USB_SCOPE &&
+		    resp_msg->ret_code == WAIPIO_SCOPE_REJECTED &&
+		    READ_ONCE(bcdev->typec_scope_backoff)) {
+			WRITE_ONCE(bcdev->scope_retry_after,
+				   ktime_get_boottime_seconds() + USB_SCOPE_RETRY_SEC);
+			dev_warn_once(bcdev->dev, "USB scope unavailable (rc=%u), backing off\n",
+				      resp_msg->ret_code);
+		} else {
+			pr_err_ratelimited("Error in response for opcode %#x prop_id %u, rc=%d\n",
+					   resp_msg->hdr.opcode, resp_msg->property_id,
+					   (int)resp_msg->ret_code);
+		}
 		bcdev->error_prop = true;
 		return false;
 	}
@@ -557,6 +586,15 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 		pst = &bcdev->psy_list[PSY_TYPE_USB];
 		if (validate_message(bcdev, resp_msg, len) &&
 		    resp_msg->property_id < pst->prop_count) {
+			/* Micro-USB relies on live scope reads for role changes. */
+			if (resp_msg->property_id == USB_CONNECTOR_TYPE &&
+			    bcdev->match_data == &battery_chg_match_data_waipio) {
+				WRITE_ONCE(bcdev->typec_scope_backoff,
+					   resp_msg->value == USB_CONNECTOR_TYPE_TYPEC);
+				WRITE_ONCE(bcdev->scope_retry_after, 0);
+			}
+			if (resp_msg->property_id == USB_SCOPE)
+				WRITE_ONCE(bcdev->scope_retry_after, 0);
 			pst->prop[resp_msg->property_id] = resp_msg->value;
 			ack_set = true;
 		}
@@ -1052,6 +1090,7 @@ static void handle_notification(struct battery_chg_dev *bcdev, void *data,
 		break;
 	case BC_USB_STATUS_GET:
 		pst = &bcdev->psy_list[PSY_TYPE_USB];
+		WRITE_ONCE(bcdev->scope_retry_after, 0);
 		schedule_work(&bcdev->usb_type_work);
 		break;
 	case BC_WLS_STATUS_GET:
@@ -1277,7 +1316,7 @@ static int usb_psy_set_icl(struct battery_chg_dev *bcdev, u32 prop_id, int val)
 
 	rc = write_property_id(bcdev, pst, prop_id, temp);
 	if (rc < 0) {
-		pr_err("Failed to set ICL (%u uA) rc=%d\n", temp, rc);
+		pr_err_ratelimited("Failed to set ICL (%u uA) rc=%d\n", temp, rc);
 	} else {
 		pr_debug("Set ICL to %u\n", temp);
 		bcdev->usb_icl_ua = temp;

@@ -624,6 +624,8 @@ struct battery_chg_dev {
 	struct work_struct		subsys_up_work;
 	struct work_struct		usb_type_work;
 	struct qti_micro_usb		*micro_usb;
+	bool				typec_scope_backoff;
+	unsigned long			scope_retry_after;
 	struct work_struct		battery_check_work;
 	struct work_struct		notify_blankstate_work;
 	int				fake_soc;
