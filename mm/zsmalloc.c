@@ -972,6 +972,74 @@ static void create_page_chain(struct size_class *class, struct zspage *zspage,
 }
 
 /*
+ * A swap writer can reach zsmalloc from direct reclaim or kcompressd
+ * with PF_MEMALLOC set. It cannot recurse into reclaim. If the buddy
+ * allocator has only high-atomic blocks left, even an order-0 allocation
+ * can fail while there is plenty of logical space in zram.
+ *
+ * Keep a small pool of ordinary pages shared across zram devices. Only
+ * the blocking GFP_NOIO retry may use it. Take the entire missing tail
+ * of a zspage or none, without waiting for another swap writer. Refill
+ * with fresh pages outside reclaim, never with live or migrated pages.
+ */
+#define ZS_RESERVE_PAGES (4 * ZS_MAX_PAGES_PER_ZSPAGE)
+
+static DEFINE_SPINLOCK(zs_reserve_lock);
+static struct page *zs_reserve[ZS_RESERVE_PAGES];
+static unsigned int zs_reserve_nr;
+static void zs_refill_reserve(struct work_struct *work);
+static DECLARE_DELAYED_WORK(zs_reserve_work, zs_refill_reserve);
+
+static bool zs_reserve_eligible(gfp_t gfp)
+{
+	/* Match only the movable pages used by zram's synchronous write. */
+	return IS_ENABLED(CONFIG_ZRAM) && IS_ENABLED(CONFIG_ARM64) &&
+	       IS_ENABLED(CONFIG_COMPACTION) && !IS_ENABLED(CONFIG_NUMA) &&
+	       (current->flags & PF_MEMALLOC) &&
+	       (gfp & ~(__GFP_CMA | __GFP_NOWARN)) ==
+			(GFP_NOIO | __GFP_HIGHMEM | __GFP_MOVABLE);
+}
+
+static void zs_refill_reserve(struct work_struct *work)
+{
+	unsigned int budget = ZS_RESERVE_PAGES;
+
+	while (budget-- && READ_ONCE(zs_reserve_nr) < ZS_RESERVE_PAGES) {
+		struct page *page;
+
+		page = alloc_page(GFP_NOWAIT | __GFP_NOMEMALLOC | __GFP_NOWARN);
+		if (!page)
+			break;
+
+		spin_lock(&zs_reserve_lock);
+		if (unlikely(zs_reserve_nr == ZS_RESERVE_PAGES)) {
+			spin_unlock(&zs_reserve_lock);
+			__free_page(page);
+			break;
+		}
+		zs_reserve[zs_reserve_nr] = page;
+		WRITE_ONCE(zs_reserve_nr, zs_reserve_nr + 1);
+		spin_unlock(&zs_reserve_lock);
+	}
+}
+
+static bool zs_take_reserve(struct page **pages, unsigned int nr)
+{
+	bool ok;
+
+	spin_lock(&zs_reserve_lock);
+	ok = zs_reserve_nr >= nr;
+	if (ok) {
+		WRITE_ONCE(zs_reserve_nr, zs_reserve_nr - nr);
+		memcpy(pages, &zs_reserve[zs_reserve_nr], nr * sizeof(*pages));
+		memset(&zs_reserve[zs_reserve_nr], 0, nr * sizeof(*pages));
+	}
+	spin_unlock(&zs_reserve_lock);
+	schedule_delayed_work(&zs_reserve_work, HZ);
+	return ok;
+}
+
+/*
  * Allocate a zspage for the given size class
  */
 static struct zspage *alloc_zspage(struct zs_pool *pool,
@@ -991,22 +1059,26 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
 	zspage->magic = ZSPAGE_MAGIC;
 	migrate_lock_init(zspage);
 
+	if (unlikely(zs_reserve_eligible(gfp)))
+		gfp |= __GFP_NOWARN;
+
 	for (i = 0; i < class->pages_per_zspage; i++) {
-		struct page *page;
+		pages[i] = alloc_page(gfp);
+		if (likely(pages[i]))
+			continue;
 
-		page = alloc_page(gfp);
-		if (!page) {
-			while (--i >= 0) {
-				dec_zone_page_state(pages[i], NR_ZSPAGES);
-				__free_page(pages[i]);
-			}
-			cache_free_zspage(pool, zspage);
-			return NULL;
-		}
+		if (zs_reserve_eligible(gfp) &&
+		    zs_take_reserve(pages + i, class->pages_per_zspage - i))
+			break;
 
-		inc_zone_page_state(page, NR_ZSPAGES);
-		pages[i] = page;
+		while (--i >= 0)
+			__free_page(pages[i]);
+		cache_free_zspage(pool, zspage);
+		return NULL;
 	}
+
+	for (i = 0; i < class->pages_per_zspage; i++)
+		inc_zone_page_state(pages[i], NR_ZSPAGES);
 
 	create_page_chain(class, zspage, pages);
 	init_zspage(class, zspage);
@@ -2355,6 +2427,10 @@ static int __init zs_init(void)
 
 	zs_stat_init();
 
+	if (IS_ENABLED(CONFIG_ZRAM) && IS_ENABLED(CONFIG_ARM64) &&
+	    IS_ENABLED(CONFIG_COMPACTION) && !IS_ENABLED(CONFIG_NUMA))
+		zs_refill_reserve(NULL);
+
 	return 0;
 
 out:
@@ -2367,6 +2443,10 @@ static void __exit zs_exit(void)
 	zpool_unregister_driver(&zs_zpool_driver);
 #endif
 	cpuhp_remove_state(CPUHP_MM_ZS_PREPARE);
+
+	cancel_delayed_work_sync(&zs_reserve_work);
+	while (zs_reserve_nr)
+		__free_page(zs_reserve[--zs_reserve_nr]);
 
 	zs_stat_exit();
 }
