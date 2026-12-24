@@ -1,0 +1,10 @@
+diff --git a/properties/system.prop b/properties/system.prop
+--- a/properties/system.prop
++++ b/properties/system.prop
+@@ -1,2 +1,6 @@
++# Sensor calibration reports lux samples at INFO while the panel is on.
++log.tag.libsensor-ssccalapi=W
++log.tag.sensors=W
++
+ # Xiaomi
+ ro.product.mod_device=mayfly

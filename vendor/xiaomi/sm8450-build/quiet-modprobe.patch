@@ -1,0 +1,20 @@
+diff --git a/rootdir/bin/vendor_modprobe.sh b/rootdir/bin/vendor_modprobe.sh
+--- a/rootdir/bin/vendor_modprobe.sh
++++ b/rootdir/bin/vendor_modprobe.sh
+@@ -9,5 +9,5 @@
+ VENDOR_DLKM_DIR="/vendor_dlkm/lib/modules"
+
+-MODPROBE="/vendor/bin/modprobe"
++MODPROBE="/vendor/bin/modprobe -q"
+
+ # vendor modules partition could be /vendor/lib/modules or /vendor_dlkm/lib/modules
+diff --git a/rootdir/etc/init.qti.kernel.rc b/rootdir/etc/init.qti.kernel.rc
+--- a/rootdir/etc/init.qti.kernel.rc
++++ b/rootdir/etc/init.qti.kernel.rc
+@@ -179,5 +179,5 @@
+     disabled
+
+-service gki.modprobe /vendor/bin/modprobe -b -s -p --all=/system_dlkm/lib/modules/modules.load
++service gki.modprobe /vendor/bin/modprobe -b -s -q -p --all=/system_dlkm/lib/modules/modules.load
+     class main
+     user root

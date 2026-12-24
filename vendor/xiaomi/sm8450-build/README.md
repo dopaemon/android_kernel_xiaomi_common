@@ -169,3 +169,30 @@ framework fails to signal an exit, an administrator can stop HMBIRD with
 `echo 0 > /proc/hmbird_sched/scx_enable`. Keep SELinux enforcing. Check
 the built vendor init file, the HAL selection and device policy if the
 property changes while the scheduler remains inactive.
+
+## Reducing log volume on LineageOS
+
+The kernel keeps MGLRU as the Waipio default. CAST is available for
+comparison with `lru_cast=1`. See [Mayfly performance controls](mayfly.md#performance-controls).
+
+Two companion patches cover logging in Android userspace. Apply the
+[loader patch](quiet-modprobe.patch) in the SM8450 common device project.
+It passes `-q` to the two boot module loaders. Module order, dependencies,
+parallelism, exit codes and warning/error reporting are preserved. The
+[Mayfly patch](mayfly-sensor-logging.patch) sets the minimum log level
+for `sensors` and `libsensor-ssccalapi` to warning. Both tags are device-wide.
+Sampling and the display power notification path remain enabled.
+
+From the ROM checkout root, set `build_dir` to this directory and run
+
+```sh
+build_dir="$PWD/kernel/platform/kernel-6.6/vendor/xiaomi/sm8450-kernel/vendor/xiaomi/sm8450-build"
+git -C device/xiaomi/sm8450-common apply --check "$build_dir/quiet-modprobe.patch"
+git -C device/xiaomi/mayfly apply --check "$build_dir/mayfly-sensor-logging.patch"
+git -C device/xiaomi/sm8450-common apply "$build_dir/quiet-modprobe.patch"
+git -C device/xiaomi/mayfly apply "$build_dir/mayfly-sensor-logging.patch"
+```
+
+The patch bases are `7c191bb2d19d9c8d03371fe7fa38be0906fa05bd` for
+sm8450-common and `7428d6999fbc9298c6f6b8ba58efbbb89d7764b4` for mayfly
+in the cupid-development projects. Rebuild the ROM for these two changes.
