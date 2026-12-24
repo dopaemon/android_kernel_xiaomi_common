@@ -134,8 +134,26 @@ def check_charger(path, board, nodes):
             raise ValueError(f'{path}: unexpected {flag} setting for {board}')
 
 
+def check_marble_display(path, nodes):
+    # An omitted status enables the device. Removing it from the MDP
+    # connector list alone does not prevent it from probing during splash.
+    active = []
+    for name, props in nodes.items():
+        compatible = props.get('compatible', b'').split(b'\0')
+        if props.get('status', b'okay\0') not in (b'okay\0', b'ok\0'):
+            continue
+        if b'qcom,dp-display' in compatible:
+            raise ValueError(f'{path}: unexpected active DisplayPort on Marble: {name}')
+        if b'qcom,dsi-display' in compatible:
+            active.append(props.get('label', b'').rstrip(b'\0'))
+    if active != [b'primary']:
+        raise ValueError(f'{path}: Marble needs only the primary DSI display, got {active}')
+
+
 def check_bindings(path, board, adsp_span=None):
     nodes = read_nodes(path)
+    if board == 'marble':
+        check_marble_display(path, nodes)
     check_charger(path, board, nodes)
     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
                 for properties in nodes.values() if 'phandle' in properties}
