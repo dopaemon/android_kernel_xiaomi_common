@@ -1016,6 +1016,7 @@ struct tcp_server_args {
 
 static int tcp_server(const char *cgroup, void *arg)
 {
+	static uint8_t buf[0x100000];
 	struct tcp_server_args *srv_args = arg;
 	struct sockaddr_in6 saddr = { 0 };
 	socklen_t slen = sizeof(saddr);
@@ -1025,7 +1026,7 @@ static int tcp_server(const char *cgroup, void *arg)
 	ctl_fd = srv_args->ctl[1];
 
 	saddr.sin6_family = AF_INET6;
-	saddr.sin6_addr = in6addr_any;
+	saddr.sin6_addr = in6addr_loopback;
 	saddr.sin6_port = htons(srv_args->port);
 
 	sk = socket(AF_INET6, SOCK_STREAM, 0);
@@ -1052,16 +1053,14 @@ static int tcp_server(const char *cgroup, void *arg)
 		goto cleanup;
 	}
 
+	ret = -1;
 	client_sk = accept(sk, NULL, NULL);
 	if (client_sk < 0)
 		goto cleanup;
 
-	ret = -1;
 	for (;;) {
-		uint8_t buf[0x100000];
-
-		if (write(client_sk, buf, sizeof(buf)) <= 0) {
-			if (errno == ECONNRESET)
+		if (send(client_sk, buf, sizeof(buf), MSG_NOSIGNAL) < 0) {
+			if (errno == ECONNRESET || errno == EPIPE)
 				ret = 0;
 			break;
 		}
@@ -1084,6 +1083,8 @@ static int tcp_client(const char *cgroup, unsigned short port)
 	long allocated;
 
 	allocated = cg_read_long(cgroup, "memory.current");
+	if (allocated < 0)
+		return KSFT_FAIL;
 	snprintf(servport, sizeof(servport), "%hu", port);
 	ret = getaddrinfo(server, servport, NULL, &ai);
 	if (ret)
@@ -1111,11 +1112,12 @@ static int tcp_client(const char *cgroup, unsigned short port)
 		if (current < 0 || sock < 0)
 			goto close_sk;
 
-		/* exclude the memory not related to socket connection */
-		if (values_close(current - allocated, sock, 10)) {
+		/* An empty queue can make both counters zero before accounting. */
+		if (sock > 0 && values_close(current - allocated, sock, 10)) {
 			ret = KSFT_PASS;
 			break;
 		}
+		usleep(10000);
 	}
 
 close_sk:
@@ -1136,7 +1138,8 @@ free_ainfo:
 static int test_memcg_sock(const char *root)
 {
 	int bind_retries = 5, ret = KSFT_FAIL, pid, err;
-	int retries = 100;
+	int retries = 500;
+	long sock;
 	unsigned short port;
 	char *memcg;
 
@@ -1186,16 +1189,15 @@ static int test_memcg_sock(const char *root)
 	if (tcp_client(memcg, port) != KSFT_PASS)
 		goto cleanup;
 
-	waitpid(pid, &err, 0);
-	if (WEXITSTATUS(err))
+	if (waitpid(pid, &err, 0) != pid || !WIFEXITED(err) || WEXITSTATUS(err))
 		goto cleanup;
 
 	if (cg_read_long(memcg, "memory.current") < 0)
 		goto cleanup;
 
-	/* TCP cleanup and the per-CPU memory counters can lag task exit. */
-	while (cg_read_key_long(memcg, "memory.stat", "sock ")) {
-		if (!--retries)
+	/* Small updates may wait for the periodic two-second rstat flush. */
+	while ((sock = cg_read_key_long(memcg, "memory.stat", "sock "))) {
+		if (sock < 0 || !--retries)
 			goto cleanup;
 		usleep(10000);
 	}
