@@ -17,6 +17,7 @@
 # Required environment:
 #   DIST          Kleaf dist directory (Image, *.ko, *.dtb, *.dtbo, ...)
 #   MODULE_LISTS  directory with modules.load{,.vendor_boot} and modules.blocklist*
+#                 plus modules.load.recovery for the Marble 6.6 compact set
 #   KERNEL_SERIES 5.10 or 6.6
 #   OUT           AnyKernel3 staging directory
 #   DEVICE        device the zip is for (picks its overclock variants)
@@ -26,6 +27,7 @@
 
 set -euo pipefail
 export LC_ALL=C
+CI_TOOLS=$(cd "$(dirname "$0")" && pwd)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 require_file() { [ -f "$1" ] && [ -s "$1" ] || die "missing or empty $1"; }
@@ -52,6 +54,9 @@ else
   [ -f "$SYSTEM_LOAD" ] || SYSTEM_LOAD=$DIST/system_dlkm.modules.load
   require_file "$SYSTEM_LOAD"
   require_file "$MODULE_LISTS/modules.blocklist.system_dlkm"
+  if [[ $DEVICE == marble ]]; then
+    require_file "$MODULE_LISTS/modules.load.recovery"
+  fi
 fi
 
 mkdir -p "$OUT"
@@ -168,6 +173,55 @@ build_modules() {
     [ "$missing" = 0 ] || exit 1
     require_file "$out/lib/modules/modules.load"
   fi
+}
+
+# Build smaller fallbacks for Marble ROMs with no spare super space.
+# Keep the normal payload intact. The compact set gets its own depmod run.
+compact_ext4() {
+  local part=$1 label=$2 etc_label=$3 src=$4 img=$5
+  local fc="$WORK/$part.fc" inodes blocks
+  mkdir -p "$src/etc"
+  printf '# %s contains kernel modules only.\n' "$part" > "$src/etc/build.prop"
+  printf '/%s(/.*)? %s\n/%s/etc(/.*)? %s\n' "$part" "$label" "$part" "$etc_label" > "$fc"
+  chmod 0755 "$src" "$src/etc" "$src/lib" "$src/lib/modules"
+  chmod 0644 "$src/etc/build.prop" "$src/lib/modules/"*
+  # Reserve inodes for the files actually staged plus ext4 bookkeeping.
+  # A large provisional filesystem otherwise keeps thousands of unused
+  # inodes even after resize2fs -M.
+  inodes=$(find "$src" -printf 'x' | wc -c)
+  inodes=$(( (inodes + 24 + 15) / 16 * 16 ))
+  blocks=$(find "$src" -type f -printf '%s\n' | awk '{ n += int(($1+4095)/4096) } END { print n }')
+  mkfs.ext4 -q -F -b 4096 -I 256 -m 0 -N "$inodes" -L "$part" -E root_owner=0:0 \
+    -O ^has_journal,^resize_inode,^orphan_file,^metadata_csum_seed,^inline_data \
+    "$img" $((blocks + inodes / 16 + 128))
+  "$E2FSDROID" -e -a "/$part" -f "$src" -S "$fc" "$img"
+  e2fsck -fn "$img"
+  resize2fs -M "$img"
+  e2fsck -fn "$img"
+  "${AVBTOOL[@]}" add_hashtree_footer --partition_name "$part" --hash_algorithm sha256 --image "$img"
+  "${AVBTOOL[@]}" verify_image --image "$img"
+  stat -c '%n %s bytes' "$img"
+}
+
+compact_marble() {
+  local root="$WORK/compact" dir
+  local E2FSDROID
+  E2FSDROID=$(find_tool e2fsdroid) || die "compact DLKM needs e2fsdroid"
+  mkdir -p "$OUT/compact"
+  python3 "$CI_TOOLS/sm8450_compact.py" "$WORK" "$MODULE_LISTS" "$DIST"
+  local DIST="$root/dist"
+  build_modules "$root/system_dlkm" system_dlkm/ "$root/depmod_system" \
+    "$WORK/compact-system.list" "$WORK/compact-system.list"
+  build_modules "$root/vendor_dlkm" vendor_dlkm/ "$root/depmod_vendor" \
+    "$WORK/compact-vendor.list" "$MODULE_LISTS/modules.load" \
+    "$root/depmod_system/lib/modules/0.0/system_dlkm"
+  for dir in vendor_dlkm system_dlkm; do
+    cp "$WORK/$dir/lib/modules/modules.blocklist" "$root/$dir/lib/modules/"
+  done
+  compact_ext4 vendor_dlkm u:object_r:vendor_file:s0 u:object_r:vendor_configs_file:s0 \
+    "$root/vendor_dlkm" "$OUT/compact/vendor_dlkm.img"
+  compact_ext4 system_dlkm u:object_r:system_dlkm_file:s0 u:object_r:system_dlkm_file:s0 \
+    "$root/system_dlkm" "$OUT/compact/system_dlkm.img"
 }
 
 # make_ext4 <partition> <selinux label> <etc label> <lib/modules dir> <out.img>
@@ -352,6 +406,11 @@ log "vendor_dlkm.img / system_dlkm.img"
 make_ext4 vendor_dlkm u:object_r:vendor_file:s0 u:object_r:vendor_configs_file:s0 "$WORK/vendor_dlkm/lib/modules" "$OUT/vendor_dlkm.img"
 if [ "$HAS_SYSTEM_DLKM" = 1 ]; then
   make_ext4 system_dlkm u:object_r:system_dlkm_file:s0 u:object_r:system_dlkm_file:s0 "$WORK/system_dlkm/lib/modules" "$OUT/system_dlkm.img"
+fi
+
+if [[ $DEVICE == marble && $KERNEL_SERIES == 6.6 ]]; then
+  log "Marble compact DLKM"
+  compact_marble
 fi
 
 log "AnyKernel3 payload"
