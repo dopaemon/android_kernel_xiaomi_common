@@ -145,12 +145,11 @@ int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
 		return -EINVAL;
 	}
 	if (atomic_read(&pocket_disable_gestures)) {
-		pr_info("gesture of type %d with value %d ignored due to pocket/nonui mode\n",
-			sensor_type, value);
+		pr_debug_ratelimited("gesture %d (%d) ignored in pocket/nonui mode\n",
+				     sensor_type, value);
 	} else if (!atomic_read(&suspended)) {
-		pr_info("gesture of type %d with value %d ignored because touch"
-			"screen is in resume state\n",
-			sensor_type, value);
+		pr_debug_ratelimited("gesture %d (%d) ignored while awake\n",
+				     sensor_type, value);
 	} else {
 		sensor = oneshot_sensor_map[sensor_type];
 		atomic_set(&sensor->pending_event, value);
