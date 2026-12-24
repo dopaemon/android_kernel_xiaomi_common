@@ -39,8 +39,14 @@ check_mapping() { [ "$testcase" != mounted ]; }
 mountpoint() { return 1; }
 httools_static() { if [ "$testcase" = signed ]; then echo enabled; else echo disabled; fi; }
 lptools_static() {
+  echo "$*" >> "$work/lpcalls"
   case "$1" in
-    free) echo 'Free space: 16384' ;;
+    free)
+      case "$testcase" in
+        compact-grow) echo 'Free space: 16384' ;;
+        compact*) echo 'Free space: 0' ;;
+        *) echo 'Free space: 16384' ;;
+      esac ;;
     map|unmap) return 0 ;;
     resize) truncate -s "$3" "$work/mock/$2" ;;
     *) return 1 ;;
@@ -66,7 +72,8 @@ dd() {
     "of=$BACKUP/"*) ;;
     *) echo "unexpected dd destination" >&2; return 1 ;;
   esac
-  if [ "${testcase%%-*}" = io ] && [ "$2" = "of=$work/mock/vendor_boot$SLOT" ] &&
+  if { [ "${testcase%%-*}" = io ] || [ "$testcase" = compact-io ]; } &&
+     [ "$2" = "of=$work/mock/vendor_boot$SLOT" ] &&
      [ ! -e interrupted ]; then
     touch interrupted
     case "$testcase" in
@@ -96,15 +103,16 @@ exercise() (
   export series=$1 testcase=$2
   export SLOT=_a DEVICE=mayfly
   [[ $testcase != slotb ]] || SLOT=_b
+  if [[ $testcase == compact* ]]; then DEVICE=marble; SLOT=_b; fi
   export BLOCK="$work/mock/boot$SLOT"
-  rm -rf mock saved zip writes
+  rm -rf mock saved zip writes lpcalls
   mkdir -p zip/{boot-files,vendor_boot-files,vendor_boot_modules} mock
   cp -a "$tools" zip/tools
   cd zip
   export AKHOME=$PWD
-  sed -e 's/@DEVICE@/mayfly/g' -e 's/@KERNEL_STRING@/DoraCore mayfly/g' \
+  sed -e "s/@DEVICE@/$DEVICE/g" -e "s/@KERNEL_STRING@/DoraCore $DEVICE/g" \
     "$ci/sm8450_anykernel.sh" > anykernel.sh
-  echo 'DoraCore mayfly' > doracore-info.txt
+  echo "DoraCore $DEVICE" > doracore-info.txt
   echo newkernel > boot-files/Image
   echo newdtb > vendor_boot-files/dtb
   echo newmodule > vendor_boot_modules/abc.ko
@@ -138,15 +146,69 @@ exercise() (
       if [[ $testcase = oc ]]; then truncate -s 16384 dtbo-oc/dtbo-oc144.img; fi ;;
     grow|io*) truncate -s 8192 ../mock/vendor_dlkm_a ;;
     full) truncate -s 65536 vendor_dlkm.img ;;
+    compact*)
+      mkdir compact
+      for p in vendor_dlkm system_dlkm; do
+        length=8192
+        if [[ $p = vendor_dlkm ]]; then length=12288; fi
+        echo "compact $p" > "compact/$p.img"
+        truncate -s "$length" "compact/$p.img"
+        printf 'AVBf%s' "$p" | dd of="compact/$p.img" bs=1 seek=$((length - 64)) conv=notrunc 2>/dev/null
+      done
+      case $testcase in
+        compact-full) ;;
+        compact-grow) truncate -s 32768 vendor_dlkm.img ;;
+        *) truncate -s 65536 vendor_dlkm.img; truncate -s 32768 system_dlkm.img ;;
+      esac
+      case $testcase in
+        compact-small) truncate -s 8192 ../mock/vendor_dlkm_b ;;
+        compact-sys) truncate -s 4096 ../mock/system_dlkm_b ;;
+        compact-unaligned) truncate -s 16383 ../mock/vendor_dlkm_b ;;
+        compact-exact) truncate -s 12288 ../mock/vendor_dlkm_b; truncate -s 8192 ../mock/system_dlkm_b ;;
+        compact-missing) rm compact/system_dlkm.img ;;
+        compact-wrong) sed -i 's/marble/mayfly/g' anykernel.sh ;;
+      esac ;;
   esac
   cp -a ../mock ../saved
+  if [[ $testcase == compact-missing || $testcase == compact-wrong ]]; then
+    if bash "$ci/sm8450_prepare_ak3.sh" "$PWD" "$series" > ../log 2>&1; then
+      echo "Accepted invalid package $testcase"; exit 1
+    fi
+    grep -Eq 'Missing compact/|Unexpected compact payload' ../log
+    echo "PASS $series $testcase"
+    exit 0
+  fi
   bash "$ci/sm8450_prepare_ak3.sh" "$PWD" "$series" >/dev/null
   if [[ $testcase = damaged ]]; then echo damaged >> vendor_boot_modules/abc.ko; fi
+  case $testcase in
+    compact-damaged) echo damaged >> compact/vendor_dlkm.img ;;
+    compact-unchecked) sed -i '/compact\/vendor_dlkm.img/d' payload.sha256 ;;
+    compact-device) DEVICE=mayfly ;;
+    compact-footer)
+      printf 'bad!' | dd of=compact/system_dlkm.img bs=1 seek=8128 conv=notrunc 2>/dev/null
+      sed -i '/compact\/system_dlkm.img/d' payload.sha256
+      sha256sum ./compact/system_dlkm.img >> payload.sha256 ;;
+  esac
   rc=0
   qemu-arm "$tools/busybox" ash ../runner > ../log 2>&1 || rc=$?
   case $testcase in
-    ok|short|grow|slotb|oc)
+    compact|compact-exact)
       if (( rc != 0 )); then tail -30 ../log; exit 1; fi
+      grep -q 'Using compact' ../log
+      [[ $(cat ../lpcalls) == free && $(wc -l < ../writes) == 5 ]]
+      grep -q "/boot$SLOT$" <(tail -1 ../writes)
+      cmp dtbo.img "../mock/dtbo$SLOT"
+      for p in vendor_dlkm system_dlkm; do
+        size=$(stat -c %s "../saved/$p$SLOT")
+        head -c -4096 "compact/$p.img" > expected
+        truncate -s "$((size - 4096))" expected
+        tail -c 4096 "compact/$p.img" >> expected
+        cmp expected "../mock/$p$SLOT"
+      done
+      ;;
+    ok|short|grow|slotb|oc|compact-full|compact-grow)
+      if (( rc != 0 )); then tail -30 ../log; exit 1; fi
+      if grep -q 'Using compact' ../log; then exit 1; fi
       if [[ $testcase = oc ]]; then grep -q selected dtbo.img; fi
       for p in dtbo vendor_dlkm system_dlkm; do
         if [[ -f $p.img ]]; then cmp "$p.img" "../mock/$p$SLOT"; fi
@@ -165,7 +227,8 @@ exercise() (
       else
         diff -qr ../mock ../saved
       fi
-      if [[ $testcase = io || $testcase = io-untouched ]]; then
+      if [[ $testcase == compact-io ]]; then [[ $(cat ../lpcalls) == free ]]; fi
+      if [[ $testcase = io || $testcase = io-untouched || $testcase = compact-io ]]; then
         grep -q 'Original images restored and verified' ../log
       elif [[ $testcase != io-badbackup ]]; then
         test ! -e ../writes
@@ -182,3 +245,7 @@ for series in 5.10 6.6; do
 done
 exercise 6.6 missing
 exercise 5.10 unexpected
+for testcase in compact compact-exact compact-full compact-grow compact-small compact-sys compact-unaligned \
+                compact-missing compact-wrong compact-damaged compact-unchecked compact-device compact-footer compact-io; do
+  exercise 6.6 "$testcase"
+done

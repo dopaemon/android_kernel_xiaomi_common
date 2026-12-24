@@ -47,7 +47,7 @@ check_mapping() {
 }
 
 check_payload() {
-  local mod boot line
+  local mod boot line part
   cd "$AKHOME" || abort "Cannot open the installer directory."
   [ -s payload.sha256 ] && sha256sum -c payload.sha256 >/dev/null ||
     abort "Payload missing or damaged. Download the zip again."
@@ -59,6 +59,15 @@ check_payload() {
       LOGICAL=vendor_dlkm ;;
     *) abort "Unknown kernel series." ;;
   esac
+  if [ -e compact ] || [ -L compact ]; then
+    [ "$SERIES" = 6.6 ] && [ "$DEVICE" = marble ] &&
+      [ -d compact ] && [ ! -L compact ] || abort "Unexpected compact payload."
+    for part in $LOGICAL; do
+      [ -f "compact/$part.img" ] && [ ! -L "compact/$part.img" ] &&
+        awk -v path="./compact/$part.img" '$2 == path {n++} END {exit n != 1}' payload.sha256 ||
+        abort "Missing or unchecked compact $part."
+    done
+  fi
   case "$SLOT" in _a|_b) ;; *) abort "Invalid A/B slot." ;; esac
   [ ! -d /postinstall/tmp ] && [ "$SLOT_SELECT" != inactive ] ||
     abort "Only active-slot recovery installs are supported."
@@ -79,7 +88,10 @@ check_payload() {
 
 preflight() {
   local part dev size needed growth=0 free flags seen="" node
+  local compact=0 fits=1 small
   PARTS="$LOGICAL dtbo vendor_boot boot"
+  DLKM_DIR=$AKHOME
+  if [ -d "$AKHOME/compact" ]; then compact=1; fi
   WORK="$AKHOME/doracore"
   mkdir "$WORK" || abort "Cannot create staging directory."
   if [ "$SERIES" = 5.10 ] && slot_block system_dlkm >/dev/null; then
@@ -105,13 +117,28 @@ preflight() {
     needed=$(bytes "$AKHOME/$part.img") || abort "Missing $part image."
     [ "$needed" -gt 0 ] && [ $((needed % 4096)) -eq 0 ] ||
       abort "Invalid $part size."
+    ui_print "$part$SLOT capacity $size bytes, full image $needed bytes"
     if [ "$needed" -gt "$size" ]; then growth=$((growth + needed - size)); fi
+    if [ "$compact" = 1 ]; then
+      small=$(bytes "$AKHOME/compact/$part.img") || abort "Missing compact $part image."
+      [ "$small" -gt 4096 ] && [ "$small" -lt "$needed" ] &&
+        [ $((small % 4096)) -eq 0 ] || abort "Invalid compact $part geometry."
+      ui_print "$part$SLOT compact image $small bytes"
+      if [ "$small" -gt "$size" ] || [ $((size % 4096)) -ne 0 ]; then fits=0; fi
+    fi
   done
   if [ "$growth" -gt 0 ]; then
     free=$(lptools_static free 2>&1) || abort "Cannot query super capacity."
     free=$(echo "$free" | awk '/Free space:/ {print $3} /^[0-9]+$/ {print $1}')
     case "$free" in ''|*[!0-9]*) abort "Unknown super capacity." ;; esac
-    [ "$free" -ge "$growth" ] || abort "Not enough space in super."
+    ui_print "super needs $growth extra bytes, $free bytes available"
+    if [ "$free" -lt "$growth" ]; then
+      [ "$compact" = 1 ] && [ "$fits" = 1 ] ||
+        abort "Not enough space in super. No partitions changed."
+      DLKM_DIR="$AKHOME/compact"
+      ui_print "Using compact Marble modules. Keeping both partition sizes." \
+        "Optional network, USB and debug modules are omitted."
+    fi
   fi
   # Keep the ROM's AVB policy. Do not modify installed vbmeta partitions.
   flags=$(httools_static disable-flags) || abort "Cannot check ROM verification policy."
@@ -130,6 +157,12 @@ backup_partitions() {
   size=$(cat "$WORK/vendor_boot.size") || abort "Missing vendor_boot size."
   # Two unpacked copies and the staged image must coexist during checks.
   scratch=$((2 * scratch + 3 * size + 67108864))
+  if [ "$DLKM_DIR" != "$AKHOME" ]; then
+    for part in $LOGICAL; do
+      size=$(cat "$WORK/$part.size") || abort "Missing $part size."
+      scratch=$((scratch + size))
+    done
+  fi
   umask 077
   if mountpoint -q /data && [ -d /data/media/0 ] &&
      space_for /data "$((total + 16777216))" &&
@@ -248,6 +281,29 @@ unpack_vendor() {
     abort "Failed to unpack vendor_boot v4."
 }
 
+# Match avbtool resize_image for raw DLKM images. Move only the last
+# footer block across a zero-filled gap. Preserve all hashed bytes, FEC,
+# vbmeta and the input image in the checked ZIP.
+stage_compact() {
+  local part="$1" input="$DLKM_DIR/$1.img" output="$WORK/$1.img"
+  local size length body footer="$WORK/$1.footer"
+  size=$(cat "$WORK/$part.size") || return 1
+  length=$(bytes "$input") || return 1
+  [ "$length" -gt 4096 ] && [ "$length" -le "$size" ] &&
+    [ $((length % 4096 + size % 4096)) -eq 0 ] || return 1
+  body=$((length - 4096))
+  tail -c 4096 "$input" > "$footer" &&
+    [ "$(bytes "$footer")" = 4096 ] &&
+    [ "$(tail -c 64 "$footer" | head -c 4)" = AVBf ] || return 1
+  head -c "$body" "$input" > "$output" &&
+    [ "$(bytes "$output")" = "$body" ] &&
+    truncate -s "$((size - 4096))" "$output" &&
+    cat "$footer" >> "$output" &&
+    [ "$(bytes "$output")" = "$size" ] &&
+    cmp -s -n "$body" "$input" "$output" &&
+    tail -c 4096 "$output" | cmp -s "$footer" -
+}
+
 stage_images() {
   local part size
   # AK3 setup_ak has copied boot-files/Image into AKHOME.
@@ -293,7 +349,11 @@ stage_images() {
       truncate -s "$size" "$WORK/$part.img" || abort "$part does not fit."
   done
   for part in $LOGICAL dtbo; do
-    ln -s "$AKHOME/$part.img" "$WORK/$part.img" || abort "Missing $part image."
+    if [ "$part" != dtbo ] && [ "$DLKM_DIR" != "$AKHOME" ]; then
+      stage_compact "$part" || abort "Cannot stage compact $part."
+    else
+      ln -s "$AKHOME/$part.img" "$WORK/$part.img" || abort "Missing $part image."
+    fi
   done
 }
 
@@ -303,12 +363,14 @@ stage_images() {
 map_size() {
   local part="$1" size="$2" dev current
   dev=$(slot_block "$part") || {
+    [ "$DLKM_DIR" = "$AKHOME" ] || return 1
     lptools_static map "$part$SLOT" || return 1
     dev=$(slot_block "$part") || return 1
   }
   check_mapping "$part" "$dev" || return 1
   current=$(blockdev --getsize64 "$dev") || return 1
   [ "$current" != "$size" ] || return 0
+  [ "$DLKM_DIR" = "$AKHOME" ] || return 1
   lptools_static unmap "$part$SLOT" || return 1
   if ! lptools_static resize "$part$SLOT" "$size"; then
     lptools_static map "$part$SLOT"

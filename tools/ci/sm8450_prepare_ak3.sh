@@ -15,6 +15,21 @@ for f in anykernel.sh doracore-info.txt tools/ak3-core.sh tools/magiskboot tools
   [[ -f "$f" && -s "$f" ]] || { echo "Missing or empty $f" >&2; exit 1; }
 done
 [[ ! -e vendor_dlkm.img.prop_offset && ! -e system_dlkm.img.prop_offset ]]
+if [[ -e compact || -L compact ]]; then
+  [[ $2 == 6.6 && -d compact && ! -L compact ]] &&
+    grep -Fxq 'device.name1=marble' anykernel.sh &&
+    grep -Fxq 'DEVICE=marble;' anykernel.sh ||
+    { echo 'Unexpected compact payload' >&2; exit 1; }
+  for f in vendor_dlkm.img system_dlkm.img; do
+    [[ -f compact/$f && ! -L compact/$f ]] ||
+      { echo "Missing compact/$f" >&2; exit 1; }
+    size=$(stat -c %s "compact/$f")
+    full=$(stat -c %s "$f")
+    (( size > 4096 && size < full && size % 4096 == 0 )) &&
+      [[ $(tail -c 64 "compact/$f" | head -c 4) == AVBf ]] ||
+      { echo "Invalid compact/$f" >&2; exit 1; }
+  done
+fi
 for f in vendor_boot_modules/{modules.alias,modules.softdep}; do
   [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
