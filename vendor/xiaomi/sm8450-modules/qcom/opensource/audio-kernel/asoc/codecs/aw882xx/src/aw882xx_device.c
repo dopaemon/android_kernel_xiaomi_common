@@ -96,7 +96,7 @@ static int aw_dev_dsp_fw_update(struct aw_device *aw_dev)
 	}
 	mutex_unlock(&g_ext_dsp_prof_wr_lock);
 
-	aw_dev_info(aw_dev->dev, "load %s done", prof_name);
+	aw_dev_dbg(aw_dev->dev, "load %s done", prof_name);
 	return 0;
 }
 */
@@ -196,12 +196,12 @@ static int aw_dev_set_vcalb(struct aw_device *aw_dev)
 	vcalb = desc->vcal_factor * icalk / vcalk;
 
 	reg_val = (unsigned int)vcalb;
-	aw_dev_info(aw_dev->dev, "icalk=%d, vcalk=%d, vcalb=%d, reg_val=0x%04x",
+	aw_dev_dbg(aw_dev->dev, "icalk=%d, vcalk=%d, vcalb=%d, reg_val=0x%04x",
 			icalk, vcalk, vcalb, reg_val);
 
 	ret =  aw_dev->ops.aw_i2c_write(aw_dev, desc->vcalb_reg, reg_val);
 
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 
 	return ret;
 }
@@ -263,7 +263,7 @@ static int aw_dev_reg_fw_update(struct aw_device *aw_dev)
 		/*keep amppd status*/
 		if (reg_addr == aw_dev->amppd_desc.reg) {
 			aw_dev->amppd_st = reg_val & (~aw_dev->amppd_desc.mask);
-			aw_dev_info(aw_dev->dev, "amppd_st=0x%04x", aw_dev->amppd_st);
+			aw_dev_dbg(aw_dev->dev, "amppd_st=0x%04x", aw_dev->amppd_st);
 			aw_dev->ops.aw_i2c_read(aw_dev,
 			(unsigned char)reg_addr,
 			(unsigned int *)&read_val);
@@ -279,7 +279,7 @@ static int aw_dev_reg_fw_update(struct aw_device *aw_dev)
 			else
 				aw_dev->efuse_check = AW_EF_AND_CHECK;
 
-			aw_dev_info(aw_dev->dev, "efuse check: %d", aw_dev->efuse_check);
+			aw_dev_dbg(aw_dev->dev, "efuse check: %d", aw_dev->efuse_check);
 		}
 
 		if (reg_addr == work_mode->reg) {
@@ -302,7 +302,7 @@ static int aw_dev_reg_fw_update(struct aw_device *aw_dev)
 		if (reg_addr == aw_dev->mute_desc.reg) {
 			/*get bin value*/
 			aw_dev->mute_st = reg_val & (~aw_dev->mute_desc.mask);
-			aw_dev_info(aw_dev->dev, "mute_st=0x%04x", aw_dev->mute_st);
+			aw_dev_dbg(aw_dev->dev, "mute_st=0x%04x", aw_dev->mute_st);
 			aw_dev->ops.aw_i2c_read(aw_dev,
 			(unsigned char)reg_addr,
 			(unsigned int *)&read_val);
@@ -314,7 +314,7 @@ static int aw_dev_reg_fw_update(struct aw_device *aw_dev)
 		if ((cali_desc->mode == AW_CALI_MODE_NONE) &&
 				(reg_addr == aw_dev->txen_desc.reg)) {
 			aw_dev->txen_desc.reserve_val = reg_val & (~aw_dev->txen_desc.mask);
-			aw_dev_info(aw_dev->dev, "reserve_val = 0x%04x",
+			aw_dev_dbg(aw_dev->dev, "reserve_val = 0x%04x",
 						aw_dev->txen_desc.reserve_val);
 		}
 
@@ -343,7 +343,7 @@ static int aw_dev_reg_fw_update(struct aw_device *aw_dev)
 	/*keep min volume*/
 	aw_dev->ops.aw_set_volume(aw_dev, aw_dev->volume_desc.mute_volume);
 
-	aw_dev_info(aw_dev->dev, "load %s done", prof_name);
+	aw_dev_dbg(aw_dev->dev, "load %s done", prof_name);
 
 	return ret;
 }
@@ -406,7 +406,7 @@ static void aw_dev_pwd(struct aw_device *aw_dev, bool pwd)
 				pwd_desc->mask,
 				pwd_desc->disable);
 	}
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 }
 
 static void aw_dev_amppd(struct aw_device *aw_dev, bool amppd)
@@ -424,7 +424,7 @@ static void aw_dev_amppd(struct aw_device *aw_dev, bool amppd)
 				amppd_desc->mask,
 				amppd_desc->disable);
 	}
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 }
 
 static void aw_dev_mute(struct aw_device *aw_dev, bool mute)
@@ -446,7 +446,7 @@ static void aw_dev_mute(struct aw_device *aw_dev, bool mute)
 				mute_desc->disable);
 		aw_dev_fade_in(aw_dev);
 	}
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 }
 
 static void aw_dev_uls_hmute(struct aw_device *aw_dev, bool uls_hmute)
@@ -467,7 +467,7 @@ static void aw_dev_uls_hmute(struct aw_device *aw_dev, bool uls_hmute)
 				uls_hmute_desc->mask,
 				uls_hmute_desc->disable);
 	}
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 }
 
 
@@ -494,7 +494,7 @@ void aw882xx_dev_clear_int_status(struct aw_device *aw_dev)
 	aw882xx_dev_get_int_status(aw_dev, &int_status);
 	/*make suer int status is clear*/
 	aw882xx_dev_get_int_status(aw_dev, &int_status);
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 }
 
 int aw882xx_dev_set_intmask(struct aw_device *aw_dev, bool flag)
@@ -508,7 +508,7 @@ int aw882xx_dev_set_intmask(struct aw_device *aw_dev, bool flag)
 	else
 		ret = aw_dev->ops.aw_i2c_write(aw_dev, desc->mask_reg,
 					desc->mask_default);
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 	return ret;
 }
 
@@ -533,7 +533,7 @@ static int aw_dev_mode1_pll_check(struct aw_device *aw_dev)
 	if (ret < 0)
 		aw_dev_err(aw_dev->dev, "pll&clk check fail");
 	else
-		aw_dev_info(aw_dev->dev, "done");
+		aw_dev_dbg(aw_dev->dev, "done");
 
 	return ret;
 }
@@ -606,7 +606,7 @@ static int aw_dev_sysst_check(struct aw_device *aw_dev)
 	if (ret < 0)
 		aw_dev_err(aw_dev->dev, "check fail");
 	else
-		aw_dev_info(aw_dev->dev, "done");
+		aw_dev_dbg(aw_dev->dev, "done");
 
 	return ret;
 }
@@ -711,7 +711,7 @@ static void aw_dev_soft_reset(struct aw_device *aw_dev)
 	struct aw_soft_rst *reset = &aw_dev->soft_rst;
 
 	aw_dev->ops.aw_i2c_write(aw_dev, reset->reg, reset->reg_value);
-	aw_dev_info(aw_dev->dev, "soft reset done");
+	aw_dev_dbg(aw_dev->dev, "soft reset done");
 }
 
 int aw882xx_device_irq_reinit(struct aw_device *aw_dev)
@@ -783,7 +783,7 @@ int aw882xx_dev_reg_update(struct aw_device *aw_dev, bool force)
 
 	aw_dev->cur_prof = aw_dev->set_prof;
 
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 	return 0;
 }
 
@@ -975,7 +975,7 @@ int aw882xx_device_start(struct aw_device *aw_dev)
 	aw_dev_cali_re_update(aw_dev);
 
 	aw_dev->status = AW_DEV_PW_ON;
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 	return 0;
 }
 
@@ -1015,7 +1015,7 @@ int aw882xx_device_stop(struct aw_device *aw_dev)
 	aw_dev_pwd(aw_dev, true);
 
 	ext_dsp_prof_write = AW_EXT_DSP_WRITE_NONE;
-	aw_dev_info(aw_dev->dev, "done");
+	aw_dev_dbg(aw_dev->dev, "done");
 	return 0;
 }
 

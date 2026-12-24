@@ -111,10 +111,6 @@ static int aw_send_afe_tx_module_enable(void *buf, int size)
 {
 	return 0;
 }
-static int afe_get_topology(int port_id)
-{
-	return 0;
-}
 
 #endif
 
@@ -331,27 +327,17 @@ dsp_msg_failed:
 /*****************mtk dsp communication function end**********************/
 #else
 /*****************qcom dsp communication function start**********************/
-static int aw_afe_get_topology(uint32_t param_id)
-{
-	if (param_id == AW_MSG_ID_TX_SET_ENABLE)
-		return afe_get_topology(g_tx_port_id);
-	else
-		return afe_get_topology(g_rx_port_id);
-}
-
 static void aw_check_dsp_ready(uint32_t param_id)
 {
-	int ret;
+#ifdef AW_QCOM_PLATFORM
+	bool tx = param_id == AW_MSG_ID_TX_SET_ENABLE;
+	int expected = tx ? g_tx_topo_id : g_rx_topo_id;
+	int ret = afe_get_topology(tx ? g_tx_port_id : g_rx_port_id);
 
-	ret = aw_afe_get_topology(param_id);
-
-	if (param_id == AW_MSG_ID_TX_SET_ENABLE) {
-		if (ret != g_tx_topo_id)
-			aw_pr_err("tx topo id is 0x%x", ret);
-	} else {
-		if (ret != g_rx_topo_id)
-			aw_pr_err("rx topo id is 0x%x", ret);
-	}
+	if (ret != expected)
+		pr_err_ratelimited("[Awinic] %s topology 0x%x, expected 0x%x\n",
+				   tx ? "tx" : "rx", ret, expected);
+#endif
 }
 
 static int aw_qcom_write_data_to_dsp(uint32_t param_id, void *data, int size)

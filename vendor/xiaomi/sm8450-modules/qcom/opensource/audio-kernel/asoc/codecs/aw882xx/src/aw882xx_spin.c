@@ -121,7 +121,7 @@ int aw882xx_spin_set_record_val(struct aw_device *aw_dev)
 	}
 	mutex_unlock(&g_spin_lock);
 
-	aw_dev_info(aw_dev->dev, "set record spin val done");
+	aw_dev_dbg(aw_dev->dev, "set record spin val done");
 	return 0;
 }
 
