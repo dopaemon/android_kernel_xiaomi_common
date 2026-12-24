@@ -333,14 +333,15 @@ jobs:
           unzip -q "$ZIP_NAME" -d "$checked"
           cd "$checked"
           sha256sum -c --quiet payload.sha256
-          echo '### Marble DLKM image sizes in bytes' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '### Marble DLKM images' '' '| Image | Bytes |' '| --- | ---: |' >> "$GITHUB_STEP_SUMMARY"
           for part in vendor_dlkm system_dlkm; do
             for img in "$part.img" "compact/$part.img"; do
               test -s "$img" || { echo "::error::Missing $img in Marble ZIP"; exit 1; }
               cmp "$PACK_OUT/$img" "$img"
               grep -Fxq "$(sha256sum "./$img")" payload.sha256 ||
                 { echo "::error::Missing checksum for $img"; exit 1; }
-              stat -c '- %n — %s' "$img" >> "$GITHUB_STEP_SUMMARY"
+              size=$(stat -c %s "$img")
+              printf '| %s | %s |\n' "$img" "$size" >> "$GITHUB_STEP_SUMMARY"
             done
           done
 
