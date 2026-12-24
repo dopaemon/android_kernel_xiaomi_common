@@ -2711,6 +2711,27 @@ bool folio_isolate_lru(struct folio *folio)
 EXPORT_SYMBOL_GPL(folio_isolate_lru);
 
 /*
+ * CAST uses an isolation budget near the size of a few reclaim batches.
+ * When the isolating task migrates, its negative delta may remain on a
+ * different CPU until the next vmstat flush. Like zone_page_state_snapshot(),
+ * include pending deltas before putting a direct reclaimer to sleep.
+ */
+static unsigned long isolated_pages_snapshot(struct pglist_data *pgdat, int file)
+{
+	enum node_stat_item item = NR_ISOLATED_ANON + file;
+	long isolated = atomic_long_read(&pgdat->vm_stat[item]);
+	int cpu;
+
+	for_each_online_cpu(cpu) {
+		struct per_cpu_nodestat *p = per_cpu_ptr(pgdat->per_cpu_nodestats, cpu);
+
+		isolated += READ_ONCE(p->vm_node_stat_diff[item]);
+	}
+
+	return max(isolated, 0L);
+}
+
+/*
  * A direct reclaimer may isolate SWAP_CLUSTER_MAX pages from the LRU list and
  * then get rescheduled. When there are massive number of tasks doing page
  * allocation, such sleeping direct reclaimers may keep piling up on each CPU,
@@ -2739,6 +2760,8 @@ static int too_many_isolated(struct lruvec *lruvec, int file,
 	}
 	/* CAST weighs the pages in flight by how many will come back (lru_cast.h) */
 	if (lru_cast_on(lruvec)) {
+		bool io_fs = gfp_has_io_fs(sc->gfp_mask);
+
 		/*
 		 * reclaim_throttle() cannot sleep these callers. Skipping a
 		 * tiny CAST batch on every retry can otherwise take a worker
@@ -2746,8 +2769,11 @@ static int too_many_isolated(struct lruvec *lruvec, int file,
 		 */
 		if (current->flags & (PF_USER_WORKER | PF_KTHREAD))
 			return 0;
-		too_many = lru_cast_too_many_isolated(pgdat, file, isolated,
-						      gfp_has_io_fs(sc->gfp_mask));
+		too_many = lru_cast_too_many_isolated(pgdat, file, isolated, io_fs);
+		if (IS_ENABLED(CONFIG_SMP) && unlikely(too_many)) {
+			isolated = isolated_pages_snapshot(pgdat, file);
+			too_many = lru_cast_too_many_isolated(pgdat, file, isolated, io_fs);
+		}
 		goto out;
 	}
 
@@ -3786,7 +3812,7 @@ static void prepare_workingset_protection(pg_data_t *pgdat, struct scan_control 
 
 #ifdef CONFIG_LRU_GEN
 
-/* with CAST, CAST comes on at boot: MGLRU only without it (init_lru_gen()) */
+/* With CAST compiled in, init_lru_gen() selects MGLRU after boot policy setup. */
 #if defined(CONFIG_LRU_GEN_ENABLED) && !defined(CONFIG_LRU_CAST)
 DEFINE_STATIC_KEY_ARRAY_TRUE(lru_gen_caps, NR_LRU_GEN_CAPS);
 #define get_cap(cap)	static_branch_likely(&lru_gen_caps[cap])
