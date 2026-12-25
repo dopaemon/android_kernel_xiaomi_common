@@ -5135,7 +5135,7 @@ static ssize_t thermal_board_temp_show(const struct class *c,
 	if (rc < 0)
 		return rc;
 
-    return scnprintf(buf, PAGE_SIZE, "%u", bcdev->thermal_board_temp);
+	return sysfs_emit(buf, "%d\n", (int)pst->prop[XM_PROP_THERMAL_BOARD_TEMP]);
 }
 static CLASS_ATTR_RW(thermal_board_temp);
 #endif /* !CONFIG_MI_CHARGER_M81 */

@@ -3221,30 +3221,18 @@ static void qti_battery_register_panel_sec_notifier_work(struct work_struct *wor
 static int charger_notifier_event(struct notifier_block *notifier,
 			unsigned long chg_event, void *val)
 {
-	struct battery_chg_dev *bcdev;
-	struct power_supply	*batt_psy;
-	int rc = 0;
+	struct battery_chg_dev *bcdev = container_of(notifier, struct battery_chg_dev,
+						      chg_nb);
+	int rc;
 
-	batt_psy = power_supply_get_by_name("battery");
-	if (!batt_psy) {
-		return -EPROBE_DEFER;
-	}
+	if (chg_event != THERMAL_BOARD_TEMP)
+		return NOTIFY_DONE;
+	if (!val)
+		return notifier_from_errno(-EINVAL);
 
-        bcdev = power_supply_get_drvdata(batt_psy);
-	if (!bcdev)
-		return -ENODEV;
-
-	switch (chg_event) {
-	case THERMAL_BOARD_TEMP:
-		bcdev->thermal_board_temp = *(int *)val;
-		rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM], XM_PROP_THERMAL_BOARD_TEMP, bcdev->thermal_board_temp);
-		if (rc < 0)
-				return rc;
-		break;
-	default:
-		break;
-	}
-	return NOTIFY_DONE;
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+			       XM_PROP_THERMAL_BOARD_TEMP, *(int *)val);
+	return rc < 0 ? notifier_from_errno(rc) : NOTIFY_DONE;
 }
 #endif /* !CONFIG_MI_CHARGER_M81 */
 

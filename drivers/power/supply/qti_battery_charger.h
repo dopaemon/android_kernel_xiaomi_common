@@ -697,7 +697,6 @@ struct battery_chg_dev {
 	struct work_struct pen_notifier_work;
 	struct work_struct current_battery_level_notifier_work;
 #ifndef CONFIG_MI_CHARGER_M81
-	int thermal_board_temp;
 	struct notifier_block chg_nb;
 #endif /* !#ifndef CONFIG_MI_CHARGER_M81 */
 };
