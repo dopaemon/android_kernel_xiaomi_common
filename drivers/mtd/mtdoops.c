@@ -480,6 +480,9 @@ void mtdoops_do_dump_if(int reason)
 {
 	struct mtdoops_context *cxt = &oops_cxt;
 
+	if (!mtddev[0])
+		return;
+
 	mtdoops_do_dump(&cxt->dump,(enum mtd_dump_reason)reason);
 }
 EXPORT_SYMBOL_GPL(mtdoops_do_dump_if);
@@ -674,12 +677,18 @@ static struct platform_driver mtdoops_pmsg_driver = {
 static int __init mtdoops_init(void)
 {
 	struct mtdoops_context *cxt = &oops_cxt;
-	int mtd_index;
+	int mtd_index, ret;
 	char *endp;
 
-	printk(KERN_ERR "mtdoops: %s \n",__func__);
+	if (!mtddev[0]) {
+		/*
+		 * The PM8941 bark handler imports our long-press hook. Keep
+		 * the power key available in Android and recovery even when
+		 * there is no log partition. Never guess an MTD index.
+		 */
+		if (IS_ENABLED(CONFIG_INPUT_PM8941_PWRKEY))
+			return 0;
 
-	if (strlen(mtddev) == 0) {
 		printk(KERN_ERR "mtdoops: mtd device (mtddev=name/number) must be supplied\n");
 		return -EINVAL;
 	}
@@ -711,7 +720,11 @@ static int __init mtdoops_init(void)
 	// we should write log immediately , if use work to write, ufs will shutdown before write log finish
 	INIT_WORK(&cxt->work_write, mtdoops_workfunc_write);
 
-	platform_driver_register(&mtdoops_pmsg_driver);
+	ret = platform_driver_register(&mtdoops_pmsg_driver);
+	if (ret) {
+		kfree(cxt->oops_buf);
+		return ret;
+	}
 
 	register_mtd_user(&mtdoops_notifier);
 	return 0;
@@ -721,7 +734,11 @@ static void __exit mtdoops_exit(void)
 {
 	struct mtdoops_context *cxt = &oops_cxt;
 
+	if (!mtddev[0])
+		return;
+
 	unregister_mtd_user(&mtdoops_notifier);
+	platform_driver_unregister(&mtdoops_pmsg_driver);
 	kfree(cxt->oops_buf);
 	vfree(cxt->oops_page_used);
 }
