@@ -51,13 +51,30 @@ struct qcom_cpucp_mbox_desc {
 	u32 num_chans;
 };
 
+static void qcom_cpucp_rx(struct mbox_chan *chan, void *data)
+{
+	unsigned long flags;
+
+	/*
+	 * A doorbell left pending by firmware can fire before the mailbox
+	 * core has even initialized chan->lock. Only startup publishes a
+	 * usable channel ID. Channel zero is valid and encodes as NULL.
+	 */
+	if (IS_ERR(smp_load_acquire(&chan->con_priv)))
+		return;
+
+	spin_lock_irqsave(&chan->lock, flags);
+	if (!IS_ERR(chan->con_priv) && chan->cl)
+		mbox_chan_received_data(chan, data);
+	spin_unlock_irqrestore(&chan->lock, flags);
+}
+
 static irqreturn_t qcom_cpucp_rx_interrupt(int irq, void *p)
 {
 	struct qcom_cpucp_ipc *cpucp_ipc = p;
 	const struct qcom_cpucp_mbox_desc *desc = cpucp_ipc->desc;
 	u32 val;
 	int i;
-	unsigned long flags;
 
 	for (i = 0; i < desc->num_chans; i++) {
 		val = readl(cpucp_ipc->rx_irq_base + desc->status_reg + (i * desc->chan_stride));
@@ -66,10 +83,7 @@ static irqreturn_t qcom_cpucp_rx_interrupt(int irq, void *p)
 			       cpucp_ipc->rx_irq_base + desc->clear_reg + (i * desc->chan_stride));
 			/* Make sure reg write is complete before proceeding */
 			mb();
-			spin_lock_irqsave(&cpucp_ipc->chans[i].lock, flags);
-			if (!IS_ERR(cpucp_ipc->chans[i].con_priv))
-				mbox_chan_received_data(&cpucp_ipc->chans[i], NULL);
-			spin_unlock_irqrestore(&cpucp_ipc->chans[i].lock, flags);
+			qcom_cpucp_rx(&cpucp_ipc->chans[i], NULL);
 		}
 	}
 
@@ -83,7 +97,6 @@ static irqreturn_t qcom_cpucp_v2_mbox_rx_interrupt(int irq, void *p)
 	irqreturn_t ret = IRQ_NONE;
 	u64 status, data;
 	int i;
-	unsigned long flags;
 
 	status = readq(cpucp_ipc->rx_irq_base + desc->status_reg);
 
@@ -96,10 +109,7 @@ static irqreturn_t qcom_cpucp_v2_mbox_rx_interrupt(int irq, void *p)
 			writeq(status, cpucp_ipc->rx_irq_base + desc->clear_reg);
 			/* Make sure reg write is complete before proceeding */
 			mb();
-			spin_lock_irqsave(&cpucp_ipc->chans[i].lock, flags);
-			if (!IS_ERR(cpucp_ipc->chans[i].con_priv))
-				mbox_chan_received_data(&cpucp_ipc->chans[i], (void *)&data);
-			spin_unlock_irqrestore(&cpucp_ipc->chans[i].lock, flags);
+			qcom_cpucp_rx(&cpucp_ipc->chans[i], &data);
 			ret = IRQ_HANDLED;
 		}
 	}
@@ -110,9 +120,15 @@ static irqreturn_t qcom_cpucp_v2_mbox_rx_interrupt(int irq, void *p)
 static int qcom_cpucp_mbox_startup(struct mbox_chan *chan)
 {
 	struct qcom_cpucp_ipc *cpucp_ipc = container_of(chan->mbox, struct qcom_cpucp_ipc, mbox);
-	unsigned long chan_id = (unsigned long)chan->con_priv;
+	unsigned long chan_id = chan - cpucp_ipc->chans;
 	const struct qcom_cpucp_mbox_desc *desc = cpucp_ipc->desc;
+	unsigned long flags;
 	u64 val;
+
+	spin_lock_irqsave(&chan->lock, flags);
+	/* Publish the initialized lock and client to qcom_cpucp_rx(). */
+	smp_store_release(&chan->con_priv, (void *)chan_id);
+	spin_unlock_irqrestore(&chan->lock, flags);
 
 	if (desc->v2_mbox) {
 		val = readq(cpucp_ipc->rx_irq_base + desc->enable_reg);
@@ -138,7 +154,7 @@ static void qcom_cpucp_mbox_shutdown(struct mbox_chan *chan)
 	}
 
 	spin_lock_irqsave(&chan->lock, flags);
-	chan->con_priv = ERR_PTR(-EINVAL);
+	WRITE_ONCE(chan->con_priv, ERR_PTR(-EINVAL));
 	spin_unlock_irqrestore(&chan->lock, flags);
 }
 
@@ -158,20 +174,11 @@ static int qcom_cpucp_mbox_send_data(struct mbox_chan *chan, void *data)
 static struct mbox_chan *qcom_cpucp_mbox_xlate(struct mbox_controller *mbox,
 			const struct of_phandle_args *sp)
 {
-	unsigned long ind = sp->args[0];
-
-	if (sp->args_count != 1)
+	if (sp->args_count != 1 || sp->args[0] >= mbox->num_chans)
 		return ERR_PTR(-EINVAL);
 
-	if (ind >= mbox->num_chans)
-		return ERR_PTR(-EINVAL);
-
-	if (!IS_ERR(mbox->chans[ind].con_priv))
-		return ERR_PTR(-EBUSY);
-
-	mbox->chans[ind].con_priv = (void *)ind;
-
-	return &mbox->chans[ind];
+	/* The mailbox core checks ownership before calling startup. */
+	return &mbox->chans[sp->args[0]];
 }
 
 static const struct mbox_chan_ops cpucp_mbox_chan_ops = {
@@ -184,11 +191,6 @@ static int qcom_cpucp_ipc_setup_mbox(struct qcom_cpucp_ipc *cpucp_ipc)
 {
 	struct mbox_controller *mbox;
 	struct device *dev = cpucp_ipc->dev;
-	unsigned long i;
-
-	/* Initialize channel identifiers */
-	for (i = 0; i < cpucp_ipc->desc->num_chans; i++)
-		cpucp_ipc->chans[i].con_priv = ERR_PTR(-EINVAL);
 
 	mbox = &cpucp_ipc->mbox;
 	mbox->dev = dev;
@@ -208,6 +210,7 @@ static int qcom_cpucp_probe(struct platform_device *pdev)
 	struct qcom_cpucp_ipc *cpucp_ipc;
 	struct resource *res;
 	unsigned long flags = IRQF_TRIGGER_HIGH | IRQF_NO_SUSPEND;
+	unsigned int i;
 	int ret;
 
 	desc = device_get_match_data(&pdev->dev);
@@ -251,6 +254,10 @@ static int qcom_cpucp_probe(struct platform_device *pdev)
 					sizeof(struct mbox_chan), GFP_KERNEL);
 	if (!cpucp_ipc->chans)
 		return -ENOMEM;
+
+	/* Both IRQ handlers can run as soon as devm_request_irq() is called. */
+	for (i = 0; i < desc->num_chans; i++)
+		cpucp_ipc->chans[i].con_priv = ERR_PTR(-EINVAL);
 
 	if (desc->v2_mbox) {
 		writeq(0, cpucp_ipc->rx_irq_base + desc->enable_reg);
