@@ -1,3 +1,4 @@
+#define CAPE_SOC_UKEE
 #include "cape.dtsi"
 
 / {
@@ -303,7 +304,10 @@
 	qcom,silver-mask = <0x0f>;
 };
 
-#include "camera/ukee-camera.dtsi"
+&msm_cvp {
+	/* SM7475 has no LLCC_CVP slice. */
+	/delete-property/ cache-slice-names;
+};
 
 &msm_vidc {
 	compatible = "qcom,msm-vidc", "qcom,msm-vidc-waipio",
