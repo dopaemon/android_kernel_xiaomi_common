@@ -38,6 +38,22 @@ The validator checks bindings consumed by the drivers and supports optional
 firmware and working-device baselines. It does not replace hardware testing
 or full dt-schema validation.
 
+## Check the Marble CPUCP startup path
+
+Use the uncompressed `Image` and `qcom_cpucp.ko` from one Kleaf distribution.
+The test needs Python 3, `qemu-system-aarch64`, `fdtput`, `cpio` and a static
+ARM64 BusyBox with `sh`, `mount`, `insmod`, `rmmod`, `grep` and `poweroff`.
+
+```sh
+python3 vendor/xiaomi/sm8450-build/check-cpucp.py /path/to/sm8450_dist /path/to/busybox
+```
+
+QEMU runs two isolated boots. The second starts with an interrupt pending
+on CPUCP channel zero when the module loads. Both runs check that the
+driver binds, acknowledges a later interrupt on channel one and unloads.
+The test uses reserved guest RAM for the mailbox registers and the virtual
+GIC for interrupt delivery. It does not interact with a phone.
+
 ## Standalone Mayfly checkout
 
 Use [mayfly-standalone.xml](mayfly-standalone.xml) in a clean LineageOS
