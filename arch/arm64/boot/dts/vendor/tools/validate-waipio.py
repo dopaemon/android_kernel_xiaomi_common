@@ -148,6 +148,39 @@ def check_marble_display(path, nodes):
             active.append(props.get('label', b'').rstrip(b'\0'))
     if active != [b'primary']:
         raise ValueError(f'{path}: Marble needs only the primary DSI display, got {active}')
+    for panel in ('dsi_m16t_36_02_0a_dsc_vid', 'dsi_m16t_36_0d_0b_dsc_vid'):
+        node = nodes.get('/__symbols__', {}).get(panel, b'').rstrip(b'\0').decode()
+        if 'mi,dsc-legacy-widebus-pclk' not in nodes.get(node, {}):
+            raise ValueError(f'{path}: {panel} must retain the splash DSC timing')
+
+
+def check_marble_peripherals(path, nodes, phandles):
+    """Check supplies and DSP resources used by the SM7475 drivers."""
+    ssc = nodes.get('/soc/qcom,msm-ssc-sensors', {})
+    slpi = phandles.get(int.from_bytes(ssc.get('qcom,rproc-handle', b''), 'big'), {})
+    if (b'qcom,waipio-slpi-pas' not in slpi.get('compatible', b'').split(b'\0')
+            or slpi.get('firmware-name') != b'slpi2.mdt\0'):
+        raise ValueError(f'{path}: Marble sensor remoteproc must load slpi2.mdt')
+
+    touch = [p for p in nodes.values()
+             if b'goodix,gt9916S' in p.get('compatible', b'').split(b'\0')
+             and p.get('status', b'okay\0') in (b'okay\0', b'ok\0')]
+    if len(touch) != 1:
+        raise ValueError(f'{path}: expected one active Goodix touch controller')
+    avdd = phandles.get(int.from_bytes(touch[0].get('avdd-supply', b''), 'big'), {})
+    low = int.from_bytes(avdd.get('regulator-min-microvolt', b''), 'big')
+    high = int.from_bytes(avdd.get('regulator-max-microvolt', b''), 'big')
+    if not low or not low <= 3200000 <= high:
+        raise ValueError(f'{path}: Goodix AVDD must allow 3200000 uV')
+
+    for name, props in nodes.items():
+        compatible = props.get('compatible', b'').split(b'\0')
+        if b'qcom,msm-cvp' in compatible and 'cache-slice-names' in props:
+            raise ValueError(f'{path}: no CVP cache slice on SM7475')
+        if b'qcom,cam-cpas' in compatible and ('sys-cache-names' in props or 'sys-cache-uids' in props):
+            raise ValueError(f'{path}: no CPAS cache slices on SM7475')
+        if name == '/soc/qcom,csiphy4@acec000' and props.get('status') != b'disabled\0':
+            raise ValueError(f'{path}: unexpected Cape CSIPHY4 on SM7475')
 
 
 def check_marble_cooling(path, nodes):
@@ -184,18 +217,13 @@ def check_marble_cooling(path, nodes):
 
 def check_bindings(path, board, adsp_span=None):
     nodes = read_nodes(path)
-    if board == 'marble':
-        check_marble_display(path, nodes)
-        check_marble_cooling(path, nodes)
     check_charger(path, board, nodes)
     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
                 for properties in nodes.values() if 'phandle' in properties}
     if board == 'marble':
-        ssc = nodes.get('/soc/qcom,msm-ssc-sensors', {})
-        slpi = phandles.get(int.from_bytes(ssc.get('qcom,rproc-handle', b''), 'big'), {})
-        if (b'qcom,waipio-slpi-pas' not in slpi.get('compatible', b'').split(b'\0')
-                or slpi.get('firmware-name') != b'slpi2.mdt\0'):
-            raise ValueError(f'{path}: Marble sensor remoteproc must load slpi2.mdt')
+        check_marble_display(path, nodes)
+        check_marble_cooling(path, nodes)
+        check_marble_peripherals(path, nodes, phandles)
     for name, properties in nodes.items():
         compatible = properties.get('compatible', b'').split(b'\0')
         parent = nodes.get(name.rpartition('/')[0], {})
