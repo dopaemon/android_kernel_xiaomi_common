@@ -542,3 +542,62 @@
 &ufshc_mem {
 	qcom,iommu-dma = "bypass";
 };
+
+/* Ukee has seven stock GPU levels. Keep both BCL ladders within 0..6. */
+&thermal_zones {
+	pm8350b-bcl-lvl0 {
+		cooling-maps {
+			vbat_gpu0 {
+				cooling-device = <&msm_gpu 1 1>;
+			};
+		};
+	};
+
+	pm8350b-bcl-lvl1 {
+		cooling-maps {
+			vbat_gpu1 {
+				cooling-device = <&msm_gpu 2 2>;
+			};
+		};
+	};
+
+	pm8350b-bcl-lvl2 {
+		cooling-maps {
+			vbat_gpu2 {
+				cooling-device = <&msm_gpu 4 THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	pm8350c-bcl-lvl0 {
+		cooling-maps {
+			vph_gpu0 {
+				cooling-device = <&msm_gpu 1 1>;
+			};
+		};
+	};
+
+	pm8350c-bcl-lvl1 {
+		cooling-maps {
+			vph_gpu1 {
+				cooling-device = <&msm_gpu 2 2>;
+			};
+		};
+	};
+
+	pm8350c-bcl-lvl2 {
+		cooling-maps {
+			vph_gpu2 {
+				cooling-device = <&msm_gpu 4 THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	pm8350_tz {
+		cooling-maps {
+			pm8350_gpu {
+				cooling-device = <&msm_gpu 1 THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+};

@@ -150,10 +150,43 @@ def check_marble_display(path, nodes):
         raise ValueError(f'{path}: Marble needs only the primary DSI display, got {active}')
 
 
+def check_marble_cooling(path, nodes):
+    """Check the effective limits against the selected Adreno 725 table."""
+    gpu = nodes['/__symbols__']['msm_gpu'].rstrip(b'\0').decode()
+    handle = nodes[gpu]['phandle']
+    levels = sorted(int.from_bytes(props['reg'], 'big')
+                    for name, props in nodes.items()
+                    if name.startswith(gpu + '/qcom,gpu-pwrlevels/qcom,gpu-pwrlevel@'))
+    if not levels or levels != list(range(len(levels))):
+        raise ValueError(f'{path}: unexpected GPU power levels {levels}')
+
+    def bounds(zone, name):
+        key = f'/soc/thermal-zones/{zone}/cooling-maps/{name}'
+        spec = nodes.get(key, {}).get('cooling-device', b'')
+        if len(spec) != 12 or spec[:4] != handle:
+            raise ValueError(f'{path}: missing GPU cooling map {key}')
+        lo, hi = struct.unpack('>II', spec[4:])
+        if hi == 0xffffffff:  # THERMAL_NO_LIMIT
+            hi = levels[-1]
+        if not lo <= hi <= levels[-1]:
+            raise ValueError(f'{path}: invalid GPU cooling range {lo}..{hi} in {zone}')
+        return lo, hi
+
+    bounds('pm8350_tz', 'pm8350_gpu')
+    for pmic, prefix in [('pm8350b', 'vbat'), ('pm8350c', 'vph')]:
+        previous = 0
+        for level in range(3):
+            lo, hi = bounds(f'{pmic}-bcl-lvl{level}', f'{prefix}_gpu{level}')
+            if lo < previous:
+                raise ValueError(f'{path}: GPU throttling decreases at {pmic} level {level}')
+            previous = hi
+
+
 def check_bindings(path, board, adsp_span=None):
     nodes = read_nodes(path)
     if board == 'marble':
         check_marble_display(path, nodes)
+        check_marble_cooling(path, nodes)
     check_charger(path, board, nodes)
     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
                 for properties in nodes.values() if 'phandle' in properties}
