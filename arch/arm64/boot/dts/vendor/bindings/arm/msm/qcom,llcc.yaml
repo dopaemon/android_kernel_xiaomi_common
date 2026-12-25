@@ -30,6 +30,7 @@ properties:
       - qcom,sm6150-llcc
       - qcom,sm6350-llcc
       - qcom,sm7475-llcc
+      - qcom,ukee-llcc
       - qcom,sm8150-llcc
       - qcom,sm8250-llcc
       - qcom,sm8350-llcc
