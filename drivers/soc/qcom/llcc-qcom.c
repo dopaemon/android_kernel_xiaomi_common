@@ -1860,6 +1860,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,sm8250-llcc", .data = &sm8250_cfg },
 	{ .compatible = "qcom,sm8350-llcc", .data = &sm8350_cfg },
 	{ .compatible = "qcom,sm7475-llcc", .data = &sm7475_cfg },
+	{ .compatible = "qcom,ukee-llcc", .data = &sm7475_cfg },
 	{ .compatible = "qcom,sm8450-llcc", .data = &sm8450_cfg },
 	{ .compatible = "qcom,sm8550-llcc", .data = &sm8550_cfg },
 	{ .compatible = "qcom,pineapple-llcc", .data = &pineapple_cfg },
