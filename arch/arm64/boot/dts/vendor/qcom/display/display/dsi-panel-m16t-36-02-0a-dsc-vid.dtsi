@@ -189,6 +189,7 @@
 
 &dsi_m16t_36_02_0a_dsc_vid {
 	mi,dsc-rc-profile = "nt37801";
+	mi,dsc-legacy-widebus-pclk;
 
 	mi,panel-on-dimming-delay = <120>;
 
