@@ -3271,9 +3271,10 @@ static void sde_encoder_populate_encoder_phys(struct drm_encoder *drm_enc,
 		phys->comp_ratio = comp_info->comp_ratio;
 		phys->frame_trigger_mode = sde_enc->frame_trigger_mode;
 		phys->poms_align_vsync = disp_info->poms_align_vsync;
+		phys->dsc_legacy_pclk = phys->comp_type == MSM_DISPLAY_COMPRESSION_DSC &&
+			(comp_info->dsc_info.rc_profile & MSM_DSC_LEGACY_WIDEBUS_PCLK);
 		if (phys->comp_type == MSM_DISPLAY_COMPRESSION_DSC) {
-			phys->dsc_extra_pclk_cycle_cnt =
-				comp_info->dsc_info.pclk_per_line;
+			phys->dsc_pclk_per_line = comp_info->dsc_info.pclk_per_line;
 			phys->dsc_extra_disp_width =
 				comp_info->dsc_info.extra_width;
 			phys->dce_bytes_per_line =

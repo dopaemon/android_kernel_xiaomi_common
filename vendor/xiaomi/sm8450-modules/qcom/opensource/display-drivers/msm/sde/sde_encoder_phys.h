@@ -306,9 +306,10 @@ struct sde_encoder_irq {
  *                      path supports SDE_CTL_ACTIVE_CFG
  * @comp_type:      Type of compression supported
  * @comp_ratio:		Compression ratio multiplied by 100
- * @dsc_extra_pclk_cycle_cnt: Extra pclk cycle count for DSC over DP
+ * @dsc_pclk_per_line: Line clock count from the DSC packet calculation
  * @dsc_extra_disp_width: Additional display width for DSC over DP
  * @poms_align_vsync:   poms with vsync aligned
+ * @dsc_legacy_pclk: Keep DSI and INTF on the bootloader's DSC timing
  * @dce_bytes_per_line:	Compressed bytes per line
  * @enc_spinlock:	Virtual-Encoder-Wide Spin Lock for IRQ purposes
  * @enable_state:	Enable state tracking
@@ -365,9 +366,10 @@ struct sde_encoder_phys {
 	struct sde_hw_intf_cfg_v1 intf_cfg_v1;
 	enum msm_display_compression_type comp_type;
 	u32 comp_ratio;
-	u32 dsc_extra_pclk_cycle_cnt;
+	u32 dsc_pclk_per_line;
 	u32 dsc_extra_disp_width;
 	bool poms_align_vsync;
+	bool dsc_legacy_pclk;
 	u32 dce_bytes_per_line;
 	spinlock_t *enc_spinlock;
 	enum sde_enc_enable_state enable_state;

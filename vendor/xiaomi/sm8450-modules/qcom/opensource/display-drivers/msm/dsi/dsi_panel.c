@@ -2754,18 +2754,20 @@ static void dsi_panel_parse_dsc_rc_profile(struct dsi_panel *panel)
 	const char *profile;
 
 	panel->dsc_rc_profile = 0;
+	if (utils->read_bool(utils->data, "mi,dsc-legacy-widebus-pclk"))
+		panel->dsc_rc_profile |= MSM_DSC_LEGACY_WIDEBUS_PCLK;
 
 	profile = utils->get_property(utils->data, "mi,dsc-rc-profile", NULL);
 	if (!profile)
 		return;
 
 	if (!strcmp(profile, "nvt"))
-		panel->dsc_rc_profile = MSM_DSC_RC_NVT_MAX_QP;
+		panel->dsc_rc_profile |= MSM_DSC_RC_NVT_MAX_QP;
 	else if (!strcmp(profile, "nt37705"))
-		panel->dsc_rc_profile = MSM_DSC_RC_NVT_MAX_QP |
+		panel->dsc_rc_profile |= MSM_DSC_RC_NVT_MAX_QP |
 			MSM_DSC_RC_NVT_MIN_QP;
 	else if (!strcmp(profile, "nt37801"))
-		panel->dsc_rc_profile = MSM_DSC_RC_NVT_MAX_QP |
+		panel->dsc_rc_profile |= MSM_DSC_RC_NVT_MAX_QP |
 			MSM_DSC_RC_NVT_MIN_QP | MSM_DSC_PPS88_ZERO;
 	else
 		DSI_ERR("[%s] unknown dsc rc profile %s\n", panel->name, profile);

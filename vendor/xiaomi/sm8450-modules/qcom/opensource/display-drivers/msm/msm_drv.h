@@ -489,10 +489,11 @@ struct msm_display_dsc_info {
 	u32 rc_profile;
 };
 
-/* Panel vendor specific DSC rate control tweaks */
+/* Panel-specific DSC settings */
 #define MSM_DSC_RC_NVT_MAX_QP	BIT(0)
 #define MSM_DSC_RC_NVT_MIN_QP	BIT(1)
 #define MSM_DSC_PPS88_ZERO	BIT(2)
+#define MSM_DSC_LEGACY_WIDEBUS_PCLK	BIT(3)
 
 /**
  * struct msm_display_vdc_info - defines vdc configuration
