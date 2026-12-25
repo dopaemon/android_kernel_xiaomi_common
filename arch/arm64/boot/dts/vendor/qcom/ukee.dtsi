@@ -264,6 +264,11 @@
 	};
 };
 
+&slpi_pas {
+	/* The PAS driver selects the image when it allocates the rproc. */
+	firmware-name = "slpi2.mdt";
+};
+
 &soc {
 	remoteproc-spss@1880000 {
 		status = "disabled";
@@ -271,13 +276,6 @@
 
 	cache-controller@19200000 {
 		compatible = "qcom,sm7475-llcc";
-	};
-
-	ssc_sensors: qcom,msm-ssc-sensors {
-		compatible = "qcom,msm-ssc-sensors";
-		status = "ok";
-		qcom,firmware-name = "slpi2.mdt";
-		qcom,rproc-handle = <&slpi_pas>;
 	};
 
 	qfprom: qfprom@221c8000 {

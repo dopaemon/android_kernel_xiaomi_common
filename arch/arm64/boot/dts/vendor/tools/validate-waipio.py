@@ -190,6 +190,12 @@ def check_bindings(path, board, adsp_span=None):
     check_charger(path, board, nodes)
     phandles = {int.from_bytes(properties['phandle'], 'big'): properties
                 for properties in nodes.values() if 'phandle' in properties}
+    if board == 'marble':
+        ssc = nodes.get('/soc/qcom,msm-ssc-sensors', {})
+        slpi = phandles.get(int.from_bytes(ssc.get('qcom,rproc-handle', b''), 'big'), {})
+        if (b'qcom,waipio-slpi-pas' not in slpi.get('compatible', b'').split(b'\0')
+                or slpi.get('firmware-name') != b'slpi2.mdt\0'):
+            raise ValueError(f'{path}: Marble sensor remoteproc must load slpi2.mdt')
     for name, properties in nodes.items():
         compatible = properties.get('compatible', b'').split(b'\0')
         parent = nodes.get(name.rpartition('/')[0], {})
