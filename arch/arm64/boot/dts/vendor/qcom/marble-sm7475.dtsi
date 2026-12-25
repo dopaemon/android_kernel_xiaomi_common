@@ -234,7 +234,8 @@
 
 
 &L9C {
-	regulator-min-microvolt = <3224000>;
+	/* Goodix Berlin requests exactly 3.2 V when powering on. */
+	regulator-min-microvolt = <3200000>;
 	regulator-max-microvolt = <3224000>;
 	qcom,init-voltage = <3224000>;
 };
