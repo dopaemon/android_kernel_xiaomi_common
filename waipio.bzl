@@ -392,6 +392,14 @@ def define_waipio():
         in_tree_module_list = mod_list,
         # Standalone kernel: Image, GKI and vendor modules all from waipio_perf
         mixed_build = False,
+        # Use the same product flag as the audio modules and BoardConfigCommon.
+        # Marble's charger firmware uses different GLINK property numbers.
+        defconfig_fragments = select({
+            "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_marble": [
+                "arch/arm64/configs/vendor/marble_charger.config",
+            ],
+            "//conditions:default": [],
+        }),
         boot_image_opts = boot_image_opts(
             kernel_vendor_cmdline_extras = kernel_vendor_cmdline_extras,
             board_kernel_cmdline_extras = board_kernel_cmdline_extras,

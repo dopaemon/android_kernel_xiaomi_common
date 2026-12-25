@@ -25,8 +25,11 @@ breakfast marble
 m bacon
 ```
 
-Substitute any supported device for marble. The audio `target_product`
-Bazel flag in `BoardConfigCommon.mk` must match the selected device.
+Substitute any supported device for marble. The `target_product` flag in
+`BoardConfigCommon.mk` selects both audio and the charger firmware ABI.
+For a standalone Marble build, pass
+`--//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:target_product=marble`
+to Kleaf. The default M81 charger module can crash Marble's ADSP.
 
 Compile and check all supported base/overlay combinations:
 

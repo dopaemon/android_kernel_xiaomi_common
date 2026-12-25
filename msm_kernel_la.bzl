@@ -141,7 +141,8 @@ def _define_kernel_build(
         dtbo_list,
         dtstree,
         define_abi_targets,
-        kmi_enforced):
+        kmi_enforced,
+        defconfig_fragments):
     """Creates a `kernel_build` and other associated definitions
 
     This is where the main kernel build target is created (e.g. `//msm-kernel:kalama_gki`).
@@ -154,6 +155,7 @@ def _define_kernel_build(
       in_tree_module_list: list of in-tree modules
       dtb_list: device tree blobs expected to be built
       dtbo_list: device tree overlay blobs expected to be built
+      defconfig_fragments: product overrides applied after the platform defconfig
       define_abi_targets: boolean determining if ABI targets should be defined
       kmi_enforced: boolean determining if the KMI contract should be enforced
     """
@@ -199,6 +201,7 @@ def _define_kernel_build(
         make_goals = make_goals,
         outs = out_list,
         build_config = ":{}_build_config".format(target),
+        defconfig_fragments = defconfig_fragments,
         dtstree = dtstree,
         # The 4k page size fragment also sets CONFIG_LOCALVERSION="-4k",
         # which would replace "-DoraCore"; 4K pages are the arm64 default
@@ -476,13 +479,15 @@ def define_msm_la(
         in_tree_module_list,
         kmi_enforced = True,
         mixed_build = True,
-        boot_image_opts = boot_image_opts()):
+        boot_image_opts = boot_image_opts(),
+        defconfig_fragments = None):
     """Top-level kernel build definition macro for an MSM platform
 
     Args:
       msm_target: name of target platform (e.g. "kalama")
       variant: variant of kernel to build (e.g. "gki")
       in_tree_module_list: list of in-tree modules
+      defconfig_fragments: optional product overrides for the platform defconfig
       kmi_enforced: boolean determining if the KMI contract should be enforced
       mixed_build: if True, build only the modules against the GKI
         `kernel_aarch64` (Image and system_dlkm come from GKI); if False,
@@ -546,6 +551,7 @@ def define_msm_la(
         dtstree,
         define_abi_targets,
         kmi_enforced,
+        defconfig_fragments,
     )
 
     # The image and dist rules take boot.img, system_dlkm and the GKI

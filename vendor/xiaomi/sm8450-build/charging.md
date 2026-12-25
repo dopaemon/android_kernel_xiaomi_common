@@ -35,8 +35,18 @@ from the charger node. Ziyi is outside the enabled targets.
 
 The shared [waipio_perf.config](../../../arch/arm64/configs/vendor/waipio_perf.config)
 builds `qti_pmic_glink.ko` and `qti_battery_charger_main.ko` as modules.
-Both are in the normal and recovery load lists. The merged configuration
-enables MI_CHARGER_M81, MI_WIRELESS, BQ_FUEL_GAUGE and BQ_FG_UPDATE.
+Both are in the normal and recovery load lists. The default configuration
+enables MI_CHARGER_M81 and MI_WIRELESS for SM8450 and SM8475. Marble
+uses [marble_charger.config](../../../arch/arm64/configs/vendor/marble_charger.config)
+to disable both. Its ADSP expects the original Xiaomi property numbers,
+including `XM_PROP_THERMAL_BOARD_TEMP` at 8 and `XM_PROP_INPUT_SUSPEND`
+at 39. Sending M81 property numbers can crash the ADSP during boot.
+Select `target_product=marble` for the entire Kleaf build, including
+the recovery modules. Keep the device's charger and kernel together.
+
+All three platforms enable BQ_FUEL_GAUGE, BQ_FG_UPDATE and
+MI_THERMAL_MULTI_CHARGE. The latter supplies the thermal charger
+attributes independently of the PMIC GLINK property layout.
 BQ_FG_2S, XM_POWER_SUPPLY and the standalone LN8000 and SC8551A pump
 drivers are off. No pump driver, new module or additional load entry is
 needed. The SM7475 device tree inherits the SM8475 charger definition.
