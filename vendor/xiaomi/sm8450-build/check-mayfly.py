@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Check that a Mayfly distribution contains the requested kernel and matching modules."""
+"""Check a Mayfly or Marble distribution for a matching kernel and modules."""
 import argparse
 from pathlib import Path
 import re
@@ -195,21 +195,48 @@ def root_properties(path):
     raise ValueError(f'Invalid root node in {path.name}')
 
 
-def check_dist(dist, lists):
-    for name in ('Image', 'Module.symvers', 'cape.dtb', 'mayfly-sm8475-pm8008-overlay.dtbo'):
+def check_charger(config, module, device):
+    """The two GLINK layouts share a module name and vermagic."""
+    marble = device == 'marble'
+    settings = set(config.splitlines())
+    for key in ('MI_CHARGER_M81', 'MI_WIRELESS'):
+        expected = f'# CONFIG_{key} is not set' if marble else f'CONFIG_{key}=y'
+        if expected not in settings:
+            raise ValueError(f'{device} requires {expected}')
+    exports = module_sections(module)[b'exports']
+    # The original Xiaomi property layout also provides board temperature
+    # notifications. An M81 module does not export these entry points.
+    for symbol in ('charger_reg_notifier', 'charger_unreg_notifier'):
+        if (symbol in exports) != marble:
+            raise ValueError(f'{module.name} has the wrong charger ABI for {device}')
+    print(f'Charger config and module match {device}')
+
+
+def check_dist(dist, lists, device='mayfly'):
+    if device == 'marble':
+        soc, model, board_id = 'ukee', 'sm7475', 0xf
+    else:
+        soc, model, board_id = 'cape', 'sm8475', 0xc
+    base_name = f'{soc}.dtb'
+    overlay_name = f'{device}-{model}-pm8008-overlay.dtbo'
+    for name in ('Image', 'Module.symvers', base_name, overlay_name):
         if not (dist / name).is_file() or not (dist / name).stat().st_size:
             raise ValueError(f'Missing {name}')
     release, config = image_config(dist / 'Image')
     check_config(config)
     if (dist / '.config').exists() and (dist / '.config').read_text() != config:
         raise ValueError('Distribution .config differs from the embedded config')
-    base = root_properties(dist / 'cape.dtb')
-    board = root_properties(dist / 'mayfly-sm8475-pm8008-overlay.dtbo')
-    if any(b'qcom,cape' not in tree['compatible'].split(b'\0') for tree in (base, board)):
-        raise ValueError('Device trees must target Cape')
-    if board.get('xiaomi,miboard-id') != struct.pack('>II', 0xc, 0):
-        raise ValueError('Wrong Xiaomi board ID for Mayfly')
-    print('Cape base and Mayfly board ID present')
+    base = root_properties(dist / base_name)
+    board = root_properties(dist / overlay_name)
+    for tree in (base, board):
+        if f'qcom,{soc}'.encode() not in tree['compatible'].split(b'\0'):
+            raise ValueError(f'Device trees must target {soc}')
+        if device == 'marble' and tree.get('qcom,msm-id') != struct.pack('>II', 591, 0x10000):
+            raise ValueError('Wrong SM7475 ID for Marble')
+    if board.get('xiaomi,miboard-id') != struct.pack('>II', board_id, 0):
+        raise ValueError(f'Wrong Xiaomi board ID for {device}')
+    print(f'{soc} base and {device} board ID present')
+    check_charger(config, dist / 'qti_battery_charger_main.ko', device)
     modules = {p.name: p for p in dist.glob('*.ko')}
     system = names(dist / 'gki_system_dlkm_modules_arm64')
     if ((dist / 'system_dlkm.modules.load').read_bytes() !=
@@ -249,10 +276,11 @@ def check_dist(dist, lists):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dist', type=Path, help='flat sm8450_dist directory')
+    parser.add_argument('--device', choices=('mayfly', 'marble'), default='mayfly')
     parser.add_argument('--lists', type=Path,
                         default=Path(__file__).resolve().parents[1] / 'sm8450-common')
     args = parser.parse_args()
     try:
-        check_dist(args.dist, args.lists)
+        check_dist(args.dist, args.lists, args.device)
     except (OSError, ValueError, KeyError, struct.error, zlib.error, OverflowError) as err:
-        sys.exit(f'Mayfly validation failed: {err}')
+        sys.exit(f'{args.device} validation failed: {err}')

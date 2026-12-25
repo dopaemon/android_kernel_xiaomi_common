@@ -41,7 +41,15 @@ The validator checks bindings consumed by the drivers and supports optional
 firmware and working-device baselines. It does not replace hardware testing
 or full dt-schema validation.
 
-## Check the Marble CPUCP startup path
+## Check the Marble build and CPUCP startup path
+
+Check the SM7475 and Xiaomi board IDs, the charger configuration embedded
+in the kernel, and the matching GLINK module before packing either module
+set. The command also validates dependency closure and symbol CRCs.
+
+```sh
+python3 vendor/xiaomi/sm8450-build/check-mayfly.py --device marble /path/to/sm8450_dist
+```
 
 Use the uncompressed `Image` and `qcom_cpucp.ko` from one Kleaf distribution.
 The test needs Python 3, `qemu-system-aarch64`, `fdtput`, `cpio` and a static
