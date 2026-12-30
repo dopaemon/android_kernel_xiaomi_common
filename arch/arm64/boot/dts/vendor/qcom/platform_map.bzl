@@ -600,6 +600,12 @@ _platform_map = {
             {"name": "waipio-v2.dtb", "soc": "waipio"},
             {"name": "waipio-v2-gpu-uvoc.dtb", "soc": "waipio"},
             {"name": "cape.dtb", "soc": "cape"},
+            {"name": "cape-v2.dtb", "soc": "cape"},
+            {
+                "name": "capep.dtb",
+                "apq": True,
+                "soc": "cape",
+            },
             {"name": "cape-gpu-uv.dtb", "soc": "cape"},
             {"name": "cape-gpu-oc.dtb", "soc": "cape"},
             {"name": "cape-gpu-uvoc.dtb", "soc": "cape"},
