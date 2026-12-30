@@ -162,7 +162,7 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(b->exit_lat, a->exit_lat))
 		goto done;
 
-	/* Preserve fit and exit latency before using the idle hint. */
+	/* Preserve fit, utilization and exit latency before using a POC hint. */
 	if (hint >= 0 && cass_cmp(a->cpu == hint, b->cpu == hint))
 		goto done;
 
@@ -181,14 +181,14 @@ done:
 	return res > 0;
 }
 
-static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
+static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool wake)
 {
 	/* Initialize @best such that @best always has a valid CPU at the end */
 	struct cass_cpu_cand cands[2] = {}, *best = cands;
 	int this_cpu = raw_smp_processor_id();
 	unsigned long p_util, uc_min;
 	bool has_idle = false;
-	int hint = -1;
+	int hint = -1, steer = -1;
 	int cidx = 0, cpu;
 
 	/* Get the utilization and uclamp minimum threshold for this CFS task */
@@ -199,7 +199,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 	if (static_branch_likely(&poc_selector_active)) {
 		if (sync)
 			sync = poc_sync_handoff(p, prev_cpu, this_cpu, sync);
-		hint = poc_idle_hint(p, prev_cpu, prev_cpu);
+		hint = poc_select_hint(p, prev_cpu, prev_cpu, wake ? &steer : NULL);
 	}
 #endif
 
@@ -333,14 +333,17 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync)
 		 */
 		if (best == curr ||
 		    cass_cpu_better(curr, best, p_util, uc_min, this_cpu, prev_cpu,
-				    sync, hint)) {
+				    sync, hint >= 0 ? hint : steer)) {
 			best = curr;
 			cidx ^= 1;
 		}
 	}
 
 #ifdef CONFIG_SCHED_POC_SELECTOR
-	poc_note_placed(best->cpu, hint);
+	if (steer >= 0 && best->cpu == steer)
+		poc_count(POC_STEER);
+	else
+		poc_note_placed(best->cpu, hint);
 #endif
 	return best->cpu;
 }
@@ -376,7 +379,7 @@ static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
 		sync_entity_load_avg(&p->se);
 
 	sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
-	cpu = cass_best_cpu(p, prev_cpu, sync);
+	cpu = cass_best_cpu(p, prev_cpu, sync, wake_flags & WF_TTWU);
 
 	/* select_task_rq() falls back to a valid CPU if this one isn't */
 	return cpu >= 0 ? cpu : prev_cpu;

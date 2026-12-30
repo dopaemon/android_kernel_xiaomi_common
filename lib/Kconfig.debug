@@ -1270,6 +1270,16 @@ endmenu # "Debug lockups and hangs"
 
 menu "Scheduler Debugging"
 
+config SCHED_POC_KUNIT_TEST
+	tristate "KUnit tests for POC load steering" if !KUNIT_ALL_TESTS
+	depends on KUNIT && SCHED_POC_SELECTOR
+	default KUNIT_ALL_TESTS
+	help
+	  Check the POC load encoding, projected load threshold and CPU
+	  mask comparison without changing the running scheduler.
+	  The tests cover saturation and sparse cache domains, including
+	  the last bit of a 64-CPU mask. They can also run as a module.
+
 config SCHED_DEBUG
 	bool "Collect scheduler debugging info"
 	depends on DEBUG_KERNEL && DEBUG_FS

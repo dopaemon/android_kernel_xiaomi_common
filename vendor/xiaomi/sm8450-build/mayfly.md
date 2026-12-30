@@ -48,7 +48,7 @@ owned by the HAL. Boot and manual registrations have power_mode equal to 0.
 | Feature | Waipio performance build | Read from an administrative shell |
 | --- | --- | --- |
 | [BORE 7.1.0r2](../../../Documentation/scheduler/bore-android.rst) | Enabled for the fair class. Full HMBIRD retains its own weights. | `head /proc/bore` |
-| [POC Selector 3.0.2](../../../Documentation/scheduler/poc-android.rst) | Enabled. CASS and HMBIRD check placement constraints before using a candidate. | `cat /sys/kernel/poc_selector/status/active` |
+| [POC Selector 3.1.0](../../../Documentation/scheduler/poc-android.rst) | Testing release. CASS can use lighter busy CPUs to break ties. HMBIRD uses idle hints only. | `cat /sys/kernel/poc_selector/status/active /proc/sys/kernel/sched_poc_busy_steer` |
 | [Nap 0.7.1](../../../Documentation/admin-guide/pm/nap-arm64.rst) | Available for testing. The Qualcomm idle governor retains its higher priority. | `cat /sys/devices/system/cpu/cpuidle/current_governor` |
 | CAST 0.3.2 | MGLRU is the default. Use `lru_cast=1` to test CAST. | `cat /sys/kernel/mm/lru_cast/enabled /sys/kernel/mm/lru_gen/enabled` |
 | [ZRAM-IR 1.4](../../../Documentation/admin-guide/blockdev/zram.rst) | One extra attempt by default when a secondary compressor is configured. | `cat /proc/sys/vm/zram_recomp_immediate /sys/block/zram0/recomp_algorithm` |

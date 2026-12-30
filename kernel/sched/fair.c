@@ -3748,10 +3748,37 @@ static inline void update_scan_period(struct task_struct *p, int new_cpu)
 
 #endif /* CONFIG_NUMA_BALANCING */
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+#include "poc_load.h"
+
+static DEFINE_STATIC_KEY_TRUE(poc_busy_steer_active);
+static DEFINE_PER_CPU(u8, poc_last_load);
+
+static void poc_publish_load(int cpu, u8 load);
+
+static __always_inline void poc_load_changed(struct cfs_rq *cfs_rq)
+{
+	struct rq *rq = rq_of(cfs_rq);
+	u8 load;
+	int cpu;
+
+	if (!static_branch_likely(&poc_busy_steer_active) || cfs_rq != &rq->cfs)
+		return;
+
+	cpu = cpu_of(rq);
+	load = poc_load_level(cfs_rq->load.weight);
+	if (load != per_cpu(poc_last_load, cpu))
+		poc_publish_load(cpu, load);
+}
+#else
+static inline void poc_load_changed(struct cfs_rq *cfs_rq) { }
+#endif
+
 static void
 account_entity_enqueue(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
 	update_load_add(&cfs_rq->load, se->load.weight);
+	poc_load_changed(cfs_rq);
 #ifdef CONFIG_SMP
 	if (entity_is_task(se)) {
 		struct rq *rq = rq_of(cfs_rq);
@@ -3769,6 +3796,7 @@ static void
 account_entity_dequeue(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
 	update_load_sub(&cfs_rq->load, se->load.weight);
+	poc_load_changed(cfs_rq);
 #ifdef CONFIG_SMP
 	if (entity_is_task(se)) {
 		account_numa_dequeue(rq_of(cfs_rq), task_of(se));
@@ -3998,6 +4026,7 @@ void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
 	enqueue_load_avg(cfs_rq, se);
 	if (se->on_rq) {
 		update_load_add(&cfs_rq->load, se->load.weight);
+		poc_load_changed(cfs_rq);
 		if (!curr)
 			__enqueue_entity(cfs_rq, se);
 
@@ -7804,16 +7833,21 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
 
 #ifdef CONFIG_SCHED_POC_SELECTOR
 	if (static_branch_likely(&poc_selector_active) && !sched_asym_cpucap_active()) {
-		int hint = poc_idle_hint(p, prev, target);
+		int steer = -1;
+		int hint = poc_select_hint(p, prev, target, &steer);
+		int cpu = hint >= 0 ? hint : steer;
 
-		if (hint >= 0) {
+		if (cpu >= 0) {
 			bool allowed = true;
 
-			trace_android_rvh_is_cpu_allowed(p, hint, &allowed);
+			trace_android_rvh_is_cpu_allowed(p, cpu, &allowed);
 			if (allowed) {
 				p->recent_used_cpu = prev;
-				poc_note_placed(hint, hint);
-				return hint;
+				if (cpu == steer)
+					poc_count(POC_STEER);
+				else
+					poc_note_placed(cpu, hint);
+				return cpu;
 			}
 		}
 	}

@@ -683,6 +683,10 @@ static void update_top_cache_domain(int cpu)
 	per_cpu(sd_llc_size, cpu) = size;
 	per_cpu(sd_llc_id, cpu) = id;
 	rcu_assign_pointer(per_cpu(sd_llc_shared, cpu), sds);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	/* The load may not change again after a domain replacement. */
+	poc_refresh_load(cpu);
+#endif
 
 	sd = lowest_flag_domain(cpu, SD_NUMA);
 	rcu_assign_pointer(per_cpu(sd_numa, cpu), sd);

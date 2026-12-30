@@ -1349,12 +1349,12 @@ config CHECKPOINT_RESTORE
 	  If unsure, say N here.
 
 config SCHED_POC_SELECTOR
-	bool "Piece-Of-Cake idle CPU selector"
+	bool "Piece-Of-Cake CPU selector"
 	depends on 64BIT && SMP
 	help
 	  Cache idle CPUs by last-level cache domain. The fair scheduler
-	  uses fast lookup on symmetric domains. On heterogeneous CPUs,
-	  CASS and HMBIRD use it only within their placement constraints.
+	  can steer a wakeup to a lighter runqueue when none are idle.
+	  CASS retains its capacity checks. HMBIRD uses idle hints only.
 	  The selector can be disabled through kernel.sched_poc_selector.
 
 config SCHED_CASS

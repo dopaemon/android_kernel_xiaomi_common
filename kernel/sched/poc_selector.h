@@ -36,6 +36,11 @@ struct poc_domain {
 	 */
 	atomic64_t	poc_busy_mask ____cacheline_aligned;
 	atomic64_t	poc_pending ____cacheline_aligned;	/* one bit per LLC CPU */
+	/* Each CPU publishes one byte. Readers compare eight loads at once. */
+	union {
+		u8	poc_load[64];
+		__le64	poc_load_word[8];
+	} ____cacheline_aligned;
 
 	/*
 	 * Read-only lookup tables (written once at init).
@@ -59,6 +64,7 @@ static inline size_t sched_shared_size(void)
 
 int poc_idle_hint(struct task_struct *p, int prev, int target);
 void poc_note_placed(int cpu, int hint);
+void poc_refresh_load(int cpu);
 extern struct static_key_true sched_poc_aligned;
 extern struct static_key_true sched_poc_smt_consecutive;
 extern struct static_key_true sched_poc_smt_uniform;

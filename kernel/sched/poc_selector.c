@@ -52,7 +52,7 @@
 #define SCHED_POC_SELECTOR_AUTHOR   "Masahito Suzuki"
 #define SCHED_POC_SELECTOR_PROGNAME "Piece-Of-Cake (POC) CPU Selector"
 
-#define SCHED_POC_SELECTOR_VERSION  "3.0.2"
+#define SCHED_POC_SELECTOR_VERSION  "3.1.0"
 
 /**************************************************************
  * Static keys:
@@ -61,6 +61,9 @@
 /* Runtime control covers the fair, CASS and HMBIRD consumers. */
 DEFINE_STATIC_KEY_TRUE(poc_selector_active);
 static bool __maybe_unused sched_poc_selector = true;
+static bool __maybe_unused sched_poc_busy_steer = true;
+static unsigned int sched_poc_busy_steer_margin __read_mostly = 3;
+static DEFINE_PER_CPU(u8, poc_steer_cursor);
 
 /*
  * On arm64 a coregroup with no shared LLC may be pruned entirely,
@@ -252,6 +255,8 @@ enum poc_level {
 	POC_LV4T,		/* target's SMT sibling */
 	POC_LV5,		/* idle CPU in L2 cluster */
 	POC_LV6,		/* idle CPU across LLC (RR) */
+	POC_STEER,
+	POC_STEER_PUB,
 	POC_FALLBACK,	/* POC returned -1, CFS fallback */
 	POC_HINT,
 	POC_PLACED,
@@ -268,6 +273,56 @@ static __always_inline void poc_count(enum poc_level lv)
 {
 	if (static_branch_unlikely(&sched_poc_count_enabled))
 		__this_cpu_inc(poc_debug_cnt[lv]);
+}
+
+/* The CPU's rq lock serializes the cache and the shared load byte. */
+static void poc_publish_load(int cpu, u8 load)
+{
+	struct poc_domain *domain;
+	int bit;
+
+	per_cpu(poc_last_load, cpu) = load;
+	guard(rcu)();
+	domain = poc_cpu_domain(cpu);
+	if (!domain || !domain->poc_fast_eligible)
+		return;
+
+	bit = cpu - domain->poc_cpu_base;
+	if ((unsigned int)bit >= ARRAY_SIZE(domain->poc_load))
+		return;
+	WRITE_ONCE(domain->poc_load[bit], load);
+	poc_count(POC_STEER_PUB);
+}
+
+void poc_refresh_load(int cpu)
+{
+	struct rq *rq = cpu_rq(cpu);
+
+	if (!static_branch_likely(&poc_busy_steer_active))
+		return;
+	guard(rq_lock_irqsave)(rq);
+	poc_publish_load(cpu, poc_load_level(rq->cfs.load.weight));
+}
+
+/* Project the wakee's share of each scheduling group onto the root rq. */
+static unsigned long poc_task_weight(struct task_struct *p)
+{
+	struct sched_entity *se = &p->se, *parent;
+	unsigned long weight = READ_ONCE(se->load.weight);
+
+	while ((parent = parent_entity(se))) {
+		unsigned long load = READ_ONCE(group_cfs_rq(parent)->load.weight);
+		unsigned long entity = READ_ONCE(se->load.weight);
+
+		if (!READ_ONCE(se->on_rq))
+			load += entity;
+		load = max(load, entity);
+		if (unlikely(!load))
+			return 0;
+		weight = div64_ul((u64)weight * READ_ONCE(parent->load.weight), load);
+		se = parent;
+	}
+	return weight;
 }
 
 /**************************************************************
@@ -700,6 +755,65 @@ void __set_cpu_idle_state_poc(int cpu, int state)
 #define POC_CPU_VALID(cpu)	((cpu) >= 0)
 #define POC_CPU_IN_LLC(bit)	((unsigned int)(bit) < 64)
 
+/* Without an LLC, the absolute bitmap spans multiple arm64 clusters. */
+static inline u64 poc_allowed_mask(const struct cpumask *allowed, int target,
+				   struct poc_domain *domain)
+{
+	u64 mask = poc_cpumask_to_u64(allowed, domain);
+
+	if (domain == &poc_uncached) {
+		mask &= cpumask_bits(cpu_active_mask)[0];
+#ifdef CONFIG_ARM64
+		mask &= cpumask_bits(topology_cluster_cpumask(target))[0];
+#endif
+	}
+	return mask;
+}
+
+/*
+ * Compare projected loads after adding the wakee on either CPU.
+ * The caller holds RCU and validates placement against its own policy.
+ */
+static noinline int poc_busy_steer(struct task_struct *p, int target,
+				  struct poc_domain *domain)
+{
+	int base = domain->poc_cpu_base;
+	int bit = target - base;
+	u8 load = READ_ONCE(domain->poc_load[bit]);
+	unsigned int margin = READ_ONCE(sched_poc_busy_steer_margin);
+	u64 mask;
+	u8 limit;
+	unsigned int cursor;
+	struct task_struct *curr;
+	int cpu;
+
+	if (!load || !cpu_active(target))
+		return -1;
+
+	limit = poc_load_limit(load, poc_task_weight(p), margin);
+	if (!limit)
+		return -1;
+
+	mask = poc_load_below(domain->poc_load_word, domain->poc_llc_members, limit);
+	mask &= ~BIT_ULL(bit) & poc_allowed_mask(p->cpus_ptr, target, domain);
+	if (!mask)
+		return -1;
+
+	cursor = __this_cpu_read(poc_steer_cursor);
+	bit = (POC_CTZ64(ror64(mask, cursor)) + cursor) & 63;
+	__this_cpu_write(poc_steer_cursor, (bit + 1) & 63);
+	cpu = base + bit;
+	if (cpu >= nr_cpu_ids || !cpu_active(cpu) ||
+	    domain != poc_cpu_domain(cpu) || !cpumask_test_cpu(cpu, p->cpus_ptr))
+		return -1;
+
+	/* Never steer a fair wake behind RT, deadline or sched_ext work. */
+	curr = rcu_dereference(cpu_rq(cpu)->curr);
+	if (READ_ONCE(curr->sched_class) != &fair_sched_class)
+		return -1;
+	return cpu;
+}
+
 /*
  * poc_select_rr_improved - Improved round-robin idle CPU selection
  * @base: poc_cpu_base (smallest CPU ID in this LLC)
@@ -1059,14 +1173,8 @@ static __always_inline int select_idle_cpu_poc(int target, int prev,
 	if (IS_ENABLED(CONFIG_SCHED_CLUSTER))
 		prefetch(&sd_share->poc_cluster_mask[tgt_bit]);
 
-	affinity = poc_cpumask_to_u64(allowed, sd_share);
+	affinity = poc_allowed_mask(allowed, target, sd_share);
 	cpu_mask = poc_idle_cpu_mask(affinity, sd_share);
-	if (sd_share == &poc_uncached) {
-		cpu_mask &= cpumask_bits(cpu_active_mask)[0];
-#ifdef CONFIG_ARM64
-		cpu_mask &= cpumask_bits(topology_cluster_cpumask(target))[0];
-#endif
-	}
 
 	/* Level 0s: Saturation — no idle CPU */
 	if (!cpu_mask)
@@ -1529,38 +1637,33 @@ static void poc_resync_idle_state(void)
 	}
 	poc_rebuild_all_llcs_busy();
 }
-/*
- * poc_reevaluate_active - Recompute poc_selector_active from inputs
- *
- * poc_selector_active = sched_poc_selector
- *
- * On transition to active: enable static key, then resync idle bitmaps.
- * On transition to inactive: disable static key.
- * Caller must hold cpus_read_lock().
- */
+
+/* Serialize the two knobs and refresh snapshots under the CPU hotplug lock. */
 static void poc_reevaluate_active(void)
 {
-	bool want = sched_poc_selector;
-	bool now  = static_branch_likely(&poc_selector_active);
+	bool steer = sched_poc_selector && sched_poc_busy_steer;
+	int cpu;
 
-	if (want == now)
-		return;
-
-	if (want) {
+	if (steer && !static_branch_likely(&poc_busy_steer_active)) {
+		static_branch_enable_cpuslocked(&poc_busy_steer_active);
+		for_each_online_cpu(cpu)
+			poc_refresh_load(cpu);
+	} else if (!steer) {
+		static_branch_disable_cpuslocked(&poc_busy_steer_active);
+	}
+	if (sched_poc_selector && !static_branch_likely(&poc_selector_active)) {
 		static_branch_enable_cpuslocked(&poc_selector_active);
 		poc_resync_idle_state();
-	} else {
+	} else if (!sched_poc_selector) {
 		static_branch_disable_cpuslocked(&poc_selector_active);
 	}
 }
-#endif /* CONFIG_SYSCTL */
 
-/* HMBIRD and CASS both consume the same idle hints on this backport. */
-#ifdef CONFIG_SYSCTL
 static int sched_poc_sysctl_handler(struct ctl_table *table, int write,
 				    void *buffer, size_t *lenp, loff_t *ppos)
 {
-	unsigned int val = READ_ONCE(sched_poc_selector) ? 1 : 0;
+	bool *setting = table->data;
+	unsigned int val = READ_ONCE(*setting);
 	struct ctl_table tmp = {
 		.data    = &val,
 		.maxlen  = sizeof(val),
@@ -1574,7 +1677,7 @@ static int sched_poc_sysctl_handler(struct ctl_table *table, int write,
 
 		guard(mutex)(&poc_ctl_lock);
 		cpus_read_lock();
-		WRITE_ONCE(sched_poc_selector, !!val);
+		WRITE_ONCE(*setting, !!val);
 		poc_reevaluate_active();
 		cpus_read_unlock();
 	}
@@ -1714,13 +1817,31 @@ static int sched_poc_waker_yield_handler(struct ctl_table *table,
 }
 
 
+static const unsigned int poc_load_max = POC_LOAD_MAX;
+
 static struct ctl_table sched_poc_sysctls[] = {
 	{
 		.procname	= "sched_poc_selector",
-		.data		= NULL,
-		.maxlen		= sizeof(unsigned int),
+		.data		= &sched_poc_selector,
+		.maxlen		= sizeof(sched_poc_selector),
 		.mode		= 0644,
 		.proc_handler	= sched_poc_sysctl_handler,
+	},
+	{
+		.procname	= "sched_poc_busy_steer",
+		.data		= &sched_poc_busy_steer,
+		.maxlen		= sizeof(sched_poc_busy_steer),
+		.mode		= 0644,
+		.proc_handler	= sched_poc_sysctl_handler,
+	},
+	{
+		.procname	= "sched_poc_busy_steer_margin",
+		.data		= &sched_poc_busy_steer_margin,
+		.maxlen		= sizeof(sched_poc_busy_steer_margin),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ONE,
+		.extra2		= (void *)&poc_load_max,
 	},
 	{
 		.procname	= "sched_poc_smt_fallback",
@@ -1789,8 +1910,10 @@ static int __init sched_poc_rr_init(void)
 {
 	int cpu;
 
-	for_each_possible_cpu(cpu)
+	for_each_possible_cpu(cpu) {
 		per_cpu(poc_rr_counter, cpu) = (u32)cpu;
+		per_cpu(poc_steer_cursor, cpu) = (cpu + 1) & 63;
+	}
 	if (IS_ENABLED(CONFIG_ARM64) && !IS_ENABLED(CONFIG_SCHED_SMT) &&
 	    nr_cpu_ids <= 64) {
 		poc_uncached.poc_llc_members = cpumask_bits(cpu_possible_mask)[0];
@@ -1957,6 +2080,8 @@ DEFINE_POC_COUNT_ATTR(l4r, POC_LV4R);
 DEFINE_POC_COUNT_ATTR(l4t, POC_LV4T);
 DEFINE_POC_COUNT_ATTR(l5, POC_LV5);
 DEFINE_POC_COUNT_ATTR(l6, POC_LV6);
+DEFINE_POC_COUNT_ATTR(steer, POC_STEER);
+DEFINE_POC_COUNT_ATTR(steer_publish, POC_STEER_PUB);
 DEFINE_POC_COUNT_ATTR(fallback, POC_FALLBACK);
 
 DEFINE_POC_COUNT_ATTR(hint, POC_HINT);
@@ -1992,6 +2117,8 @@ static struct attribute *poc_count_attrs[] = {
 	&poc_count_l4t_attr.attr,
 	&poc_count_l5_attr.attr,
 	&poc_count_l6_attr.attr,
+	&poc_count_steer_attr.attr,
+	&poc_count_steer_publish_attr.attr,
 	&poc_count_fallback_attr.attr,
 	&poc_count_hint_attr.attr,
 	&poc_count_placed_attr.attr,
@@ -2099,7 +2226,7 @@ static inline u8 poc_sync_decide(struct task_struct *p, int prev, int target)
  * Recheck current state and defer the busy commit until the caller
  * actually uses the candidate.
  */
-int poc_idle_hint(struct task_struct *p, int prev, int target)
+static int poc_select_hint(struct task_struct *p, int prev, int target, int *steer)
 {
 	struct poc_domain *domain;
 	int cpu, recent = READ_ONCE(p->recent_used_cpu);
@@ -2114,6 +2241,12 @@ int poc_idle_hint(struct task_struct *p, int prev, int target)
 	if ((unsigned int)recent >= nr_cpu_ids || !cpus_share_cache(recent, target))
 		recent = -1;
 	cpu = select_idle_cpu_poc(target, prev, recent, domain, p, p->cpus_ptr);
+	/* Do not steer on an SMT overload veto or an invalidated idle hint. */
+	if (cpu == -1 && steer && static_branch_likely(&poc_busy_steer_active)) {
+		*steer = poc_busy_steer(p, target, domain);
+		if (*steer >= 0)
+			return -1;
+	}
 	if (cpu >= 0 && cpu < nr_cpu_ids && cpu_active(cpu) &&
 	    domain == poc_cpu_domain(cpu) &&
 	    cpumask_test_cpu(cpu, p->cpus_ptr) && available_idle_cpu(cpu)) {
@@ -2123,6 +2256,12 @@ int poc_idle_hint(struct task_struct *p, int prev, int target)
 fallback:
 	poc_count(POC_FALLBACK);
 	return -1;
+}
+
+int poc_idle_hint(struct task_struct *p, int prev, int target)
+{
+	/* HMBIRD claims an idle CPU and owns a separate set of queues. */
+	return poc_select_hint(p, prev, target, NULL);
 }
 
 void poc_note_placed(int cpu, int hint)
