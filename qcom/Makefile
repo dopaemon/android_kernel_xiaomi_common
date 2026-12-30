@@ -291,7 +291,7 @@ waipio-dtb-$(CONFIG_ARCH_WAIPIO) += \
 	$(call add-overlays, $(WAIPIO_BOARDS),$(WAIPIO_BASE_DTB))
 dtb-y += $(waipio-dtb-y)
 
-CAPE_BASE_DTB += cape.dtb
+CAPE_BASE_DTB += cape.dtb cape-v2.dtb capep.dtb
 
 CAPE_BOARDS += \
 		diting-sm8475-pm8008-overlay.dtbo \
