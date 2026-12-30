@@ -6,6 +6,7 @@ from pathlib import Path
 import argparse
 import concurrent.futures
 import subprocess
+import itertools
 import json
 import struct
 import sys
@@ -382,14 +383,15 @@ def check_zeus_baseline(path, baseline):
     return {'regulators': len(old), 'fixed_reservations': len(old_memory)}
 
 
-waipio_boards = ['zeus', 'cupid']
-cape_boards = ['diting', 'mayfly', 'mondrian', 'thor', 'unicorn', 'zizhan']
-names = (
-    ['waipio', 'waipio-v2', 'cape', 'ukee']
-    + [board + '-sm8450-pm8008-overlay' for board in waipio_boards]
-    + [board + '-sm8475-pm8008-overlay' for board in cape_boards]
-    + ['marble-sm7475-pm8008-overlay']
-)
+targets = [
+    (['waipio', 'waipio-v2'], 'sm8450', ['zeus', 'cupid']),
+    (['cape', 'cape-v2', 'capep'], 'sm8475',
+     ['diting', 'mayfly', 'mondrian', 'thor', 'unicorn', 'zizhan']),
+    (['ukee'], 'sm7475', ['marble']),
+]
+names = [base for bases, _, _ in targets for base in bases]
+names += [f'{board}-{soc}-pm8008-overlay'
+          for _, soc, boards in targets for board in boards]
 failed = False
 for name, status, error in concurrent.futures.ThreadPoolExecutor().map(build, names):
     print(name, 'FAIL' if status else 'PASS', error)
@@ -398,10 +400,8 @@ if failed:
     sys.exit(1)
 results = []
 adsp_span = firmware_span(args.adsp_metadata) if args.adsp_metadata else None
-for base in ['waipio', 'waipio-v2', 'cape', 'ukee']:
-    boards = ['marble'] if base == 'ukee' else cape_boards if base == 'cape' else waipio_boards
-    for board in boards:
-        soc = 'sm7475' if base == 'ukee' else 'sm8475' if base == 'cape' else 'sm8450'
+for bases, soc, boards in targets:
+    for base, board in itertools.product(bases, boards):
         overlay = out/f'{board}-{soc}-pm8008-overlay.dtbo'
         combined = out/f'{base}-{board}.dtb'
         proc = subprocess.run([args.fdtoverlay, '-i', str(out/(base+'.dtb')), '-o', str(combined), str(overlay)], capture_output=True, text=True)
